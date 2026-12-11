@@ -546,6 +546,22 @@ export class VoxelGrid {
           }
           block.states = { ...(block.states ?? {}), facing, half, shape };
         }
+      } else if (block.id === "redstone_wire") {
+        const states: BlockStates = { ...(block.states ?? {}) };
+        for (const d of dirs) {
+          if (states[d] !== undefined) continue;
+          const v = dirVector(d);
+          const same = this.get(x + v.x, y, z + v.z);
+          const up = this.get(x + v.x, y + 1, z + v.z);
+          const down = this.get(x + v.x, y - 1, z + v.z);
+          const connectsSame =
+            same !== undefined &&
+            (same.id === "redstone_wire" || isRedstoneRelatedId(same.id));
+          const connectsUp = up !== undefined && up.id === "redstone_wire";
+          const connectsDown = down !== undefined && down.id === "redstone_wire";
+          states[d] = connectsUp ? "up" : connectsSame || connectsDown ? "side" : "none";
+        }
+        block.states = states;
       }
     }
   }

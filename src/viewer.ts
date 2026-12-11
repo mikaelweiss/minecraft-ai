@@ -1,11 +1,29 @@
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { type LoadedBuild, loadBuild } from "./loader";
-import { DEFAULT_TEXTURES_DIR } from "./textures";
+import { DEFAULT_ASSETS_DIR, MinecraftModelResolver, type ResolvedQuad } from "./mcmodels";
+import { TextureAtlas } from "./textures";
 
-function serializeBuild(b: LoadedBuild) {
+function serializeBuild(b: LoadedBuild, resolver: MinecraftModelResolver) {
   const bounds = b.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   const paths = b.grid.listPaths();
+  const models: Record<string, ResolvedQuad[]> = {};
+
+  const blocks = b.grid.entries().map((e) => {
+    const resolved = resolver.resolve(e.block);
+    if (!(resolved.key in models)) {
+      models[resolved.key] = resolved.quads;
+    }
+    return {
+      x: e.x,
+      y: e.y,
+      z: e.z,
+      id: e.block.id,
+      states: e.block.states ?? {},
+      path: e.block.path ?? null,
+      modelKey: resolved.key,
+    };
+  });
+
   return {
     label: b.label,
     mode: b.mode,
@@ -13,14 +31,8 @@ function serializeBuild(b: LoadedBuild) {
     bounds,
     paths,
     lint: b.lint,
-    blocks: b.grid.entries().map((e) => ({
-      x: e.x,
-      y: e.y,
-      z: e.z,
-      id: e.block.id,
-      states: e.block.states ?? {},
-      path: e.block.path ?? null,
-    })),
+    models,
+    blocks,
   };
 }
 
@@ -77,53 +89,34 @@ const VIEWER_HTML = `<!doctype html>
 
     const texLoader = new THREE.TextureLoader();
     const texCache = new Map();
-    const woodTypes = ["oak","spruce","birch","jungle","acacia","dark_oak","mangrove","cherry","bamboo","crimson","warped","pale_oak"];
+    const matCache = new Map();
 
-    function texNameFor(id, states) {
-      if (id === "repeater") return states.powered === "true" ? "repeater_on" : "repeater";
-      if (id === "comparator") return states.powered === "true" ? "comparator_on" : "comparator";
-      if (id === "sticky_piston") return "piston_top_sticky";
-      if (id === "piston") return "piston_top";
-      if (id === "observer") return "observer_top";
-      if (id === "redstone_wire") return "redstone_dust_dot";
-      if (id === "hopper") return "hopper_outside";
-      if (id === "dropper") return "dropper_front";
-      if (id === "dispenser") return "dispenser_front";
-      if (id === "water") return "water_still";
-      if (id.endsWith("_carpet") || id.endsWith("_bed")) return id.replace(/_(carpet|bed)$/, "_wool");
-      if (id.endsWith("_door")) return id + (states.half === "upper" ? "_top" : "_bottom");
-      if (id.endsWith("_pane")) return id.replace(/_pane$/, "");
-      const stripped = id.replace(/_(stairs|slab|fence_gate|fence|wall)$/, "");
-      if (stripped !== id) {
-        if (woodTypes.includes(stripped)) return stripped + "_planks";
-        if (stripped === "brick") return "bricks";
-        if (stripped === "stone_brick") return "stone_bricks";
-        if (stripped === "deepslate_brick") return "deepslate_bricks";
-        if (stripped === "deepslate_tile") return "deepslate_tiles";
-        return stripped;
-      }
-      return id;
-    }
-
-    function getMaterial(id, states, dimmed, highlighted) {
-      const name = texNameFor(id, states);
-      const key = name + "|" + id + "|" + (dimmed ? "d" : "n") + "|" + (highlighted ? "h" : "n");
-      if (texCache.has(key)) return texCache.get(key);
-      const tex = texLoader.load("/api/texture/" + encodeURIComponent(name));
+    function getTexture(sprite) {
+      if (texCache.has(sprite)) return texCache.get(sprite);
+      const tex = texLoader.load("/api/texture/" + encodeURIComponent(sprite));
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
+      tex.generateMipmaps = false;
       tex.colorSpace = THREE.SRGBColorSpace;
-      const isTranslucent = id.includes("glass") || id === "water";
-      const tint = id === "redstone_wire" ? 0xd9261c : id === "water" ? 0x3b82f6 : 0xffffff;
+      texCache.set(sprite, tex);
+      return tex;
+    }
+
+    function getMaterial(sprite, translucent, doubleSided, dimmed, highlighted) {
+      const key = [sprite, translucent ? 1 : 0, doubleSided ? 1 : 0, dimmed ? 1 : 0, highlighted ? 1 : 0].join("|");
+      if (matCache.has(key)) return matCache.get(key);
       const mat = new THREE.MeshLambertMaterial({
-        map: tex,
-        color: new THREE.Color(tint),
-        transparent: isTranslucent || dimmed,
-        opacity: dimmed ? 0.14 : isTranslucent ? 0.55 : 1.0,
+        map: getTexture(sprite),
+        vertexColors: true,
+        alphaTest: translucent || dimmed ? 0.0 : 0.1,
+        transparent: translucent || dimmed,
+        opacity: dimmed ? 0.14 : translucent ? 0.72 : 1.0,
+        side: doubleSided || translucent ? THREE.DoubleSide : THREE.FrontSide,
+        depthWrite: !(translucent || dimmed),
         emissive: highlighted ? new THREE.Color(0x1d4ed8) : new THREE.Color(0x000000),
-        emissiveIntensity: highlighted ? 0.45 : 0,
+        emissiveIntensity: highlighted ? 0.35 : 0,
       });
-      texCache.set(key, mat);
+      matCache.set(key, mat);
       return mat;
     }
 
@@ -146,12 +139,6 @@ const VIEWER_HTML = `<!doctype html>
       return blkPath === selected || blkPath.startsWith(selected + "/");
     }
 
-    const fullGeo = new THREE.BoxGeometry(1, 1, 1);
-    const slabGeo = new THREE.BoxGeometry(1, 0.5, 1);
-    const flatGeo = new THREE.BoxGeometry(0.95, 0.16, 0.95);
-    const fenceGeo = new THREE.BoxGeometry(0.28, 1, 0.28);
-    const paneGeo = new THREE.BoxGeometry(1, 1, 0.18);
-
     function createPane(target, idx) {
       const div = document.createElement("div");
       div.className = "pane";
@@ -171,25 +158,25 @@ const VIEWER_HTML = `<!doctype html>
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
 
-      scene.add(new THREE.AmbientLight(0xffffff, 0.72));
-      const sun = new THREE.DirectionalLight(0xfff6e5, 0.9);
-      sun.position.set(22, 35, 18);
+      scene.add(new THREE.AmbientLight(0xffffff, 0.78));
+      const sun = new THREE.DirectionalLight(0xfff8eb, 0.85);
+      sun.position.set(22, 36, 18);
       scene.add(sun);
       const fill = new THREE.DirectionalLight(0x93c5fd, 0.35);
-      fill.position.set(-20, 15, -16);
+      fill.position.set(-20, 15, -18);
       scene.add(fill);
 
       const b = target.bounds;
-      const cx = (b.minX + b.maxX) / 2;
-      const cy = (b.minY + b.maxY) / 2;
-      const cz = (b.minZ + b.maxZ) / 2;
-      const span = Math.max(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ, 6);
+      const cx = (b.minX + b.maxX + 1) / 2;
+      const cy = (b.minY + b.maxY + 1) / 2;
+      const cz = (b.minZ + b.maxZ + 1) / 2;
+      const span = Math.max(b.maxX - b.minX + 1, b.maxY - b.minY + 1, b.maxZ - b.minZ + 1, 6);
       camera.position.set(cx + span * 1.35, cy + span * 0.95, cz + span * 1.45);
       controls.target.set(cx, cy, cz);
       controls.update();
 
       const gridHelper = new THREE.GridHelper(Math.max(24, span * 2), Math.max(24, span * 2), 0x334155, 0x1e293b);
-      gridHelper.position.set(cx, b.minY - 0.5, cz);
+      gridHelper.position.set(Math.floor(cx), b.minY, Math.floor(cz));
       scene.add(gridHelper);
 
       const group = new THREE.Group();
@@ -203,10 +190,13 @@ const VIEWER_HTML = `<!doctype html>
         pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointer, camera);
         const hits = raycaster.intersectObjects(group.children, false);
-        if (hits.length > 0 && hits[0].object.userData.block) {
-          const blk = hits[0].object.userData.block;
-          const st = Object.entries(blk.states || {}).map(([k, v]) => k + "=" + v).join(",");
-          hoverEl.textContent = "(" + blk.x + ", " + blk.y + ", " + blk.z + ")  " + blk.id + (st ? "[" + st + "]" : "") + (blk.path ? "  #" + blk.path : "");
+        if (hits.length > 0 && hits[0].faceIndex !== undefined) {
+          const map = hits[0].object.userData.triToBlock;
+          const blk = map ? map[hits[0].faceIndex] : null;
+          if (blk) {
+            const st = Object.entries(blk.states || {}).map(([k, v]) => k + "=" + v).join(",");
+            hoverEl.textContent = "(" + blk.x + ", " + blk.y + ", " + blk.z + ")  " + blk.id + (st ? "[" + st + "]" : "") + (blk.path ? "  #" + blk.path : "");
+          }
         }
       });
 
@@ -216,35 +206,76 @@ const VIEWER_HTML = `<!doctype html>
     }
 
     function populateGroup(paneObj, target) {
-      while (paneObj.group.children.length) paneObj.group.remove(paneObj.group.children[0]);
+      while (paneObj.group.children.length) {
+        const child = paneObj.group.children.pop();
+        if (child.geometry) child.geometry.dispose();
+      }
+
+      // Batch all quads by material key for 60fps rendering with real Minecraft geometry
+      const batches = new Map();
+
       for (const blk of target.blocks) {
         if (blk.y > maxYFilter) continue;
         const matched = selectedPath !== null && pathMatches(blk.path, selectedPath);
         if (selectedPath !== null && isolateMode && !matched) continue;
         const dimmed = selectedPath !== null && !matched;
         const highlighted = selectedPath !== null && matched && !isolateMode;
-        const mat = getMaterial(blk.id, blk.states, dimmed, highlighted);
-        let geo = fullGeo;
-        let dy = 0;
-        if (blk.id === "redstone_wire" || blk.id === "repeater" || blk.id === "comparator" || blk.id.endsWith("_carpet")) {
-          geo = flatGeo;
-          dy = -0.42;
-        } else if (blk.id.endsWith("_slab") || blk.id.endsWith("_bed")) {
-          geo = slabGeo;
-          dy = blk.states.type === "top" ? 0.25 : -0.25;
-        } else if (blk.id.endsWith("_fence") || blk.id === "iron_bars") {
-          geo = fenceGeo;
-        } else if (blk.id.endsWith("_pane") || blk.id.endsWith("_door")) {
-          geo = paneGeo;
+        const quads = target.models[blk.modelKey] || [];
+
+        for (const q of quads) {
+          const translucent = Boolean(q.translucent);
+          const doubleSided = Boolean(q.doubleSided);
+          const batchKey = [q.texture, translucent ? 1 : 0, doubleSided ? 1 : 0, dimmed ? 1 : 0, highlighted ? 1 : 0].join("|");
+          let batch = batches.get(batchKey);
+          if (!batch) {
+            batch = {
+              texture: q.texture,
+              translucent,
+              doubleSided,
+              dimmed,
+              highlighted,
+              pos: [],
+              norm: [],
+              uv: [],
+              col: [],
+              triToBlock: [],
+            };
+            batches.set(batchKey, batch);
+          }
+
+          const [v0, v1, v2, v3] = q.v;
+          const [u0, u1, u2, u3] = q.uv;
+          const [nx, ny, nz] = q.normal;
+          const [cr, cg, cb] = q.tint || [1, 1, 1];
+
+          // Emit 2 triangles: (v0, v1, v2) and (v0, v2, v3)
+          const tris = [
+            [v0, u0], [v1, u1], [v2, u2],
+            [v0, u0], [v2, u2], [v3, u3],
+          ];
+          for (const [v, u] of tris) {
+            batch.pos.push(blk.x + v[0], blk.y + v[1], blk.z + v[2]);
+            batch.norm.push(nx, ny, nz);
+            batch.uv.push(u[0], 1 - u[1]);
+            batch.col.push(cr, cg, cb);
+          }
+          batch.triToBlock.push(blk, blk);
         }
+      }
+
+      for (const batch of batches.values()) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(batch.pos, 3));
+        geo.setAttribute("normal", new THREE.Float32BufferAttribute(batch.norm, 3));
+        geo.setAttribute("uv", new THREE.Float32BufferAttribute(batch.uv, 2));
+        geo.setAttribute("color", new THREE.Float32BufferAttribute(batch.col, 3));
+        const mat = getMaterial(batch.texture, batch.translucent, batch.doubleSided, batch.dimmed, batch.highlighted);
         const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(blk.x, blk.y + dy, blk.z);
-        if (blk.id.endsWith("_door") && (blk.states.facing === "east" || blk.states.facing === "west")) {
-          mesh.rotation.y = Math.PI / 2;
-        }
-        mesh.userData.block = blk;
+        mesh.userData.triToBlock = batch.triToBlock;
+        mesh.renderOrder = batch.translucent || batch.dimmed ? 2 : 0;
         paneObj.group.add(mesh);
       }
+
       const badgeClass = target.lint.ok ? "pass" : "fail";
       paneObj.label.innerHTML = target.label + " (" + target.mode + ") &middot; " + target.blockCount + ' blocks <span class="pill ' + badgeClass + '">' + (target.lint.ok ? "PASS" : target.lint.errorCount + " ERR") + "</span>";
     }
@@ -362,12 +393,14 @@ export interface ViewerOptions {
   port?: number;
   exportName?: string;
   focus?: string;
-  texturesDir?: string;
+  assetsDir?: string;
 }
 
 export function startViewer(targets: string[], options?: ViewerOptions) {
   const port = options?.port ?? 3456;
-  const texturesDir = options?.texturesDir ?? DEFAULT_TEXTURES_DIR;
+  const assetsDir = options?.assetsDir ?? DEFAULT_ASSETS_DIR;
+  const resolver = new MinecraftModelResolver(assetsDir);
+  const atlas = new TextureAtlas(assetsDir);
 
   const server = Bun.serve({
     port,
@@ -386,19 +419,13 @@ export function startViewer(targets: string[], options?: ViewerOptions) {
             }),
           ),
         );
-        return Response.json({ targets: loaded.map(serializeBuild) });
+        return Response.json({ targets: loaded.map((b) => serializeBuild(b, resolver)) });
       }
       if (url.pathname.startsWith("/api/texture/")) {
-        const rawName = decodeURIComponent(url.pathname.slice("/api/texture/".length)).replace(/[^a-z0-9_]/gi, "");
-        const candidates = [
-          join(texturesDir, `${rawName}.png`),
-          join(texturesDir, `${rawName}_side.png`),
-          join(texturesDir, `${rawName}_top.png`),
-        ];
-        for (const p of candidates) {
-          if (existsSync(p)) {
-            return new Response(Bun.file(p), { headers: { "content-type": "image/png" } });
-          }
+        const sprite = decodeURIComponent(url.pathname.slice("/api/texture/".length)).replace(/[^a-z0-9_\/]/gi, "");
+        const pngBuf = atlas.getSpritePng(sprite);
+        if (pngBuf) {
+          return new Response(new Uint8Array(pngBuf), { headers: { "content-type": "image/png" } });
         }
         return new Response("Not found", { status: 404 });
       }

@@ -1,22 +1,18 @@
 import { PNG } from "pngjs";
 import { Canvas, type RGBA } from "./font";
 import type { LintReport } from "./linter";
+import {
+  DEFAULT_ASSETS_DIR,
+  MinecraftModelResolver,
+  type ResolvedQuad,
+  type Vec3Tuple,
+} from "./mcmodels";
 import { TextureAtlas, type Texture16 } from "./textures";
 import {
   type BlockSpec,
   type BoundingBox,
-  type Direction,
   VoxelGrid,
   isDirectionalRedstoneId,
-  isDoorId,
-  isFenceId,
-  isFluidId,
-  isGlassId,
-  isLightFixtureId,
-  isPaneId,
-  isSlabId,
-  isStairsId,
-  isTrapdoorId,
   topSegment,
 } from "./voxel";
 
@@ -25,7 +21,7 @@ export interface RenderOptions {
   title?: string;
   focusPrefix?: string;
   lint?: LintReport;
-  texturesDir?: string;
+  assetsDir?: string;
 }
 
 export interface RenderedPack {
@@ -33,20 +29,29 @@ export interface RenderedPack {
   views: Record<string, Buffer>;
 }
 
-interface SubBox {
-  u0: number;
-  u1: number;
-  v0: number;
-  v1: number;
-  h0: number;
-  h1: number;
-}
-
 interface ScreenAnchor {
   label: string;
   sx: number;
   sy: number;
   color: RGBA;
+}
+
+interface ProjectedVertex {
+  x: number;
+  y: number;
+  z: number;
+  u: number;
+  v: number;
+}
+
+interface PreparedQuad {
+  verts: [ProjectedVertex, ProjectedVertex, ProjectedVertex, ProjectedVertex];
+  avgZ: number;
+  tex: Texture16;
+  shade: number;
+  tint: [number, number, number];
+  translucent: boolean;
+  label?: string;
 }
 
 const PART_COLORS: RGBA[] = [
@@ -75,181 +80,95 @@ function encodePng(canvas: Canvas): Buffer {
   return PNG.sync.write(png);
 }
 
-function sampleTex(
-  tex: Texture16,
-  tu: number,
-  tv: number,
-  shade: number,
-): [number, number, number, number] {
-  const tx = Math.max(0, Math.min(15, Math.floor(tu * 16)));
-  const ty = Math.max(0, Math.min(15, Math.floor(tv * 16)));
-  const i = (ty * 16 + tx) * 4;
-  return [
-    Math.min(255, Math.round(tex.data[i] * shade)),
-    Math.min(255, Math.round(tex.data[i + 1] * shade)),
-    Math.min(255, Math.round(tex.data[i + 2] * shade)),
-    tex.data[i + 3],
-  ];
+function shadeForNormal(n: Vec3Tuple, useShade: boolean): number {
+  if (!useShade) return 0.96;
+  const [nx, ny, nz] = n;
+  if (ny > 0.7) return 1.0;
+  if (ny < -0.7) return 0.54;
+  return Math.min(1.0, Math.max(0.62, 0.68 + Math.abs(nz) * 0.16 + Math.max(0, ny) * 0.25 + Math.abs(nx) * 0.04));
 }
 
-function blockSubBoxes(block: BlockSpec, flipUV: boolean): SubBox[] {
-  const id = block.id;
-
-  if (id === "redstone_wire" || id.endsWith("_carpet") || id.endsWith("_pressure_plate")) {
-    return [{ u0: 0.05, u1: 0.95, v0: 0.05, v1: 0.95, h0: 0, h1: 0.14 }];
-  }
-
-  if (id === "repeater" || id === "comparator") {
-    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.22 }];
-  }
-
-  if (id.endsWith("_bed")) {
-    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.56 }];
-  }
-
-  if (isFluidId(id)) {
-    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.82 }];
-  }
-
-  if (isSlabId(id)) {
-    const type = block.states?.type ?? "bottom";
-    if (type === "double") return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 1 }];
-    if (type === "top") return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0.5, h1: 1 }];
-    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.5 }];
-  }
-
-  if (isStairsId(id)) {
-    const half = block.states?.half ?? "bottom";
-    const facing = (block.states?.facing as Direction | undefined) ?? "north";
-    const h0 = half === "bottom" ? 0.5 : 0;
-    const h1 = half === "bottom" ? 1 : 0.5;
-    const baseBox: SubBox =
-      half === "bottom"
-        ? { u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.5 }
-        : { u0: 0, u1: 1, v0: 0, v1: 1, h0: 0.5, h1: 1 };
-
-    const localDir = (f: Direction): "u+" | "u-" | "v+" | "v-" => {
-      if (!flipUV) {
-        if (f === "east") return "u+";
-        if (f === "west") return "u-";
-        if (f === "south") return "v+";
-        return "v-";
-      }
-      if (f === "west") return "u+";
-      if (f === "east") return "u-";
-      if (f === "north") return "v+";
-      return "v-";
-    };
-
-    const d = localDir(facing);
-    let stepBox: SubBox;
-    if (d === "u+") stepBox = { u0: 0.5, u1: 1, v0: 0, v1: 1, h0, h1 };
-    else if (d === "u-") stepBox = { u0: 0, u1: 0.5, v0: 0, v1: 1, h0, h1 };
-    else if (d === "v+") stepBox = { u0: 0, u1: 1, v0: 0.5, v1: 1, h0, h1 };
-    else stepBox = { u0: 0, u1: 1, v0: 0, v1: 0.5, h0, h1 };
-
-    return half === "bottom" ? [baseBox, stepBox] : [stepBox, baseBox];
-  }
-
-  if (isFenceId(id)) {
-    const boxes: SubBox[] = [{ u0: 0.36, u1: 0.64, v0: 0.36, v1: 0.64, h0: 0, h1: 1 }];
-    const s = block.states ?? {};
-    const addRail = (u0: number, u1: number, v0: number, v1: number) => {
-      boxes.push({ u0, u1, v0, v1, h0: 0.35, h1: 0.52 });
-      boxes.push({ u0, u1, v0, v1, h0: 0.72, h1: 0.88 });
-    };
-    const eConn = s.east === "true";
-    const wConn = s.west === "true";
-    const sConn = s.south === "true";
-    const nConn = s.north === "true";
-    if (!flipUV) {
-      if (eConn) addRail(0.5, 1, 0.42, 0.58);
-      if (wConn) addRail(0, 0.5, 0.42, 0.58);
-      if (sConn) addRail(0.42, 0.58, 0.5, 1);
-      if (nConn) addRail(0.42, 0.58, 0, 0.5);
-    } else {
-      if (wConn) addRail(0.5, 1, 0.42, 0.58);
-      if (eConn) addRail(0, 0.5, 0.42, 0.58);
-      if (nConn) addRail(0.42, 0.58, 0.5, 1);
-      if (sConn) addRail(0.42, 0.58, 0, 0.5);
-    }
-    return boxes;
-  }
-
-  if (isPaneId(id)) {
-    const s = block.states ?? {};
-    const ew = s.east === "true" || s.west === "true";
-    const ns = s.north === "true" || s.south === "true";
-    if (ew && !ns) return [{ u0: 0, u1: 1, v0: 0.42, v1: 0.58, h0: 0, h1: 1 }];
-    if (ns && !ew) return [{ u0: 0.42, u1: 0.58, v0: 0, v1: 1, h0: 0, h1: 1 }];
-    return [{ u0: 0.35, u1: 0.65, v0: 0.35, v1: 0.65, h0: 0, h1: 1 }];
-  }
-
-  if (isDoorId(id)) {
-    const facing = (block.states?.facing as Direction | undefined) ?? "north";
-    const isNS = facing === "north" || facing === "south";
-    if (isNS) return [{ u0: 0, u1: 1, v0: 0.38, v1: 0.62, h0: 0, h1: 1 }];
-    return [{ u0: 0.38, u1: 0.62, v0: 0, v1: 1, h0: 0, h1: 1 }];
-  }
-
-  if (isTrapdoorId(id)) {
-    if (block.states?.open === "true") {
-      const facing = (block.states?.facing as Direction | undefined) ?? "north";
-      const isNS = facing === "north" || facing === "south";
-      if (isNS) return [{ u0: 0, u1: 1, v0: 0.4, v1: 0.6, h0: 0, h1: 1 }];
-      return [{ u0: 0.4, u1: 0.6, v0: 0, v1: 1, h0: 0, h1: 1 }];
-    }
-    const top = block.states?.half === "top";
-    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: top ? 0.8 : 0, h1: top ? 1 : 0.2 }];
-  }
-
-  if (isLightFixtureId(id)) {
-    return [{ u0: 0.3, u1: 0.7, v0: 0.3, v1: 0.7, h0: 0.1, h1: 0.75 }];
-  }
-
-  return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 1 }];
-}
-
-function drawIsoParallelogram(
+function drawTexturedTriangle(
   canvas: Canvas,
-  p0: [number, number],
-  pU: [number, number],
-  pV: [number, number],
+  zbuf: Float32Array,
+  ownerBuf: (string | null)[] | undefined,
+  a: ProjectedVertex,
+  b: ProjectedVertex,
+  c: ProjectedVertex,
   tex: Texture16,
   shade: number,
+  tint: [number, number, number],
   translucent: boolean,
   label?: string,
-  ownerBuf?: (string | null)[],
 ): void {
-  const ax = pU[0] - p0[0];
-  const ay = pU[1] - p0[1];
-  const bx = pV[0] - p0[0];
-  const by = pV[1] - p0[1];
-  const det = ax * by - ay * bx;
-  if (Math.abs(det) < 1e-4) return;
+  const minX = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x)));
+  const maxX = Math.min(canvas.width - 1, Math.ceil(Math.max(a.x, b.x, c.x)));
+  const minY = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y)));
+  const maxY = Math.min(canvas.height - 1, Math.ceil(Math.max(a.y, b.y, c.y)));
+  if (minX > maxX || minY > maxY) return;
 
-  const pUV: [number, number] = [p0[0] + ax + bx, p0[1] + ay + by];
-  const minX = Math.max(0, Math.floor(Math.min(p0[0], pU[0], pV[0], pUV[0])));
-  const maxX = Math.min(canvas.width - 1, Math.ceil(Math.max(p0[0], pU[0], pV[0], pUV[0])));
-  const minY = Math.max(0, Math.floor(Math.min(p0[1], pU[1], pV[1], pUV[1])));
-  const maxY = Math.min(canvas.height - 1, Math.ceil(Math.max(p0[1], pU[1], pV[1], pUV[1])));
+  const denom = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+  if (Math.abs(denom) < 1e-4) return;
+  const invDenom = 1 / denom;
 
-  const invDet = 1 / det;
+  const rMul = shade * tint[0];
+  const gMul = shade * tint[1];
+  const bMul = shade * tint[2];
+
   for (let py = minY; py <= maxY; py++) {
-    const ry = py + 0.5 - p0[1];
+    const sy = py + 0.5;
     for (let px = minX; px <= maxX; px++) {
-      const rx = px + 0.5 - p0[0];
-      const tu = (rx * by - ry * bx) * invDet;
-      const tv = (ax * ry - ay * rx) * invDet;
-      if (tu < 0 || tu >= 1 || tv < 0 || tv >= 1) continue;
-      const [r, g, b, a] = sampleTex(tex, tu, tv, shade);
-      if (a < 16) continue;
-      const finalA = translucent ? Math.min(a, 155) : a;
-      canvas.blendPixel(px, py, r, g, b, finalA);
-      if (ownerBuf && label) {
-        ownerBuf[py * canvas.width + px] = label;
+      const sx = px + 0.5;
+      const w0 = ((b.y - c.y) * (sx - c.x) + (c.x - b.x) * (sy - c.y)) * invDenom;
+      const w1 = ((c.y - a.y) * (sx - c.x) + (a.x - c.x) * (sy - c.y)) * invDenom;
+      const w2 = 1 - w0 - w1;
+      if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
+
+      const z = w0 * a.z + w1 * b.z + w2 * c.z;
+      const idx = py * canvas.width + px;
+      if (z < zbuf[idx] - 1e-4) continue;
+
+      const tu = w0 * a.u + w1 * b.u + w2 * c.u;
+      const tv = w0 * a.v + w1 * b.v + w2 * c.v;
+      const tx = Math.max(0, Math.min(15, Math.floor((((tu % 1) + 1) % 1) * 16)));
+      const ty = Math.max(0, Math.min(15, Math.floor((((tv % 1) + 1) % 1) * 16)));
+      const ti = (ty * 16 + tx) * 4;
+      const alpha = tex.data[ti + 3];
+      if (alpha < 18) continue;
+
+      const r = Math.min(255, Math.round(tex.data[ti] * rMul));
+      const g = Math.min(255, Math.round(tex.data[ti + 1] * gMul));
+      const bl = Math.min(255, Math.round(tex.data[ti + 2] * bMul));
+
+      if (translucent) {
+        const finalA = Math.min(alpha, 165);
+        canvas.blendPixel(px, py, r, g, bl, finalA);
+      } else {
+        zbuf[idx] = z;
+        canvas.blendPixel(px, py, r, g, bl, alpha);
+        if (ownerBuf && label) ownerBuf[idx] = label;
       }
     }
+  }
+}
+
+function rasterizeQuads(
+  canvas: Canvas,
+  zbuf: Float32Array,
+  ownerBuf: (string | null)[] | undefined,
+  opaque: PreparedQuad[],
+  translucent: PreparedQuad[],
+): void {
+  for (const q of opaque) {
+    const [v0, v1, v2, v3] = q.verts;
+    drawTexturedTriangle(canvas, zbuf, ownerBuf, v0, v1, v2, q.tex, q.shade, q.tint, false, q.label);
+    drawTexturedTriangle(canvas, zbuf, ownerBuf, v0, v2, v3, q.tex, q.shade, q.tint, false, q.label);
+  }
+  translucent.sort((a, b) => a.avgZ - b.avgZ);
+  for (const q of translucent) {
+    const [v0, v1, v2, v3] = q.verts;
+    drawTexturedTriangle(canvas, zbuf, ownerBuf, v0, v1, v2, q.tex, q.shade, q.tint, true, q.label);
+    drawTexturedTriangle(canvas, zbuf, ownerBuf, v0, v2, v3, q.tex, q.shade, q.tint, true, q.label);
   }
 }
 
@@ -320,9 +239,65 @@ function drawDirectionGlyphOnTopCell(
   }
 }
 
+function collectQuads(
+  grid: VoxelGrid,
+  resolver: MinecraftModelResolver,
+  atlas: TextureAtlas,
+  project: (wx: number, wy: number, wz: number) => [number, number, number],
+  viewDir: Vec3Tuple,
+  depthShadeFn: ((depth: number) => number) | null,
+  focusPrefix?: string,
+): { opaque: PreparedQuad[]; translucent: PreparedQuad[] } {
+  const opaque: PreparedQuad[] = [];
+  const translucent: PreparedQuad[] = [];
+
+  for (const item of grid.entries()) {
+    const model = resolver.resolve(item.block);
+    const label = topSegment(item.block.path, focusPrefix);
+    const hasAbove = grid.has(item.x, item.y + 1, item.z);
+
+    for (const q of model.quads) {
+      const dot =
+        q.normal[0] * viewDir[0] + q.normal[1] * viewDir[1] + q.normal[2] * viewDir[2];
+      if (!q.doubleSided && dot <= 0.001) continue;
+
+      const p0 = project(item.x + q.v[0][0], item.y + q.v[0][1], item.z + q.v[0][2]);
+      const p1 = project(item.x + q.v[1][0], item.y + q.v[1][1], item.z + q.v[1][2]);
+      const p2 = project(item.x + q.v[2][0], item.y + q.v[2][1], item.z + q.v[2][2]);
+      const p3 = project(item.x + q.v[3][0], item.y + q.v[3][1], item.z + q.v[3][2]);
+
+      const avgZ = (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25;
+      const ao = hasAbove && Math.abs(q.normal[1]) < 0.5 ? 0.93 : 1.0;
+      const baseShade = shadeForNormal(q.normal, q.shade !== false) * ao;
+      const shade = depthShadeFn ? baseShade * depthShadeFn(avgZ) : baseShade;
+
+      const prepared: PreparedQuad = {
+        verts: [
+          { x: p0[0], y: p0[1], z: p0[2], u: q.uv[0][0], v: q.uv[0][1] },
+          { x: p1[0], y: p1[1], z: p1[2], u: q.uv[1][0], v: q.uv[1][1] },
+          { x: p2[0], y: p2[1], z: p2[2], u: q.uv[2][0], v: q.uv[2][1] },
+          { x: p3[0], y: p3[1], z: p3[2], u: q.uv[3][0], v: q.uv[3][1] },
+        ],
+        avgZ,
+        tex: atlas.getSprite(q.texture),
+        shade,
+        tint: q.tint ?? [1, 1, 1],
+        translucent: Boolean(q.translucent),
+        label,
+      };
+
+      if (prepared.translucent) translucent.push(prepared);
+      else opaque.push(prepared);
+    }
+  }
+
+  return { opaque, translucent };
+}
+
 function renderIsometricPanel(
   grid: VoxelGrid,
   bounds: BoundingBox,
+  resolver: MinecraftModelResolver,
   atlas: TextureAtlas,
   flipUV: boolean,
   width: number,
@@ -355,21 +330,21 @@ function renderIsometricPanel(
 
   const isoSpanW = spanX + spanZ;
   const isoSpanH = (spanX + spanZ) * 0.5 + spanY * 1.08;
-  const tileHalfW = Math.max(4, Math.min(28, Math.floor(Math.min(usableW / isoSpanW, usableH / isoSpanH))));
+  const tileHalfW = Math.max(4, Math.min(34, Math.floor(Math.min(usableW / isoSpanW, usableH / isoSpanH))));
   const tileHalfH = Math.max(2, Math.round(tileHalfW * 0.52));
   const tileVert = Math.max(5, Math.round(tileHalfW * 1.12));
 
-  const projRaw = (u: number, v: number, h: number): [number, number] => [
+  const projLocal = (u: number, v: number, h: number): [number, number] => [
     (u - v) * tileHalfW,
     (u + v) * tileHalfH - h * tileVert,
   ];
   const corners = [
-    projRaw(0, 0, 0),
-    projRaw(spanX, 0, 0),
-    projRaw(0, spanZ, 0),
-    projRaw(spanX, spanZ, 0),
-    projRaw(0, 0, spanY),
-    projRaw(spanX, spanZ, spanY),
+    projLocal(0, 0, 0),
+    projLocal(spanX, 0, 0),
+    projLocal(0, spanZ, 0),
+    projLocal(spanX, spanZ, 0),
+    projLocal(0, 0, spanY),
+    projLocal(spanX, spanZ, spanY),
   ];
   const minPX = Math.min(...corners.map((c) => c[0]));
   const maxPX = Math.max(...corners.map((c) => c[0]));
@@ -379,91 +354,55 @@ function renderIsometricPanel(
   const originX = width / 2 - (minPX + maxPX) / 2;
   const originY = padTop + usableH / 2 - (minPY + maxPY) / 2;
 
-  const project = (u: number, v: number, h: number): [number, number] => [
-    originX + (u - v) * tileHalfW,
-    originY + (u + v) * tileHalfH - h * tileVert,
-  ];
+  const project = (wx: number, wy: number, wz: number): [number, number, number] => {
+    const u = flipUV ? bounds.maxX + 1 - wx : wx - bounds.minX;
+    const v = flipUV ? bounds.maxZ + 1 - wz : wz - bounds.minZ;
+    const h = wy - bounds.minY;
+    return [
+      originX + (u - v) * tileHalfW,
+      originY + (u + v) * tileHalfH - h * tileVert,
+      u + v + h,
+    ];
+  };
 
-  const g0 = project(0, 0, 0);
-  const gU = project(spanX, 0, 0);
-  const gV = project(0, spanZ, 0);
-  const gUV = project(spanX, spanZ, 0);
+  // Subtle ground footprint border
+  const g0 = project(bounds.minX, bounds.minY, bounds.minZ);
+  const gX = project(bounds.maxX + 1, bounds.minY, bounds.minZ);
+  const gZ = project(bounds.minX, bounds.minY, bounds.maxZ + 1);
+  const gXZ = project(bounds.maxX + 1, bounds.minY, bounds.maxZ + 1);
   const gridCol: RGBA = [70, 84, 108, 120];
-  canvas.drawLine(g0[0], g0[1], gU[0], gU[1], gridCol);
-  canvas.drawLine(g0[0], g0[1], gV[0], gV[1], gridCol);
-  canvas.drawLine(gU[0], gU[1], gUV[0], gUV[1], gridCol);
-  canvas.drawLine(gV[0], gV[1], gUV[0], gUV[1], gridCol);
+  canvas.drawLine(g0[0], g0[1], gX[0], gX[1], gridCol);
+  canvas.drawLine(g0[0], g0[1], gZ[0], gZ[1], gridCol);
+  canvas.drawLine(gX[0], gX[1], gXZ[0], gXZ[1], gridCol);
+  canvas.drawLine(gZ[0], gZ[1], gXZ[0], gXZ[1], gridCol);
 
   if (annotated) {
-    const leftEdgePos = project(spanX * 0.5, spanZ + 1.1, 0);
-    const rightEdgePos = project(spanX + 1.1, spanZ * 0.5, 0);
+    const leftEdgePos = flipUV
+      ? project(bounds.minX + spanX * 0.5, bounds.minY, bounds.minZ - 1.1)
+      : project(bounds.minX + spanX * 0.5, bounds.minY, bounds.maxZ + 2.1);
+    const rightEdgePos = flipUV
+      ? project(bounds.minX - 1.1, bounds.minY, bounds.minZ + spanZ * 0.5)
+      : project(bounds.maxX + 2.1, bounds.minY, bounds.minZ + spanZ * 0.5);
     canvas.drawText(flipUV ? "NORTH (-Z)" : "SOUTH (+Z)", leftEdgePos[0] - 28, leftEdgePos[1], [148, 163, 184, 255], 1);
     canvas.drawText(flipUV ? "WEST (-X)" : "EAST (+X)", rightEdgePos[0] - 22, rightEdgePos[1], [148, 163, 184, 255], 1);
   }
 
-  const items = grid.entries().map((e) => {
-    const u = flipUV ? bounds.maxX - e.x : e.x - bounds.minX;
-    const v = flipUV ? bounds.maxZ - e.z : e.z - bounds.minZ;
-    const h = e.y - bounds.minY;
-    return { ...e, u, v, h };
-  });
-  items.sort((a, b) => a.u + a.v - (b.u + b.v) || a.h - b.h || a.u - b.u);
-
+  const viewDir: Vec3Tuple = flipUV ? [-0.577, 0.577, -0.577] : [0.577, 0.577, 0.577];
+  const zbuf = new Float32Array(width * height).fill(-Infinity);
   const ownerBuf: (string | null)[] | undefined = annotated
     ? new Array<string | null>(width * height).fill(null)
     : undefined;
 
-  for (const item of items) {
-    const topTex = atlas.getTexture(item.block, "top");
-    const sideTex = atlas.getTexture(item.block, "side");
-    const translucent = isGlassId(item.block.id) || isFluidId(item.block.id);
-    const subBoxes = blockSubBoxes(item.block, flipUV);
-    const ao = grid.has(item.x, item.y + 1, item.z) ? 0.92 : 1.0;
-    const segLabel = topSegment(item.block.path, focusPrefix);
-
-    for (const sb of subBoxes) {
-      const u0 = item.u + sb.u0;
-      const u1 = item.u + sb.u1;
-      const v0 = item.v + sb.v0;
-      const v1 = item.v + sb.v1;
-      const h0 = item.h + sb.h0;
-      const h1 = item.h + sb.h1;
-
-      drawIsoParallelogram(
-        canvas,
-        project(u0, v1, h1),
-        project(u1, v1, h1),
-        project(u0, v1, h0),
-        sideTex,
-        0.82 * ao,
-        translucent,
-        segLabel,
-        ownerBuf,
-      );
-      drawIsoParallelogram(
-        canvas,
-        project(u1, v1, h1),
-        project(u1, v0, h1),
-        project(u1, v1, h0),
-        sideTex,
-        0.66 * ao,
-        translucent,
-        segLabel,
-        ownerBuf,
-      );
-      drawIsoParallelogram(
-        canvas,
-        project(u0, v0, h1),
-        project(u1, v0, h1),
-        project(u0, v1, h1),
-        topTex,
-        1.0,
-        translucent,
-        segLabel,
-        ownerBuf,
-      );
-    }
-  }
+  const { opaque, translucent } = collectQuads(
+    grid,
+    resolver,
+    atlas,
+    project,
+    viewDir,
+    null,
+    focusPrefix,
+  );
+  rasterizeQuads(canvas, zbuf, ownerBuf, opaque, translucent);
 
   if (annotated && ownerBuf) {
     const visibleSums = new Map<string, { sx: number; sy: number; n: number }>();
@@ -500,6 +439,7 @@ type OrthoMode = "front" | "right" | "top";
 function renderOrthoPanel(
   grid: VoxelGrid,
   bounds: BoundingBox,
+  resolver: MinecraftModelResolver,
   atlas: TextureAtlas,
   mode: OrthoMode,
   width: number,
@@ -525,7 +465,7 @@ function renderOrthoPanel(
 
   const cell = Math.max(
     5,
-    Math.min(28, Math.floor(Math.min((width - leftPad - rightPad) / cols, (height - topPad - bottomPad) / rows))),
+    Math.min(34, Math.floor(Math.min((width - leftPad - rightPad) / cols, (height - topPad - bottomPad) / rows))),
   );
   const gridW = cols * cell;
   const gridH = rows * cell;
@@ -534,113 +474,66 @@ function renderOrthoPanel(
 
   canvas.fillRect(ox - 1, oy - 1, gridW + 2, gridH + 2, [28, 35, 48, 255]);
 
-  const partHits = new Map<string, { sx: number; sy: number; n: number }>();
-
-  const drawOrthoBlock = (
-    px: number,
-    py: number,
-    block: BlockSpec,
-    face: "top" | "side",
-    depthShade: number,
-  ) => {
-    const tex = atlas.getTexture(block, face);
-    const translucent = isGlassId(block.id) || isFluidId(block.id);
-    const slabBottom = isSlabId(block.id) && (block.states?.type ?? "bottom") === "bottom" && mode !== "top";
-    const slabTop = isSlabId(block.id) && block.states?.type === "top" && mode !== "top";
-    const flatFloor =
-      (block.id === "redstone_wire" || block.id === "repeater" || block.id === "comparator" || block.id.endsWith("_carpet")) &&
-      mode !== "top";
-    const fence = isFenceId(block.id) && mode !== "top";
-
-    for (let dy = 0; dy < cell; dy++) {
-      const fy = dy / cell;
-      if (slabBottom && fy < 0.5) continue;
-      if (slabTop && fy >= 0.5) continue;
-      if (flatFloor && fy < 0.78) continue;
-      for (let dx = 0; dx < cell; dx++) {
-        const fx = dx / cell;
-        if (fence && (fx < 0.25 || fx > 0.75) && !(fy > 0.35 && fy < 0.55) && !(fy > 0.7 && fy < 0.88)) {
-          continue;
-        }
-        const [r, g, b, a] = sampleTex(tex, fx, fy, depthShade);
-        if (a < 16) continue;
-        canvas.blendPixel(px + dx, py + dy, r, g, b, translucent ? Math.min(a, 155) : a);
-      }
-    }
-  };
+  let project: (wx: number, wy: number, wz: number) => [number, number, number];
+  let viewDir: Vec3Tuple;
+  let minDepth: number;
+  let maxDepth: number;
 
   if (mode === "front") {
-    for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-      const depthT = spanZ <= 1 ? 1 : (z - bounds.minZ) / (spanZ - 1);
-      const shade = 0.62 + depthT * 0.38;
-      for (let y = bounds.minY; y <= bounds.maxY; y++) {
-        for (let x = bounds.minX; x <= bounds.maxX; x++) {
-          const blk = grid.get(x, y, z);
-          if (!blk) continue;
-          const px = ox + (x - bounds.minX) * cell;
-          const py = oy + (bounds.maxY - y) * cell;
-          drawOrthoBlock(px, py, blk, "side", shade);
-          const lbl = topSegment(blk.path, focusPrefix);
-          if (lbl && depthT >= 0.5) {
-            const p = partHits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
-            p.sx += px + cell / 2;
-            p.sy += py + cell / 2;
-            p.n++;
-            partHits.set(lbl, p);
-          }
-        }
-      }
-    }
+    project = (wx, wy, wz) => [ox + (wx - bounds.minX) * cell, oy + (bounds.maxY + 1 - wy) * cell, wz];
+    viewDir = [0, 0, 1];
+    minDepth = bounds.minZ;
+    maxDepth = bounds.maxZ + 1;
   } else if (mode === "right") {
-    for (let x = bounds.minX; x <= bounds.maxX; x++) {
-      const depthT = spanX <= 1 ? 1 : (x - bounds.minX) / (spanX - 1);
-      const shade = 0.62 + depthT * 0.38;
-      for (let y = bounds.minY; y <= bounds.maxY; y++) {
-        for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-          const blk = grid.get(x, y, z);
-          if (!blk) continue;
-          const px = ox + (bounds.maxZ - z) * cell;
-          const py = oy + (bounds.maxY - y) * cell;
-          drawOrthoBlock(px, py, blk, "side", shade);
-          const lbl = topSegment(blk.path, focusPrefix);
-          if (lbl && depthT >= 0.5) {
-            const p = partHits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
-            p.sx += px + cell / 2;
-            p.sy += py + cell / 2;
-            p.n++;
-            partHits.set(lbl, p);
-          }
-        }
-      }
-    }
+    project = (wx, wy, wz) => [ox + (bounds.maxZ + 1 - wz) * cell, oy + (bounds.maxY + 1 - wy) * cell, wx];
+    viewDir = [1, 0, 0];
+    minDepth = bounds.minX;
+    maxDepth = bounds.maxX + 1;
   } else {
-    const topMost = new Map<string, { px: number; py: number; blk: BlockSpec }>();
-    for (let y = bounds.minY; y <= bounds.maxY; y++) {
-      const heightT = spanY <= 1 ? 1 : (y - bounds.minY) / (spanY - 1);
-      const shade = 0.65 + heightT * 0.35;
-      for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
-        for (let x = bounds.minX; x <= bounds.maxX; x++) {
-          const blk = grid.get(x, y, z);
-          if (!blk) continue;
-          const px = ox + (x - bounds.minX) * cell;
-          const py = oy + (z - bounds.minZ) * cell;
-          drawOrthoBlock(px, py, blk, "top", shade);
-          topMost.set(`${x},${z}`, { px, py, blk });
-          const lbl = topSegment(blk.path, focusPrefix);
-          if (lbl) {
-            const p = partHits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
-            p.sx += px + cell / 2;
-            p.sy += py + cell / 2;
-            p.n++;
-            partHits.set(lbl, p);
-          }
-        }
+    project = (wx, wy, wz) => [ox + (wx - bounds.minX) * cell, oy + (wz - bounds.minZ) * cell, wy];
+    viewDir = [0, 1, 0];
+    minDepth = bounds.minY;
+    maxDepth = bounds.maxY + 1;
+  }
+
+  const depthSpan = Math.max(1, maxDepth - minDepth);
+  const depthShadeFn = (d: number) => {
+    const t = Math.max(0, Math.min(1, (d - minDepth) / depthSpan));
+    return 0.72 + t * 0.28;
+  };
+
+  const zbuf = new Float32Array(width * height).fill(-Infinity);
+  const ownerBuf: (string | null)[] | undefined = annotated
+    ? new Array<string | null>(width * height).fill(null)
+    : undefined;
+
+  const { opaque, translucent } = collectQuads(
+    grid,
+    resolver,
+    atlas,
+    project,
+    viewDir,
+    depthShadeFn,
+    focusPrefix,
+  );
+  rasterizeQuads(canvas, zbuf, ownerBuf, opaque, translucent);
+
+  if (mode === "top" && annotated) {
+    const topMost = new Map<string, { y: number; px: number; py: number; blk: BlockSpec }>();
+    for (const e of grid.entries()) {
+      const k = `${e.x},${e.z}`;
+      const prev = topMost.get(k);
+      if (!prev || e.y > prev.y) {
+        topMost.set(k, {
+          y: e.y,
+          px: ox + (e.x - bounds.minX) * cell,
+          py: oy + (e.z - bounds.minZ) * cell,
+          blk: e.block,
+        });
       }
     }
-    if (annotated) {
-      for (const { px, py, blk } of topMost.values()) {
-        drawDirectionGlyphOnTopCell(canvas, px, py, cell, blk);
-      }
+    for (const { px, py, blk } of topMost.values()) {
+      drawDirectionGlyphOnTopCell(canvas, px, py, cell, blk);
     }
   }
 
@@ -671,12 +564,26 @@ function renderOrthoPanel(
     canvas.drawText(hAxis, ox + gridW - 44, oy + gridH + 15, [100, 116, 139, 255], 1);
     canvas.drawText(vAxis, 6, oy - 10, [100, 116, 139, 255], 1);
 
-    for (const [label, acc] of partHits) {
-      const col = colorForLabel(label, labelColorIndex);
-      const sx = Math.round(acc.sx / acc.n);
-      const sy = Math.round(acc.sy / acc.n);
-      canvas.fillRect(sx - 2, sy - 2, 5, 5, col);
-      canvas.strokeRect(sx - 2, sy - 2, 5, 5, [15, 20, 28, 255]);
+    if (ownerBuf) {
+      const hits = new Map<string, { sx: number; sy: number; n: number }>();
+      for (let py = oy; py < oy + gridH; py++) {
+        for (let px = ox; px < ox + gridW; px++) {
+          const lbl = ownerBuf[py * width + px];
+          if (!lbl) continue;
+          const acc = hits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
+          acc.sx += px;
+          acc.sy += py;
+          acc.n++;
+          hits.set(lbl, acc);
+        }
+      }
+      for (const [label, acc] of hits) {
+        const col = colorForLabel(label, labelColorIndex);
+        const sx = Math.round(acc.sx / acc.n);
+        const sy = Math.round(acc.sy / acc.n);
+        canvas.fillRect(sx - 2, sy - 2, 5, 5, col);
+        canvas.strokeRect(sx - 2, sy - 2, 5, 5, [15, 20, 28, 255]);
+      }
     }
   }
 
@@ -685,7 +592,9 @@ function renderOrthoPanel(
 }
 
 export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): RenderedPack {
-  const atlas = new TextureAtlas(options.texturesDir);
+  const assetsDir = options.assetsDir ?? DEFAULT_ASSETS_DIR;
+  const resolver = new MinecraftModelResolver(assetsDir);
+  const atlas = new TextureAtlas(assetsDir);
   const bounds = grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   const labelColorIndex = new Map<string, number>();
 
@@ -703,6 +612,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   const isoSE = renderIsometricPanel(
     grid,
     bounds,
+    resolver,
     atlas,
     false,
     isoW,
@@ -715,6 +625,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   const isoNW = renderIsometricPanel(
     grid,
     bounds,
+    resolver,
     atlas,
     true,
     isoW,
@@ -727,6 +638,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   const front = renderOrthoPanel(
     grid,
     bounds,
+    resolver,
     atlas,
     "front",
     orthoW,
@@ -739,6 +651,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   const right = renderOrthoPanel(
     grid,
     bounds,
+    resolver,
     atlas,
     "right",
     orthoW,
@@ -751,6 +664,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   const top = renderOrthoPanel(
     grid,
     bounds,
+    resolver,
     atlas,
     "top",
     orthoW,
@@ -812,9 +726,10 @@ export function renderComparisonImage(
   rightGrid: VoxelGrid,
   leftMeta: { title: string; lint: LintReport },
   rightMeta: { title: string; lint: LintReport },
-  texturesDir?: string,
+  assetsDir = DEFAULT_ASSETS_DIR,
 ): Buffer {
-  const atlas = new TextureAtlas(texturesDir);
+  const resolver = new MinecraftModelResolver(assetsDir);
+  const atlas = new TextureAtlas(assetsDir);
   const w = 560;
   const h = 400;
   const headerH = 54;
@@ -834,10 +749,10 @@ export function renderComparisonImage(
   const lb = leftGrid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   const rb = rightGrid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
 
-  const leftSE = renderIsometricPanel(leftGrid, lb, atlas, false, w, h, false, `${leftMeta.title} (FRONT-RIGHT)`, new Map());
-  const rightSE = renderIsometricPanel(rightGrid, rb, atlas, false, w, h, false, `${rightMeta.title} (FRONT-RIGHT)`, new Map());
-  const leftNW = renderIsometricPanel(leftGrid, lb, atlas, true, w, h, false, `${leftMeta.title} (BACK-LEFT)`, new Map());
-  const rightNW = renderIsometricPanel(rightGrid, rb, atlas, true, w, h, false, `${rightMeta.title} (BACK-LEFT)`, new Map());
+  const leftSE = renderIsometricPanel(leftGrid, lb, resolver, atlas, false, w, h, false, `${leftMeta.title} (FRONT-RIGHT)`, new Map());
+  const rightSE = renderIsometricPanel(rightGrid, rb, resolver, atlas, false, w, h, false, `${rightMeta.title} (FRONT-RIGHT)`, new Map());
+  const leftNW = renderIsometricPanel(leftGrid, lb, resolver, atlas, true, w, h, false, `${leftMeta.title} (BACK-LEFT)`, new Map());
+  const rightNW = renderIsometricPanel(rightGrid, rb, resolver, atlas, true, w, h, false, `${rightMeta.title} (BACK-LEFT)`, new Map());
 
   canvas.blit(leftSE, gap, headerH + gap);
   canvas.blit(rightSE, gap * 2 + w, headerH + gap);

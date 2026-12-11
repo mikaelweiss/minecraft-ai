@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseMcfunction } from "../src/baseline";
 import { lintGrid } from "../src/linter";
 import { loadBuild } from "../src/loader";
+import { MinecraftModelResolver } from "../src/mcmodels";
 import { renderBuildSheet, renderComparisonImage } from "../src/renderer";
 import { compilePart, part } from "../src/sdk";
 import { renderHorizontalSlice } from "../src/slices";
@@ -144,5 +145,35 @@ describe("diverse examples and multi-scale inspection", () => {
       { title: baseBuild.label, lint: baseBuild.lint },
     );
     expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  });
+});
+
+describe("minecraft model resolver", () => {
+  test("resolves real per-face textures, rotations, crossed plants, and multipart redstone", () => {
+    const resolver = new MinecraftModelResolver();
+
+    const obsWest = resolver.resolve({ id: "observer", states: { facing: "west" } });
+    const frontQuad = obsWest.quads.find((q) => q.texture === "block/observer_front");
+    const backQuad = obsWest.quads.find((q) => q.texture === "block/observer_back");
+    expect(frontQuad).toBeDefined();
+    expect(backQuad).toBeDefined();
+    expect(frontQuad!.normal[0]).toBeLessThan(-0.9); // facing west (-X)
+    expect(backQuad!.normal[0]).toBeGreaterThan(0.9); // output dot facing east (+X)
+
+    const pistonWest = resolver.resolve({ id: "piston", states: { facing: "west" } });
+    const headQuad = pistonWest.quads.find((q) => q.texture === "block/piston_top");
+    expect(headQuad).toBeDefined();
+    expect(headQuad!.normal[0]).toBeLessThan(-0.9);
+
+    const cane = resolver.resolve({ id: "sugar_cane" });
+    expect(cane.quads.length).toBe(4);
+    expect(cane.quads[0].doubleSided).toBe(true);
+    expect(cane.quads[0].tint).toBeDefined();
+
+    const wire = resolver.resolve({
+      id: "redstone_wire",
+      states: { east: "side", west: "side", north: "none", south: "none" },
+    });
+    expect(wire.quads.some((q) => q.texture.includes("redstone_dust"))).toBe(true);
   });
 });

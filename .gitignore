@@ -1,4 +1,6 @@
 node_modules/
 out/
+builds/
+runs/
 .DS_Store
 *.log
