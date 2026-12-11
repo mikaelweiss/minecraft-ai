@@ -1,69 +1,76 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseMcfunction } from "./baseline";
-import { formatLintReport, lintGrid } from "./linter";
+import { formatLintReport } from "./linter";
+import { loadBuild } from "./loader";
 import { renderBuildSheet, renderComparisonImage } from "./renderer";
-import { type SceneDoc, compileScene } from "./scene";
 import {
   renderHorizontalSlice,
   renderKeySlices,
   renderVerticalSliceX,
   renderVerticalSliceZ,
 } from "./slices";
-import { loadBuildTarget, startViewer } from "./viewer";
+import { startViewer } from "./viewer";
 
-const SCHEMA_HELP = `mcai Scene JSON Schema
-======================
-Top-level fields:
-  name: string
-  palette: Record<string, string>  (semantic role -> minecraft block id, e.g. "wall": "oak_planks")
-  symmetry?: { axis: "x" | "z", center?: number }
-  parts: ScenePart[]
+const SDK_PATH = resolve(join(import.meta.dir, "index.ts"));
+const CLI_PATH = resolve(join(import.meta.dir, "cli.ts"));
 
-Common fields on every part:
-  id: string                       (unique name used by anchors and #id image labels)
-  at?: [x, y, z]                   (explicit origin when not anchored)
-  anchor?: {
-    ref: string,                   (id of a previously declared part)
-    mode: "on_top_of" | "below" | "flush_north" | "flush_south" | "flush_east" | "flush_west" | "centered_on" | "inside",
-    alignX?: "start" | "center" | "end",
-    alignZ?: "start" | "center" | "end",
-    alignY?: "bottom" | "center" | "top",
-    offset?: [dx, dy, dz]
-  }
-  mirror?: "x" | "z"               (mirror part blocks across mirrorCenter or symmetry center)
-  mirrorCenter?: number
+const API_HELP = `mcai TypeScript SDK Reference
+=============================
+Import:
+  import { part } from "${SDK_PATH}"
 
-Part types:
-  1. box:        { type: "box", size: [w,h,d], role, hollow?, floorRole?, ceilingRole?, cornerRole? }
-  2. room:       { type: "room", size: [w,h,d], wallRole, floorRole?, ceilingRole?, cornerRole?, baseRole?, beamRole? }
-  3. gable_roof: { type: "gable_roof", ridgeAxis: "x"|"z", size?: [w,d], roofRole, trimRole?, ridgeRole?, gableWallRole?, gableFrameRole?, overhang?, gableOverhang? }
-  4. porch:      { type: "porch", size: [w,h,d], floorRole, pillarRole?, railingRole?, roofRole?, roofTrimRole?, stepsRole?, stepsSide?, stepsWidth?, attachSide?, deckHeight? }
-  5. door:       { type: "door", on: "<part_id>", side: "north"|"south"|"east"|"west", align?, offset?, floorOffset?, width?: 1|2, role, frameRole? }
-  6. window:     { type: "window", on: "<part_id>", side, align?, offset?, elevation?, width?, height?, role, sillRole?, shutterRole?, headerRole? }
-  7. dormer:     { type: "dormer", on: "<gable_roof_id>", side, align?, offset?, width?, height?, wallRole, roofRole, trimRole?, windowRole, sillRole? }
-  8. chimney:    { type: "chimney", size?: [w,d], height?, aboveRoof?, role, capRole?, accentRole? }
-  9. pillar:     { type: "pillar", height, role, baseRole?, capRole? }
- 10. stairs:     { type: "stairs", facing, width, height, role, solidBaseRole?, railingRole? }
- 11. wall:       { type: "wall", from: [x,y,z], to: [x,y,z], height, role, capRole?, postRole?, postEvery? }
- 12. blocks:     { type: "blocks", blocks: [{ pos: [dx,dy,dz], role, states? }] }
+Define reusable units in local (0, 0, 0) coordinates:
+  export const myUnit = part("my_unit", (b) => { ... })
+  export default part("main_build", (b) => { ... })
 
-Directions: north=-Z, south=+Z (front), east=+X (right), west=-X (left), up=+Y.
+Builder methods on b:
+  b.set([x, y, z], block, states?, { overwrite? })
+  b.carve([x, y, z])
+  b.carveBox([x1, y1, z1], [x2, y2, z2])
+  b.fill([x1, y1, z1], [x2, y2, z2], block, { mode?: "solid"|"hollow"|"walls"|"outline", states?, overwrite? })
+  b.line([x1, y1, z1], [x2, y2, z2], block, states?)
+  b.door([x, y, z], "oak_door", facing, { hinge?, open? })
+  b.layer(y, legend, rows, { origin?: [ox, oz], overwrite? })     // 2D horizontal ASCII grid (rows N->S, cols W->E; "." skips, "_" carves)
+  b.facade("xy"|"zy", fixed, legend, rows, { origin?: [oh, oy] }) // 2D vertical ASCII grid (top row = highest Y)
+  b.socket(name, [x, y, z], facing?)                              // named connection point (auto-rotates when placed)
+  b.group(id, (sub) => { ... })                                   // inline hierarchy scope for --focus inspection
+  b.place(id, childPart, {
+    at?: [x, y, z],
+    rotate?: 0 | 90 | 180 | 270,                                  // auto-rotates all facing/axis/connections
+    mirror?: "x" | "z",                                           // auto-mirrors facing/hinge/stair shapes
+    align?: { to: handle, mode: "on_top_of"|"below"|"flush_north"|"flush_south"|"flush_east"|"flush_west"|"centered_on"|"inside", alignX?, alignY?, alignZ?, offset? },
+    snap?: { mySocket: string, to: handle, socket: string, autoRotate?: boolean, matchFacing?: boolean, offset?: [dx, dy, dz] },
+    repeat?: { count: number, step: [dx, dy, dz], rotateStep?: 0|90|180|270 },
+    overwrite?: boolean,
+  }) -> PlacedHandle ({ id, path, box, sockets, instances, socket(name) })
+  b.markInterior([x1, y1, z1], [x2, y2, z2])                      // opt-in roof-leak check for enclosed rooms
+  b.symmetry("x"|"z", center?)                                    // opt-in symmetry check
+
+Block inputs:
+  "stone_bricks"
+  "repeater[facing=east,delay=3]"
+  ["observer", { facing: "south" }]
+
+Directions: north=-Z, south=+Z, east=+X, west=-X, up=+Y.
 `;
 
 function usage(): void {
-  console.log(`mcai - Agent-first Minecraft building & A/B benchmark CLI
+  console.log(`mcai - Composable TypeScript Minecraft builder & A/B benchmark CLI
 
 Commands:
-  mcai init <dir> --mode structured|baseline   Create an agent workspace with starter file
-  mcai build <scene.json> [--out dir]          Compile structured scene + annotated renders + slices + lint
-  mcai build-raw <file.mcfunction> [--out dir] Compile raw baseline commands + plain unannotated render
-  mcai inspect <scene.json> [--y N] [--slice-x N] [--slice-z N] [--part id]
-  mcai lint <scene.json|file.mcfunction>       Run spatial linter on any build
-  mcai compare <fileA> <fileB> [--out img.png] Side-by-side comparison PNG + scorecard
-  mcai view <fileA> [fileB] [--port 3456]      Interactive 3D browser viewer
-  mcai schema                                  Print the structured Scene JSON schema
+  mcai init <dir> --mode ts|baseline                               Create an agent workspace
+  mcai build <build.ts> [--export name] [--focus path] [--cutaway-y N] [--out dir]
+                                                                   Compile TS build, render annotated PNG, print hierarchy, slices, lint, and export .mcfunction
+  mcai build-raw <file.mcfunction> [--out dir]                     Compile raw baseline commands + plain unannotated PNG
+  mcai inspect <build.ts> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]
+                                                                   Zoom into a specific layer, cross-section, or component path
+  mcai lint <build.ts|file.mcfunction> [--export name]             Run spatial & redstone linter
+  mcai compare <fileA> <fileB> [--out comparison.png]              Side-by-side comparison PNG + scorecard
+  mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]
+                                                                   Interactive 3D browser viewer
+  mcai api                                                         Print the TypeScript SDK reference
 `);
 }
 
@@ -88,85 +95,74 @@ function positionalArgs(args: string[]): string[] {
 function runInit(args: string[]): void {
   const pos = positionalArgs(args);
   const targetDir = pos[0];
-  const mode = (getFlag(args, "--mode") ?? "structured") as "structured" | "baseline";
-  if (!targetDir || (mode !== "structured" && mode !== "baseline")) {
-    console.error("Usage: mcai init <dir> --mode structured|baseline");
+  const mode = (getFlag(args, "--mode") ?? "ts") as "ts" | "baseline";
+  if (!targetDir || (mode !== "ts" && mode !== "baseline")) {
+    console.error("Usage: mcai init <dir> --mode ts|baseline");
     process.exit(1);
   }
   const absDir = resolve(targetDir);
   mkdirSync(absDir, { recursive: true });
 
-  if (mode === "structured") {
-    const starter: SceneDoc = {
-      name: "new_build",
-      palette: {
-        foundation: "cobblestone",
-        wall: "oak_planks",
-        frame: "oak_log",
-        floor: "oak_planks",
-        roof: "spruce_stairs",
-        roof_trim: "cobblestone_stairs",
-        ridge: "cobblestone_slab",
-        glass: "glass_pane",
-        door: "oak_door",
-      },
-      parts: [
-        { id: "foundation", type: "box", at: [0, 0, 0], size: [9, 1, 7], role: "foundation" },
-        {
-          id: "main_room",
-          type: "room",
-          size: [9, 4, 7],
-          anchor: { ref: "foundation", mode: "on_top_of" },
-          wallRole: "wall",
-          cornerRole: "frame",
-        },
-        {
-          id: "main_roof",
-          type: "gable_roof",
-          anchor: { ref: "main_room", mode: "on_top_of" },
-          ridgeAxis: "x",
-          roofRole: "roof",
-          trimRole: "roof_trim",
-          ridgeRole: "ridge",
-          gableWallRole: "wall",
-          overhang: 1,
-        },
-        { id: "front_door", type: "door", on: "main_room", side: "south", align: "center", role: "door" },
-      ],
-    };
-    writeFileSync(join(absDir, "scene.json"), JSON.stringify(starter, null, 2) + "\n");
+  if (mode === "ts") {
     writeFileSync(
-      join(absDir, "INSTRUCTIONS.md"),
-      `# Structured Mode Workspace
+      join(absDir, "build.ts"),
+      `import { part } from "${SDK_PATH}";
 
-Edit \`scene.json\`, then compile and inspect with:
+export const unit = part("unit", (b) => {
+  b.fill([0, 0, 0], [4, 0, 4], "stone_bricks");
+  b.set([2, 1, 2], "redstone_lamp");
+  b.socket("top", [0, 2, 0], "up");
+});
 
-\`\`\`
-bun run /Users/mikaelweiss/code/minecraft-ai/src/cli.ts build scene.json
-\`\`\`
-
-Run \`bun run /Users/mikaelweiss/code/minecraft-ai/src/cli.ts schema\` to see all part types and anchors.
-Inspect \`out/annotated.png\`, the 2D floor plans, and the lint output after every edit until there are 0 errors.
+export default part("main", (b) => {
+  b.place("base", unit, { at: [0, 0, 0] });
+});
 `,
     );
-    console.log(`Initialized structured workspace at ${absDir}`);
-    console.log(`Starter file: ${join(absDir, "scene.json")}`);
+    writeFileSync(
+      join(absDir, "INSTRUCTIONS.md"),
+      `# TypeScript SDK Workspace
+
+Build your structure in \`build.ts\` using \`part()\` components.
+
+Compile, render, and lint:
+\`\`\`sh
+bun run ${CLI_PATH} build build.ts
+\`\`\`
+
+Inspect a single exported unit in isolation:
+\`\`\`sh
+bun run ${CLI_PATH} build build.ts --export <exportName>
+\`\`\`
+
+Zoom into any nested component or room (with optional ceiling cutaway):
+\`\`\`sh
+bun run ${CLI_PATH} inspect build.ts --focus <path> --cutaway-y <Y>
+\`\`\`
+
+Print the SDK reference anytime:
+\`\`\`sh
+bun run ${CLI_PATH} api
+\`\`\`
+`,
+    );
+    console.log(`Initialized TypeScript workspace at ${absDir}`);
+    console.log(`Starter file: ${join(absDir, "build.ts")}`);
   } else {
     writeFileSync(
       join(absDir, "build.mcfunction"),
-      `# Raw Minecraft commands (setblock and fill)\nfill 0 0 0 8 0 6 minecraft:cobblestone\n`,
+      `# Raw Minecraft commands (setblock and fill)\nfill 0 0 0 4 0 4 minecraft:stone_bricks\n`,
     );
     writeFileSync(
       join(absDir, "INSTRUCTIONS.md"),
       `# Baseline Mode Workspace
 
-Edit \`build.mcfunction\` using standard Minecraft \`setblock\` and \`fill\` commands, then render with:
-
+Edit \`build.mcfunction\` with standard \`setblock\` and \`fill\` commands, then render:
+\`\`\`sh
+bun run ${CLI_PATH} build-raw build.mcfunction
 \`\`\`
-bun run /Users/mikaelweiss/code/minecraft-ai/src/cli.ts build-raw build.mcfunction
-\`\`\`
 
-Inspect \`out/plain.png\` after each render to verify your work visually.
+Inspect \`out/plain.png\` after each render.
 `,
     );
     console.log(`Initialized baseline workspace at ${absDir}`);
@@ -174,24 +170,27 @@ Inspect \`out/plain.png\` after each render to verify your work visually.
   }
 }
 
-function runBuildStructured(args: string[]): void {
+async function runBuild(args: string[]): Promise<void> {
   const pos = positionalArgs(args);
   const inputPath = pos[0];
   if (!inputPath) {
-    console.error("Usage: mcai build <scene.json> [--out dir]");
+    console.error("Usage: mcai build <build.ts> [--export name] [--focus path] [--cutaway-y N] [--out dir]");
     process.exit(1);
   }
   const absIn = resolve(inputPath);
+  const exportName = getFlag(args, "--export");
+  const focus = getFlag(args, "--focus");
+  const cutawayStr = getFlag(args, "--cutaway-y");
+  const maxY = cutawayStr !== undefined ? Number(cutawayStr) : undefined;
   const outDir = resolve(getFlag(args, "--out") ?? join(dirname(absIn), "out"));
   mkdirSync(outDir, { recursive: true });
 
-  const doc = JSON.parse(readFileSync(absIn, "utf8")) as SceneDoc;
-  const compiled = compileScene(doc);
-  const lint = lintGrid(compiled.grid, { rooms: compiled.rooms, symmetry: doc.symmetry });
-  const rendered = renderBuildSheet(compiled.grid, {
+  const loaded = await loadBuild(absIn, { exportName, focus, maxY });
+  const rendered = renderBuildSheet(loaded.grid, {
     annotated: true,
-    title: doc.name || basename(absIn),
-    lint,
+    title: loaded.label,
+    focusPrefix: focus,
+    lint: loaded.lint,
   });
 
   const annotatedPath = join(outDir, "annotated.png");
@@ -200,41 +199,55 @@ function runBuildStructured(args: string[]): void {
     writeFileSync(join(outDir, `${viewName}.png`), buf);
   }
   const mcfuncPath = join(outDir, "build.mcfunction");
-  writeFileSync(mcfuncPath, compiled.grid.toMcfunction());
+  writeFileSync(mcfuncPath, loaded.grid.toMcfunction());
 
-  const partBounds = [...compiled.grid.computePartBounds().entries()].map(([id, b]) => ({
-    id,
-    min: [b.minX, b.minY, b.minZ],
-    max: [b.maxX, b.maxY, b.maxZ],
-    size: [b.maxX - b.minX + 1, b.maxY - b.minY + 1, b.maxZ - b.minZ + 1],
-  }));
-  const bounds = compiled.grid.bounds();
+  const paths = loaded.grid.listPaths();
+  const bounds = loaded.grid.bounds();
   writeFileSync(
     join(outDir, "manifest.json"),
-    JSON.stringify({ name: doc.name, blockCount: compiled.grid.size, bounds, parts: partBounds, lint }, null, 2) +
-      "\n",
+    JSON.stringify(
+      {
+        label: loaded.label,
+        exports: loaded.availableExports,
+        blockCount: loaded.grid.size,
+        bounds,
+        paths,
+        lint: loaded.lint,
+      },
+      null,
+      2,
+    ) + "\n",
   );
 
-  console.log(`Build: ${doc.name} (${compiled.grid.size} blocks)`);
+  console.log(`Build: ${loaded.label} (${loaded.grid.size} blocks)`);
+  if (loaded.availableExports.length > 1) {
+    console.log(`Part exports: ${loaded.availableExports.join(", ")}`);
+  }
   if (bounds) {
     console.log(
       `Bounds: (${bounds.minX}, ${bounds.minY}, ${bounds.minZ}) -> (${bounds.maxX}, ${bounds.maxY}, ${bounds.maxZ})  [${bounds.maxX - bounds.minX + 1}x${bounds.maxY - bounds.minY + 1}x${bounds.maxZ - bounds.minZ + 1}]`,
     );
   }
-  if (compiled.errors.length > 0) {
-    console.log("\nCompile Errors:");
-    for (const err of compiled.errors) console.log(`  - ${err}`);
+  if (loaded.errors.length > 0) {
+    console.log("\nBuild Errors:");
+    for (const err of loaded.errors) console.log(`  - ${err}`);
   }
-  console.log(`\n${formatLintReport(lint)}`);
+  console.log(`\n${formatLintReport(loaded.lint)}`);
 
-  console.log("\nParts Manifest:");
-  for (const p of partBounds) {
-    console.log(
-      `  #${p.id.padEnd(18)} [${p.min.join(",")}] -> [${p.max.join(",")}]  (${p.size.join("x")})`,
-    );
+  if (paths.length > 0) {
+    console.log("\nComponent Hierarchy (pass any path to --focus):");
+    for (const p of paths.slice(0, 32)) {
+      const sz = `${p.box.maxX - p.box.minX + 1}x${p.box.maxY - p.box.minY + 1}x${p.box.maxZ - p.box.minZ + 1}`;
+      console.log(
+        `  ${p.path.padEnd(36)} ${String(p.blockCount).padStart(5)} blk  [${p.box.minX},${p.box.minY},${p.box.minZ}]->[${p.box.maxX},${p.box.maxY},${p.box.maxZ}] (${sz})`,
+      );
+    }
+    if (paths.length > 32) {
+      console.log(`  ... +${paths.length - 32} more nested paths`);
+    }
   }
 
-  console.log("\n" + renderKeySlices(compiled.grid, compiled.rooms));
+  console.log("\n" + renderKeySlices(loaded.grid));
   console.log(`\nAnnotated Sheet: ${annotatedPath}`);
   console.log(`Minecraft Export: ${mcfuncPath}`);
 }
@@ -268,80 +281,80 @@ function runBuildRaw(args: string[]): void {
   console.log(`Render: ${plainPath}`);
 }
 
-function runInspect(args: string[]): void {
+async function runInspect(args: string[]): Promise<void> {
   const pos = positionalArgs(args);
   const inputPath = pos[0];
   if (!inputPath) {
-    console.error("Usage: mcai inspect <scene.json> [--y N] [--slice-x N] [--slice-z N] [--part id]");
+    console.error(
+      "Usage: mcai inspect <build.ts> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]",
+    );
     process.exit(1);
   }
-  const target = loadBuildTarget(inputPath);
+  const absIn = resolve(inputPath);
+  const exportName = getFlag(args, "--export");
+  const focus = getFlag(args, "--focus");
+  const cutawayStr = getFlag(args, "--cutaway-y");
+  const maxY = cutawayStr !== undefined ? Number(cutawayStr) : undefined;
+  const loaded = await loadBuild(absIn, { exportName, focus, maxY });
+
   const yFlag = getFlag(args, "--y");
   const xFlag = getFlag(args, "--slice-x");
   const zFlag = getFlag(args, "--slice-z");
-  const partFlag = getFlag(args, "--part");
 
   if (yFlag !== undefined) {
-    console.log(renderHorizontalSlice(target.grid, Number(yFlag)));
+    console.log(renderHorizontalSlice(loaded.grid, Number(yFlag)));
     return;
   }
   if (xFlag !== undefined) {
-    console.log(renderVerticalSliceX(target.grid, Number(xFlag)));
+    console.log(renderVerticalSliceX(loaded.grid, Number(xFlag)));
     return;
   }
   if (zFlag !== undefined) {
-    console.log(renderVerticalSliceZ(target.grid, Number(zFlag)));
-    return;
-  }
-  if (partFlag !== undefined) {
-    const clean = partFlag.replace(/^#/, "");
-    const boxes = target.grid.computePartBounds();
-    const box = boxes.get(clean);
-    if (!box) {
-      console.error(`Part "${clean}" not found. Available: ${[...boxes.keys()].join(", ")}`);
-      process.exit(1);
-    }
-    const entries = target.grid.entries().filter((e) => e.block.partId === clean);
-    console.log(`Part #${clean}: ${entries.length} block(s)`);
-    console.log(
-      `Bounds: (${box.minX}, ${box.minY}, ${box.minZ}) -> (${box.maxX}, ${box.maxY}, ${box.maxZ})`,
-    );
-    const counts = new Map<string, number>();
-    for (const e of entries) {
-      counts.set(e.block.id, (counts.get(e.block.id) ?? 0) + 1);
-    }
-    for (const [id, n] of counts) console.log(`  ${id}: ${n}`);
+    console.log(renderVerticalSliceZ(loaded.grid, Number(zFlag)));
     return;
   }
 
-  console.log(renderKeySlices(target.grid));
+  const outDir = resolve(getFlag(args, "--out") ?? join(dirname(absIn), "out"));
+  mkdirSync(outDir, { recursive: true });
+  const rendered = renderBuildSheet(loaded.grid, {
+    annotated: true,
+    title: loaded.label,
+    focusPrefix: focus,
+    lint: loaded.lint,
+  });
+  const focusImg = join(outDir, "focus.png");
+  writeFileSync(focusImg, rendered.sheetPng);
+
+  console.log(`Inspect: ${loaded.label} (${loaded.grid.size} blocks)`);
+  console.log(renderKeySlices(loaded.grid));
+  console.log(`\nFocused Render: ${focusImg}`);
 }
 
-function runLint(args: string[]): void {
+async function runLint(args: string[]): Promise<void> {
   const pos = positionalArgs(args);
   const inputPath = pos[0];
   if (!inputPath) {
-    console.error("Usage: mcai lint <scene.json|file.mcfunction>");
+    console.error("Usage: mcai lint <build.ts|file.mcfunction> [--export name]");
     process.exit(1);
   }
-  const target = loadBuildTarget(inputPath);
-  console.log(`Target: ${target.label} (${target.mode}, ${target.grid.size} blocks)`);
-  if (target.errors.length > 0) {
-    console.log("Parse/Compile Errors:");
-    for (const e of target.errors) console.log(`  - ${e}`);
+  const loaded = await loadBuild(inputPath, { exportName: getFlag(args, "--export") });
+  console.log(`Target: ${loaded.label} (${loaded.mode}, ${loaded.grid.size} blocks)`);
+  if (loaded.errors.length > 0) {
+    console.log("Errors:");
+    for (const e of loaded.errors) console.log(`  - ${e}`);
   }
-  console.log(formatLintReport(target.lint));
-  process.exit(target.lint.ok ? 0 : 2);
+  console.log(formatLintReport(loaded.lint));
+  process.exit(loaded.lint.ok ? 0 : 2);
 }
 
-function runCompare(args: string[]): void {
+async function runCompare(args: string[]): Promise<void> {
   const pos = positionalArgs(args);
   if (pos.length < 2) {
     console.error("Usage: mcai compare <fileA> <fileB> [--out comparison.png]");
     process.exit(1);
   }
-  const a = loadBuildTarget(pos[0]);
-  const b = loadBuildTarget(pos[1]);
+  const a = await loadBuild(pos[0]);
+  const b = await loadBuild(pos[1]);
   const outPath = resolve(getFlag(args, "--out") ?? "comparison.png");
   mkdirSync(dirname(outPath), { recursive: true });
 
@@ -354,15 +367,16 @@ function runCompare(args: string[]): void {
   writeFileSync(outPath, png);
 
   const row = (metric: string, va: string | number, vb: string | number) =>
-    `${metric.padEnd(22)} | ${String(va).padEnd(22)} | ${String(vb)}`;
+    `${metric.padEnd(22)} | ${String(va).padEnd(24)} | ${String(vb)}`;
 
   console.log(row("Metric", `${a.label} (${a.mode})`, `${b.label} (${b.mode})`));
-  console.log("-".repeat(72));
+  console.log("-".repeat(76));
   console.log(row("Blocks", a.grid.size, b.grid.size));
   console.log(row("Lint status", a.lint.ok ? "PASS" : "FAIL", b.lint.ok ? "PASS" : "FAIL"));
   console.log(row("Total errors", a.lint.errorCount, b.lint.errorCount));
   console.log(row("Total warnings", a.lint.warningCount, b.lint.warningCount));
   console.log(row("Floating clusters", a.lint.countsByCategory.floating, b.lint.countsByCategory.floating));
+  console.log(row("Redstone support", a.lint.countsByCategory.redstone_support, b.lint.countsByCategory.redstone_support));
   console.log(row("Roof leaks", a.lint.countsByCategory.roof_leak, b.lint.countsByCategory.roof_leak));
   console.log(row("Door malformed", a.lint.countsByCategory.door_malformed, b.lint.countsByCategory.door_malformed));
   console.log(row("Door blocked", a.lint.countsByCategory.door_blocked, b.lint.countsByCategory.door_blocked));
@@ -374,11 +388,15 @@ function runCompare(args: string[]): void {
 function runView(args: string[]): void {
   const pos = positionalArgs(args);
   if (pos.length === 0) {
-    console.error("Usage: mcai view <fileA> [fileB] [--port 3456]");
+    console.error("Usage: mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]");
     process.exit(1);
   }
   const port = Number(getFlag(args, "--port") ?? "3456");
-  startViewer(pos.slice(0, 2), port);
+  startViewer(pos.slice(0, 2), {
+    port,
+    exportName: getFlag(args, "--export"),
+    focus: getFlag(args, "--focus"),
+  });
 }
 
 const [, , cmd, ...rest] = process.argv;
@@ -387,25 +405,25 @@ switch (cmd) {
     runInit(rest);
     break;
   case "build":
-    runBuildStructured(rest);
+    await runBuild(rest);
     break;
   case "build-raw":
     runBuildRaw(rest);
     break;
   case "inspect":
-    runInspect(rest);
+    await runInspect(rest);
     break;
   case "lint":
-    runLint(rest);
+    await runLint(rest);
     break;
   case "compare":
-    runCompare(rest);
+    await runCompare(rest);
     break;
   case "view":
     runView(rest);
     break;
-  case "schema":
-    console.log(SCHEMA_HELP);
+  case "api":
+    console.log(API_HELP);
     break;
   default:
     usage();

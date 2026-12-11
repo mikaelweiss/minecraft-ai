@@ -7,19 +7,23 @@ import {
   type BoundingBox,
   type Direction,
   VoxelGrid,
+  isDirectionalRedstoneId,
   isDoorId,
   isFenceId,
+  isFluidId,
   isGlassId,
   isLightFixtureId,
   isPaneId,
   isSlabId,
   isStairsId,
   isTrapdoorId,
+  topSegment,
 } from "./voxel";
 
 export interface RenderOptions {
   annotated: boolean;
   title?: string;
+  focusPrefix?: string;
   lint?: LintReport;
   texturesDir?: string;
 }
@@ -39,7 +43,7 @@ interface SubBox {
 }
 
 interface ScreenAnchor {
-  partId: string;
+  label: string;
   sx: number;
   sy: number;
   color: RGBA;
@@ -56,11 +60,11 @@ const PART_COLORS: RGBA[] = [
   [45, 212, 191, 255],
 ];
 
-function colorForPart(partId: string, indexMap: Map<string, number>): RGBA {
-  let idx = indexMap.get(partId);
+function colorForLabel(label: string, indexMap: Map<string, number>): RGBA {
+  let idx = indexMap.get(label);
   if (idx === undefined) {
     idx = indexMap.size;
-    indexMap.set(partId, idx);
+    indexMap.set(label, idx);
   }
   return PART_COLORS[idx % PART_COLORS.length];
 }
@@ -90,6 +94,23 @@ function sampleTex(
 
 function blockSubBoxes(block: BlockSpec, flipUV: boolean): SubBox[] {
   const id = block.id;
+
+  if (id === "redstone_wire" || id.endsWith("_carpet") || id.endsWith("_pressure_plate")) {
+    return [{ u0: 0.05, u1: 0.95, v0: 0.05, v1: 0.95, h0: 0, h1: 0.14 }];
+  }
+
+  if (id === "repeater" || id === "comparator") {
+    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.22 }];
+  }
+
+  if (id.endsWith("_bed")) {
+    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.56 }];
+  }
+
+  if (isFluidId(id)) {
+    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.82 }];
+  }
+
   if (isSlabId(id)) {
     const type = block.states?.type ?? "bottom";
     if (type === "double") return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 1 }];
@@ -100,10 +121,6 @@ function blockSubBoxes(block: BlockSpec, flipUV: boolean): SubBox[] {
   if (isStairsId(id)) {
     const half = block.states?.half ?? "bottom";
     const facing = (block.states?.facing as Direction | undefined) ?? "north";
-    // Map world facing to camera-local (u, v) higher half
-    // In iso_se (flipUV=false): +u = east, +v = south
-    // In iso_nw (flipUV=true): +u = west, +v = north
-    let stepBox: SubBox;
     const h0 = half === "bottom" ? 0.5 : 0;
     const h1 = half === "bottom" ? 1 : 0.5;
     const baseBox: SubBox =
@@ -111,7 +128,6 @@ function blockSubBoxes(block: BlockSpec, flipUV: boolean): SubBox[] {
         ? { u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.5 }
         : { u0: 0, u1: 1, v0: 0, v1: 1, h0: 0.5, h1: 1 };
 
-    // Facing points toward the taller back side of the stair
     const localDir = (f: Direction): "u+" | "u-" | "v+" | "v-" => {
       if (!flipUV) {
         if (f === "east") return "u+";
@@ -126,12 +142,12 @@ function blockSubBoxes(block: BlockSpec, flipUV: boolean): SubBox[] {
     };
 
     const d = localDir(facing);
+    let stepBox: SubBox;
     if (d === "u+") stepBox = { u0: 0.5, u1: 1, v0: 0, v1: 1, h0, h1 };
     else if (d === "u-") stepBox = { u0: 0, u1: 0.5, v0: 0, v1: 1, h0, h1 };
     else if (d === "v+") stepBox = { u0: 0, u1: 1, v0: 0.5, v1: 1, h0, h1 };
     else stepBox = { u0: 0, u1: 1, v0: 0, v1: 0.5, h0, h1 };
 
-    // Order lower before upper for painter's algorithm
     return half === "bottom" ? [baseBox, stepBox] : [stepBox, baseBox];
   }
 
@@ -183,11 +199,12 @@ function blockSubBoxes(block: BlockSpec, flipUV: boolean): SubBox[] {
       if (isNS) return [{ u0: 0, u1: 1, v0: 0.4, v1: 0.6, h0: 0, h1: 1 }];
       return [{ u0: 0.4, u1: 0.6, v0: 0, v1: 1, h0: 0, h1: 1 }];
     }
-    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 0.2 }];
+    const top = block.states?.half === "top";
+    return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: top ? 0.8 : 0, h1: top ? 1 : 0.2 }];
   }
 
   if (isLightFixtureId(id)) {
-    return [{ u0: 0.3, u1: 0.7, v0: 0.3, v1: 0.7, h0: 0.1, h1: 0.7 }];
+    return [{ u0: 0.3, u1: 0.7, v0: 0.3, v1: 0.7, h0: 0.1, h1: 0.75 }];
   }
 
   return [{ u0: 0, u1: 1, v0: 0, v1: 1, h0: 0, h1: 1 }];
@@ -195,13 +212,13 @@ function blockSubBoxes(block: BlockSpec, flipUV: boolean): SubBox[] {
 
 function drawIsoParallelogram(
   canvas: Canvas,
-  p0: [number, number], // (0, 0)
-  pU: [number, number], // (1, 0)
-  pV: [number, number], // (0, 1)
+  p0: [number, number],
+  pU: [number, number],
+  pV: [number, number],
   tex: Texture16,
   shade: number,
-  isGlass: boolean,
-  partId?: string,
+  translucent: boolean,
+  label?: string,
   ownerBuf?: (string | null)[],
 ): void {
   const ax = pU[0] - p0[0];
@@ -227,10 +244,10 @@ function drawIsoParallelogram(
       if (tu < 0 || tu >= 1 || tv < 0 || tv >= 1) continue;
       const [r, g, b, a] = sampleTex(tex, tu, tv, shade);
       if (a < 16) continue;
-      const finalA = isGlass ? Math.min(a, 135) : a;
+      const finalA = translucent ? Math.min(a, 155) : a;
       canvas.blendPixel(px, py, r, g, b, finalA);
-      if (ownerBuf && partId) {
-        ownerBuf[py * canvas.width + px] = partId;
+      if (ownerBuf && label) {
+        ownerBuf[py * canvas.width + px] = label;
       }
     }
   }
@@ -239,8 +256,7 @@ function drawIsoParallelogram(
 function drawCallouts(canvas: Canvas, anchors: ScreenAnchor[], marginTop = 28): void {
   if (anchors.length === 0) return;
 
-  // Deduplicate and limit clutter while keeping every major named part visible
-  const sorted = [...anchors].sort((a, b) => a.sy - b.sy);
+  const sorted = [...anchors].sort((a, b) => a.sy - b.sy).slice(0, 14);
   const leftSide: ScreenAnchor[] = [];
   const rightSide: ScreenAnchor[] = [];
   const midX = canvas.width / 2;
@@ -253,8 +269,8 @@ function drawCallouts(canvas: Canvas, anchors: ScreenAnchor[], marginTop = 28): 
   const placeColumn = (items: ScreenAnchor[], isLeft: boolean) => {
     let lastY = marginTop;
     for (const item of items) {
-      const label = `#${item.partId}`;
-      const size = canvas.measureText(label, 1);
+      const text = `#${item.label}`;
+      const size = canvas.measureText(text, 1);
       const bw = size.width + 8;
       const bh = size.height + 6;
       const desiredY = Math.max(lastY, Math.min(canvas.height - bh - 6, Math.round(item.sy - bh / 2)));
@@ -262,18 +278,46 @@ function drawCallouts(canvas: Canvas, anchors: ScreenAnchor[], marginTop = 28): 
       const lineStartX = isLeft ? bx + bw : bx;
       const lineStartY = desiredY + Math.floor(bh / 2);
 
-      // Leader line + dot at part centroid
       canvas.drawLine(lineStartX, lineStartY, item.sx, item.sy, [item.color[0], item.color[1], item.color[2], 210]);
       canvas.fillRect(item.sx - 2, item.sy - 2, 5, 5, item.color);
       canvas.strokeRect(item.sx - 2, item.sy - 2, 5, 5, [15, 20, 28, 255]);
 
-      canvas.drawBadge(label, bx, desiredY, [15, 20, 28, 235], [240, 246, 252, 255], item.color, 1);
+      canvas.drawBadge(text, bx, desiredY, [15, 20, 28, 235], [240, 246, 252, 255], item.color, 1);
       lastY = desiredY + bh + 4;
     }
   };
 
   placeColumn(leftSide, true);
   placeColumn(rightSide, false);
+}
+
+function drawDirectionGlyphOnTopCell(
+  canvas: Canvas,
+  px: number,
+  py: number,
+  cell: number,
+  block: BlockSpec,
+): void {
+  if (cell < 9 || !isDirectionalRedstoneId(block.id)) return;
+  const facing = block.states?.facing;
+  if (!facing) return;
+  let glyph = "";
+  if (facing === "north") glyph = "^";
+  else if (facing === "south") glyph = "V";
+  else if (facing === "east") glyph = ">";
+  else if (facing === "west") glyph = "<";
+  else if (facing === "up") glyph = "U";
+  else if (facing === "down") glyph = "D";
+  if (!glyph) return;
+
+  const cx = px + Math.floor((cell - 5) / 2);
+  const cy = py + Math.floor((cell - 7) / 2);
+  canvas.fillRect(cx - 1, cy - 1, 7, 9, [12, 16, 24, 195]);
+  canvas.drawText(glyph, cx, cy, [250, 204, 21, 255], 1);
+
+  if (block.id === "repeater" && block.states?.delay && cell >= 16) {
+    canvas.drawText(block.states.delay, px + cell - 6, py + 1, [248, 113, 113, 255], 1);
+  }
 }
 
 function renderIsometricPanel(
@@ -285,16 +329,18 @@ function renderIsometricPanel(
   height: number,
   annotated: boolean,
   panelTitle: string,
-  partColorIndex: Map<string, number>,
+  labelColorIndex: Map<string, number>,
+  focusPrefix?: string,
 ): Canvas {
   const canvas = new Canvas(width, height, [22, 27, 36, 255]);
-  // Subtle sky gradient
   for (let y = 0; y < height; y++) {
     const t = y / height;
-    const r = Math.round(28 + t * 18);
-    const g = Math.round(36 + t * 22);
-    const b = Math.round(52 + t * 24);
-    canvas.fillRect(0, y, width, 1, [r, g, b, 255]);
+    canvas.fillRect(0, y, width, 1, [
+      Math.round(28 + t * 18),
+      Math.round(36 + t * 22),
+      Math.round(52 + t * 24),
+      255,
+    ]);
   }
 
   const spanX = bounds.maxX - bounds.minX + 1;
@@ -309,11 +355,10 @@ function renderIsometricPanel(
 
   const isoSpanW = spanX + spanZ;
   const isoSpanH = (spanX + spanZ) * 0.5 + spanY * 1.08;
-  const tileHalfW = Math.max(5, Math.min(20, Math.floor(Math.min(usableW / isoSpanW, usableH / isoSpanH))));
-  const tileHalfH = Math.max(3, Math.round(tileHalfW * 0.52));
-  const tileVert = Math.max(6, Math.round(tileHalfW * 1.12));
+  const tileHalfW = Math.max(4, Math.min(28, Math.floor(Math.min(usableW / isoSpanW, usableH / isoSpanH))));
+  const tileHalfH = Math.max(2, Math.round(tileHalfW * 0.52));
+  const tileVert = Math.max(5, Math.round(tileHalfW * 1.12));
 
-  // Center the projected bounding box inside the panel
   const projRaw = (u: number, v: number, h: number): [number, number] => [
     (u - v) * tileHalfW,
     (u + v) * tileHalfH - h * tileVert,
@@ -339,7 +384,6 @@ function renderIsometricPanel(
     originY + (u + v) * tileHalfH - h * tileVert,
   ];
 
-  // Draw subtle ground plane footprint
   const g0 = project(0, 0, 0);
   const gU = project(spanX, 0, 0);
   const gV = project(0, spanZ, 0);
@@ -351,14 +395,12 @@ function renderIsometricPanel(
   canvas.drawLine(gV[0], gV[1], gUV[0], gUV[1], gridCol);
 
   if (annotated) {
-    // Ground compass labels: v=spanZ edge is South (+Z) in SE view, North (-Z) in NW view
     const leftEdgePos = project(spanX * 0.5, spanZ + 1.1, 0);
     const rightEdgePos = project(spanX + 1.1, spanZ * 0.5, 0);
     canvas.drawText(flipUV ? "NORTH (-Z)" : "SOUTH (+Z)", leftEdgePos[0] - 28, leftEdgePos[1], [148, 163, 184, 255], 1);
     canvas.drawText(flipUV ? "WEST (-X)" : "EAST (+X)", rightEdgePos[0] - 22, rightEdgePos[1], [148, 163, 184, 255], 1);
   }
 
-  // Sort voxels back-to-front in painter's order
   const items = grid.entries().map((e) => {
     const u = flipUV ? bounds.maxX - e.x : e.x - bounds.minX;
     const v = flipUV ? bounds.maxZ - e.z : e.z - bounds.minZ;
@@ -374,11 +416,10 @@ function renderIsometricPanel(
   for (const item of items) {
     const topTex = atlas.getTexture(item.block, "top");
     const sideTex = atlas.getTexture(item.block, "side");
-    const glass = isGlassId(item.block.id);
+    const translucent = isGlassId(item.block.id) || isFluidId(item.block.id);
     const subBoxes = blockSubBoxes(item.block, flipUV);
-
-    const hasTopCover = grid.has(item.x, item.y + 1, item.z);
-    const ao = hasTopCover ? 0.92 : 1.0;
+    const ao = grid.has(item.x, item.y + 1, item.z) ? 0.92 : 1.0;
+    const segLabel = topSegment(item.block.path, focusPrefix);
 
     for (const sb of subBoxes) {
       const u0 = item.u + sb.u0;
@@ -395,11 +436,10 @@ function renderIsometricPanel(
         project(u0, v1, h0),
         sideTex,
         0.82 * ao,
-        glass,
-        item.block.partId,
+        translucent,
+        segLabel,
         ownerBuf,
       );
-
       drawIsoParallelogram(
         canvas,
         project(u1, v1, h1),
@@ -407,11 +447,10 @@ function renderIsometricPanel(
         project(u1, v1, h0),
         sideTex,
         0.66 * ao,
-        glass,
-        item.block.partId,
+        translucent,
+        segLabel,
         ownerBuf,
       );
-
       drawIsoParallelogram(
         canvas,
         project(u0, v0, h1),
@@ -419,41 +458,39 @@ function renderIsometricPanel(
         project(u0, v1, h1),
         topTex,
         1.0,
-        glass,
-        item.block.partId,
+        translucent,
+        segLabel,
         ownerBuf,
       );
     }
   }
 
   if (annotated && ownerBuf) {
-    // Only label parts actually visible in this camera view, anchored to their visible pixel centroid
     const visibleSums = new Map<string, { sx: number; sy: number; n: number }>();
     for (let py = 0; py < height; py++) {
       for (let px = 0; px < width; px++) {
-        const pid = ownerBuf[py * width + px];
-        if (!pid) continue;
-        const acc = visibleSums.get(pid) ?? { sx: 0, sy: 0, n: 0 };
+        const lbl = ownerBuf[py * width + px];
+        if (!lbl) continue;
+        const acc = visibleSums.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
         acc.sx += px;
         acc.sy += py;
         acc.n += 1;
-        visibleSums.set(pid, acc);
+        visibleSums.set(lbl, acc);
       }
     }
     const anchors: ScreenAnchor[] = [];
-    for (const [partId, acc] of visibleSums) {
-      if (acc.n < 24) continue;
+    for (const [label, acc] of visibleSums) {
+      if (acc.n < 20) continue;
       anchors.push({
-        partId,
+        label,
         sx: Math.round(acc.sx / acc.n),
         sy: Math.round(acc.sy / acc.n),
-        color: colorForPart(partId, partColorIndex),
+        color: colorForLabel(label, labelColorIndex),
       });
     }
     drawCallouts(canvas, anchors, 28);
   }
 
-  // Panel title
   canvas.drawBadge(panelTitle, 8, 6, [15, 20, 28, 210], [226, 232, 240, 255], [71, 85, 105, 255], 1);
   return canvas;
 }
@@ -469,7 +506,8 @@ function renderOrthoPanel(
   height: number,
   annotated: boolean,
   panelTitle: string,
-  partColorIndex: Map<string, number>,
+  labelColorIndex: Map<string, number>,
+  focusPrefix?: string,
 ): Canvas {
   const canvas = new Canvas(width, height, [20, 25, 34, 255]);
 
@@ -486,15 +524,14 @@ function renderOrthoPanel(
   const bottomPad = annotated ? 28 : 16;
 
   const cell = Math.max(
-    6,
-    Math.min(20, Math.floor(Math.min((width - leftPad - rightPad) / cols, (height - topPad - bottomPad) / rows))),
+    5,
+    Math.min(28, Math.floor(Math.min((width - leftPad - rightPad) / cols, (height - topPad - bottomPad) / rows))),
   );
   const gridW = cols * cell;
   const gridH = rows * cell;
   const ox = leftPad + Math.floor((width - leftPad - rightPad - gridW) / 2);
   const oy = topPad + Math.floor((height - topPad - bottomPad - gridH) / 2);
 
-  // Subtle backdrop plate
   canvas.fillRect(ox - 1, oy - 1, gridW + 2, gridH + 2, [28, 35, 48, 255]);
 
   const partHits = new Map<string, { sx: number; sy: number; n: number }>();
@@ -507,15 +544,19 @@ function renderOrthoPanel(
     depthShade: number,
   ) => {
     const tex = atlas.getTexture(block, face);
-    const glass = isGlassId(block.id);
+    const translucent = isGlassId(block.id) || isFluidId(block.id);
     const slabBottom = isSlabId(block.id) && (block.states?.type ?? "bottom") === "bottom" && mode !== "top";
     const slabTop = isSlabId(block.id) && block.states?.type === "top" && mode !== "top";
+    const flatFloor =
+      (block.id === "redstone_wire" || block.id === "repeater" || block.id === "comparator" || block.id.endsWith("_carpet")) &&
+      mode !== "top";
     const fence = isFenceId(block.id) && mode !== "top";
 
     for (let dy = 0; dy < cell; dy++) {
       const fy = dy / cell;
       if (slabBottom && fy < 0.5) continue;
       if (slabTop && fy >= 0.5) continue;
+      if (flatFloor && fy < 0.78) continue;
       for (let dx = 0; dx < cell; dx++) {
         const fx = dx / cell;
         if (fence && (fx < 0.25 || fx > 0.75) && !(fy > 0.35 && fy < 0.55) && !(fy > 0.7 && fy < 0.88)) {
@@ -523,13 +564,12 @@ function renderOrthoPanel(
         }
         const [r, g, b, a] = sampleTex(tex, fx, fy, depthShade);
         if (a < 16) continue;
-        canvas.blendPixel(px + dx, py + dy, r, g, b, glass ? Math.min(a, 145) : a);
+        canvas.blendPixel(px + dx, py + dy, r, g, b, translucent ? Math.min(a, 155) : a);
       }
     }
   };
 
   if (mode === "front") {
-    // Looking North from +Z (South). Depth runs minZ (back) -> maxZ (front)
     for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
       const depthT = spanZ <= 1 ? 1 : (z - bounds.minZ) / (spanZ - 1);
       const shade = 0.62 + depthT * 0.38;
@@ -537,23 +577,21 @@ function renderOrthoPanel(
         for (let x = bounds.minX; x <= bounds.maxX; x++) {
           const blk = grid.get(x, y, z);
           if (!blk) continue;
-          const col = x - bounds.minX;
-          const row = bounds.maxY - y;
-          const px = ox + col * cell;
-          const py = oy + row * cell;
+          const px = ox + (x - bounds.minX) * cell;
+          const py = oy + (bounds.maxY - y) * cell;
           drawOrthoBlock(px, py, blk, "side", shade);
-          if (blk.partId && depthT >= 0.5) {
-            const p = partHits.get(blk.partId) ?? { sx: 0, sy: 0, n: 0 };
+          const lbl = topSegment(blk.path, focusPrefix);
+          if (lbl && depthT >= 0.5) {
+            const p = partHits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
             p.sx += px + cell / 2;
             p.sy += py + cell / 2;
             p.n++;
-            partHits.set(blk.partId, p);
+            partHits.set(lbl, p);
           }
         }
       }
     }
   } else if (mode === "right") {
-    // Looking West from +X (East). Left=South (+Z), Right=North (-Z)
     for (let x = bounds.minX; x <= bounds.maxX; x++) {
       const depthT = spanX <= 1 ? 1 : (x - bounds.minX) / (spanX - 1);
       const shade = 0.62 + depthT * 0.38;
@@ -561,23 +599,22 @@ function renderOrthoPanel(
         for (let z = bounds.minZ; z <= bounds.maxZ; z++) {
           const blk = grid.get(x, y, z);
           if (!blk) continue;
-          const col = bounds.maxZ - z;
-          const row = bounds.maxY - y;
-          const px = ox + col * cell;
-          const py = oy + row * cell;
+          const px = ox + (bounds.maxZ - z) * cell;
+          const py = oy + (bounds.maxY - y) * cell;
           drawOrthoBlock(px, py, blk, "side", shade);
-          if (blk.partId && depthT >= 0.5) {
-            const p = partHits.get(blk.partId) ?? { sx: 0, sy: 0, n: 0 };
+          const lbl = topSegment(blk.path, focusPrefix);
+          if (lbl && depthT >= 0.5) {
+            const p = partHits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
             p.sx += px + cell / 2;
             p.sy += py + cell / 2;
             p.n++;
-            partHits.set(blk.partId, p);
+            partHits.set(lbl, p);
           }
         }
       }
     }
   } else {
-    // Top-down plan view (North at top, South at bottom). Depth runs minY -> maxY
+    const topMost = new Map<string, { px: number; py: number; blk: BlockSpec }>();
     for (let y = bounds.minY; y <= bounds.maxY; y++) {
       const heightT = spanY <= 1 ? 1 : (y - bounds.minY) / (spanY - 1);
       const shade = 0.65 + heightT * 0.35;
@@ -585,35 +622,38 @@ function renderOrthoPanel(
         for (let x = bounds.minX; x <= bounds.maxX; x++) {
           const blk = grid.get(x, y, z);
           if (!blk) continue;
-          const col = x - bounds.minX;
-          const row = z - bounds.minZ;
-          const px = ox + col * cell;
-          const py = oy + row * cell;
+          const px = ox + (x - bounds.minX) * cell;
+          const py = oy + (z - bounds.minZ) * cell;
           drawOrthoBlock(px, py, blk, "top", shade);
-          if (blk.partId) {
-            const p = partHits.get(blk.partId) ?? { sx: 0, sy: 0, n: 0 };
+          topMost.set(`${x},${z}`, { px, py, blk });
+          const lbl = topSegment(blk.path, focusPrefix);
+          if (lbl) {
+            const p = partHits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
             p.sx += px + cell / 2;
             p.sy += py + cell / 2;
             p.n++;
-            partHits.set(blk.partId, p);
+            partHits.set(lbl, p);
           }
         }
+      }
+    }
+    if (annotated) {
+      for (const { px, py, blk } of topMost.values()) {
+        drawDirectionGlyphOnTopCell(canvas, px, py, cell, blk);
       }
     }
   }
 
   if (annotated) {
-    // Coordinate gridlines & axis rulers
     const tickCol: RGBA = [148, 163, 184, 255];
     const lineCol: RGBA = [148, 163, 184, 52];
-    const step = cols > 16 || rows > 16 ? 4 : 2;
+    const step = cols > 20 || rows > 20 ? 4 : cols > 10 || rows > 10 ? 2 : 1;
 
     for (let c = 0; c <= cols; c += step) {
       const gx = ox + c * cell;
       canvas.drawLine(gx, oy, gx, oy + gridH, lineCol, true);
       if (c < cols) {
-        const val =
-          mode === "right" ? bounds.maxZ - c : bounds.minX + c;
+        const val = mode === "right" ? bounds.maxZ - c : bounds.minX + c;
         canvas.drawText(String(val), gx + 1, oy + gridH + 5, tickCol, 1);
       }
     }
@@ -628,12 +668,11 @@ function renderOrthoPanel(
 
     const hAxis = mode === "right" ? "Z (S->N)" : "X";
     const vAxis = mode === "top" ? "Z" : "Y";
-    canvas.drawText(hAxis, ox + gridW - 36, oy + gridH + 15, [100, 116, 139, 255], 1);
+    canvas.drawText(hAxis, ox + gridW - 44, oy + gridH + 15, [100, 116, 139, 255], 1);
     canvas.drawText(vAxis, 6, oy - 10, [100, 116, 139, 255], 1);
 
-    // Compact center markers for named parts on orthographic view
-    for (const [partId, acc] of partHits) {
-      const col = colorForPart(partId, partColorIndex);
+    for (const [label, acc] of partHits) {
+      const col = colorForLabel(label, labelColorIndex);
       const sx = Math.round(acc.sx / acc.n);
       const sy = Math.round(acc.sy / acc.n);
       canvas.fillRect(sx - 2, sy - 2, 5, 5, col);
@@ -648,7 +687,7 @@ function renderOrthoPanel(
 export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): RenderedPack {
   const atlas = new TextureAtlas(options.texturesDir);
   const bounds = grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
-  const partColorIndex = new Map<string, number>();
+  const labelColorIndex = new Map<string, number>();
 
   const isoW = 600;
   const isoH = 420;
@@ -670,7 +709,8 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     isoH,
     options.annotated,
     options.annotated ? "ISO SE (FRONT + RIGHT)" : "VIEW 1",
-    partColorIndex,
+    labelColorIndex,
+    options.focusPrefix,
   );
   const isoNW = renderIsometricPanel(
     grid,
@@ -681,7 +721,8 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     isoH,
     options.annotated,
     options.annotated ? "ISO NW (BACK + LEFT)" : "VIEW 2",
-    partColorIndex,
+    labelColorIndex,
+    options.focusPrefix,
   );
   const front = renderOrthoPanel(
     grid,
@@ -692,7 +733,8 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     orthoH,
     options.annotated,
     options.annotated ? "FRONT ELEVATION (SOUTH)" : "VIEW 3",
-    partColorIndex,
+    labelColorIndex,
+    options.focusPrefix,
   );
   const right = renderOrthoPanel(
     grid,
@@ -703,7 +745,8 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     orthoH,
     options.annotated,
     options.annotated ? "RIGHT ELEVATION (EAST)" : "VIEW 4",
-    partColorIndex,
+    labelColorIndex,
+    options.focusPrefix,
   );
   const top = renderOrthoPanel(
     grid,
@@ -714,7 +757,8 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     orthoH,
     options.annotated,
     options.annotated ? "TOP PLAN (NORTH UP)" : "VIEW 5",
-    partColorIndex,
+    labelColorIndex,
+    options.focusPrefix,
   );
 
   if (options.annotated) {
@@ -723,7 +767,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     const w = bounds.maxX - bounds.minX + 1;
     const h = bounds.maxY - bounds.minY + 1;
     const d = bounds.maxZ - bounds.minZ + 1;
-    const title = options.title ?? "STRUCTURED BUILD";
+    const title = options.title ?? "BUILD";
     sheet.drawText(
       `${title}   |   SIZE ${w}X${h}X${d}   |   ${grid.size} BLOCKS`,
       14,

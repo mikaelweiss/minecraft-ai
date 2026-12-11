@@ -1,12 +1,14 @@
 export type Direction = "north" | "south" | "east" | "west";
+export type Facing6 = Direction | "up" | "down";
 export type Axis = "x" | "y" | "z";
+export type Rotation = 0 | 90 | 180 | 270;
+export type MirrorAxis = "x" | "z";
 export type BlockStates = Record<string, string>;
 
 export interface BlockSpec {
   id: string;
   states?: BlockStates;
-  partId?: string;
-  role?: string;
+  path?: string;
 }
 
 export interface Vec3 {
@@ -28,8 +30,8 @@ export interface OverlapRecord {
   x: number;
   y: number;
   z: number;
-  prevPartId: string;
-  nextPartId: string;
+  prevPath: string;
+  nextPath: string;
   prevBlock: string;
   nextBlock: string;
 }
@@ -40,6 +42,8 @@ export interface VoxelEntry {
   z: number;
   block: BlockSpec;
 }
+
+const CLOCKWISE: Direction[] = ["north", "east", "south", "west"];
 
 export function normalizeBlockId(raw: string): string {
   return raw.trim().replace(/^minecraft:/, "");
@@ -71,7 +75,7 @@ export function formatBlockString(block: BlockSpec): string {
   return `${id}[${pairs}]`;
 }
 
-export function dirVector(dir: Direction): Vec3 {
+export function dirVector(dir: Facing6): Vec3 {
   switch (dir) {
     case "north":
       return { x: 0, y: 0, z: -1 };
@@ -81,6 +85,10 @@ export function dirVector(dir: Direction): Vec3 {
       return { x: 1, y: 0, z: 0 };
     case "west":
       return { x: -1, y: 0, z: 0 };
+    case "up":
+      return { x: 0, y: 1, z: 0 };
+    case "down":
+      return { x: 0, y: -1, z: 0 };
   }
 }
 
@@ -98,20 +106,93 @@ export function oppositeDir(dir: Direction): Direction {
 }
 
 export function leftOf(dir: Direction): Direction {
-  switch (dir) {
-    case "north":
-      return "west";
-    case "west":
-      return "south";
-    case "south":
-      return "east";
-    case "east":
-      return "north";
-  }
+  const idx = CLOCKWISE.indexOf(dir);
+  return CLOCKWISE[(idx + 3) % 4];
 }
 
 export function rightOf(dir: Direction): Direction {
-  return oppositeDir(leftOf(dir));
+  const idx = CLOCKWISE.indexOf(dir);
+  return CLOCKWISE[(idx + 1) % 4];
+}
+
+export function rotateDirection(dir: Facing6, rotation: Rotation): Facing6 {
+  if (dir === "up" || dir === "down") return dir;
+  const steps = ((rotation / 90) % 4 + 4) % 4;
+  const idx = CLOCKWISE.indexOf(dir);
+  return CLOCKWISE[(idx + steps) % 4];
+}
+
+export function mirrorDirection(dir: Facing6, axis: MirrorAxis): Facing6 {
+  if (axis === "x") {
+    if (dir === "east") return "west";
+    if (dir === "west") return "east";
+  } else {
+    if (dir === "north") return "south";
+    if (dir === "south") return "north";
+  }
+  return dir;
+}
+
+export function rotationBetween(from: Direction, to: Direction): Rotation {
+  const a = CLOCKWISE.indexOf(from);
+  const b = CLOCKWISE.indexOf(to);
+  return ((((b - a) % 4) + 4) % 4) * 90 as Rotation;
+}
+
+function flipLeftRight(val: string): string {
+  if (val === "left") return "right";
+  if (val === "right") return "left";
+  if (val === "outer_left") return "outer_right";
+  if (val === "outer_right") return "outer_left";
+  if (val === "inner_left") return "inner_right";
+  if (val === "inner_right") return "inner_left";
+  return val;
+}
+
+export function transformBlockStates(
+  states: BlockStates | undefined,
+  rotation: Rotation,
+  mirror?: MirrorAxis,
+): BlockStates | undefined {
+  if (!states || Object.keys(states).length === 0) return undefined;
+  let next: BlockStates = { ...states };
+
+  if (mirror) {
+    const m: BlockStates = {};
+    for (const [k, v] of Object.entries(next)) {
+      if (k === "facing" && (v === "north" || v === "south" || v === "east" || v === "west" || v === "up" || v === "down")) {
+        m[k] = mirrorDirection(v, mirror);
+      } else if (k === "hinge" || k === "shape") {
+        m[k] = flipLeftRight(v);
+      } else if (k === "north" || k === "south" || k === "east" || k === "west") {
+        m[mirrorDirection(k, mirror)] = v;
+      } else {
+        m[k] = v;
+      }
+    }
+    next = m;
+  }
+
+  if (rotation !== 0) {
+    const steps = ((rotation / 90) % 4 + 4) % 4;
+    const r: BlockStates = {};
+    for (const [k, v] of Object.entries(next)) {
+      if (k === "facing" && (v === "north" || v === "south" || v === "east" || v === "west" || v === "up" || v === "down")) {
+        r[k] = rotateDirection(v, rotation);
+      } else if (k === "axis" && (v === "x" || v === "z") && steps % 2 === 1) {
+        r[k] = v === "x" ? "z" : "x";
+      } else if (k === "north" || k === "south" || k === "east" || k === "west") {
+        r[rotateDirection(k, rotation)] = v;
+      } else if (k === "rotation" && /^\d+$/.test(v)) {
+        r[k] = String((Number(v) + steps * 4) % 16);
+      } else {
+        r[k] = v;
+      }
+    }
+    next = r;
+  }
+
+  return next;
 }
 
 export function isAirId(id: string): boolean {
@@ -146,13 +227,63 @@ export function isPaneId(id: string): boolean {
 }
 
 export function isGlassId(id: string): boolean {
-  const clean = normalizeBlockId(id);
-  return clean.includes("glass");
+  return normalizeBlockId(id).includes("glass");
 }
 
 export function isLogId(id: string): boolean {
   const clean = normalizeBlockId(id);
   return clean.endsWith("_log") || clean.endsWith("_stem") || clean.endsWith("_wood");
+}
+
+export function isFluidId(id: string): boolean {
+  const clean = normalizeBlockId(id);
+  return clean === "water" || clean === "lava";
+}
+
+export function isDirectionalRedstoneId(id: string): boolean {
+  const clean = normalizeBlockId(id);
+  return (
+    clean === "repeater" ||
+    clean === "comparator" ||
+    clean === "observer" ||
+    clean === "piston" ||
+    clean === "sticky_piston" ||
+    clean === "dropper" ||
+    clean === "dispenser" ||
+    clean === "hopper" ||
+    clean === "crafter"
+  );
+}
+
+export function isFloorSupportedRedstoneId(id: string): boolean {
+  const clean = normalizeBlockId(id);
+  return (
+    clean === "redstone_wire" ||
+    clean === "repeater" ||
+    clean === "comparator" ||
+    clean === "redstone_torch" ||
+    clean.endsWith("_pressure_plate") ||
+    clean.endsWith("_rail") ||
+    clean === "rail"
+  );
+}
+
+export function isRedstoneRelatedId(id: string): boolean {
+  const clean = normalizeBlockId(id);
+  return (
+    isDirectionalRedstoneId(clean) ||
+    isFloorSupportedRedstoneId(clean) ||
+    clean === "redstone_block" ||
+    clean === "redstone_lamp" ||
+    clean === "redstone_wall_torch" ||
+    clean === "lever" ||
+    clean === "target" ||
+    clean === "slime_block" ||
+    clean === "honey_block" ||
+    clean === "daylight_detector" ||
+    clean === "note_block" ||
+    clean.endsWith("_button")
+  );
 }
 
 export function isLightFixtureId(id: string): boolean {
@@ -175,7 +306,8 @@ export function isWalkThroughId(id: string): boolean {
     clean.includes("torch") ||
     clean.includes("carpet") ||
     clean.includes("sign") ||
-    clean === "ladder"
+    clean === "ladder" ||
+    clean === "redstone_wire"
   );
 }
 
@@ -188,7 +320,11 @@ export function isOpaqueBlockId(id: string): boolean {
     !isPaneId(clean) &&
     !isDoorId(clean) &&
     !isTrapdoorId(clean) &&
-    !isLightFixtureId(clean)
+    !isLightFixtureId(clean) &&
+    !isFluidId(clean) &&
+    clean !== "redstone_wire" &&
+    clean !== "repeater" &&
+    clean !== "comparator"
   );
 }
 
@@ -201,10 +337,26 @@ export function parseKey(key: string): Vec3 {
   return { x, y, z };
 }
 
+export function topSegment(path: string | undefined, focusPrefix?: string): string | undefined {
+  if (!path) return undefined;
+  let rel = path;
+  if (focusPrefix) {
+    if (rel === focusPrefix) return focusPrefix.split("/").pop();
+    if (rel.startsWith(`${focusPrefix}/`)) {
+      rel = rel.slice(focusPrefix.length + 1);
+    }
+  }
+  const parts = rel.split("/").filter(Boolean);
+  if (parts.length === 0) return undefined;
+  // When not focused and path has root/child/..., group by first child under root for clean callouts
+  if (!focusPrefix && parts.length >= 2) return parts[1];
+  return parts[0];
+}
+
 export class VoxelGrid {
   private blocks = new Map<string, BlockSpec>();
   public overlaps: OverlapRecord[] = [];
-  public partBoxes = new Map<string, BoundingBox>();
+  public pathBoxes = new Map<string, BoundingBox>();
 
   set(
     x: number,
@@ -228,16 +380,18 @@ export class VoxelGrid {
     if (
       existing &&
       !options?.allowOverwrite &&
-      existing.partId &&
-      block.partId &&
-      existing.partId !== block.partId
+      existing.path &&
+      block.path &&
+      existing.path !== block.path &&
+      !block.path.startsWith(`${existing.path}/`) &&
+      !existing.path.startsWith(`${block.path}/`)
     ) {
       this.overlaps.push({
         x: ix,
         y: iy,
         z: iz,
-        prevPartId: existing.partId,
-        nextPartId: block.partId,
+        prevPath: existing.path,
+        nextPath: block.path,
         prevBlock: existing.id,
         nextBlock: cleanId,
       });
@@ -246,8 +400,7 @@ export class VoxelGrid {
     this.blocks.set(key, {
       id: cleanId,
       states: block.states ? { ...block.states } : undefined,
-      partId: block.partId,
-      role: block.role,
+      path: block.path,
     });
   }
 
@@ -296,32 +449,63 @@ export class VoxelGrid {
     return { minX, minY, minZ, maxX, maxY, maxZ };
   }
 
-  registerPartBox(partId: string, box: BoundingBox): void {
-    this.partBoxes.set(partId, { ...box });
+  registerPathBox(path: string, box: BoundingBox): void {
+    this.pathBoxes.set(path, { ...box });
   }
 
-  computePartBounds(): Map<string, BoundingBox> {
-    const result = new Map<string, BoundingBox>();
-    for (const { x, y, z, block } of this.entries()) {
-      if (!block.partId) continue;
-      const cur = result.get(block.partId);
-      if (!cur) {
-        result.set(block.partId, { minX: x, minY: y, minZ: z, maxX: x, maxY: y, maxZ: z });
-      } else {
-        if (x < cur.minX) cur.minX = x;
-        if (y < cur.minY) cur.minY = y;
-        if (z < cur.minZ) cur.minZ = z;
-        if (x > cur.maxX) cur.maxX = x;
-        if (y > cur.maxY) cur.maxY = y;
-        if (z > cur.maxZ) cur.maxZ = z;
+  filter(options: { focus?: string; maxY?: number; minY?: number }): VoxelGrid {
+    const sub = new VoxelGrid();
+    const focus = options.focus?.replace(/^#/, "").replace(/^\/+|\/+$/g, "");
+
+    for (const e of this.entries()) {
+      if (options.maxY !== undefined && e.y > options.maxY) continue;
+      if (options.minY !== undefined && e.y < options.minY) continue;
+      if (focus) {
+        const p = e.block.path ?? "";
+        const matchesExact = p === focus || p.startsWith(`${focus}/`);
+        const matchesSuffix =
+          p.endsWith(`/${focus}`) || p.includes(`/${focus}/`);
+        if (!matchesExact && !matchesSuffix) continue;
+      }
+      sub.set(e.x, e.y, e.z, e.block, { allowOverwrite: true });
+    }
+
+    for (const [p, box] of this.pathBoxes) {
+      if (!focus || p === focus || p.startsWith(`${focus}/`) || p.endsWith(`/${focus}`)) {
+        sub.registerPathBox(p, box);
       }
     }
-    for (const [partId, box] of this.partBoxes) {
-      if (!result.has(partId)) {
-        result.set(partId, { ...box });
+    return sub;
+  }
+
+  listPaths(): { path: string; blockCount: number; box: BoundingBox }[] {
+    const map = new Map<string, { count: number; box: BoundingBox }>();
+    for (const e of this.entries()) {
+      if (!e.block.path) continue;
+      const segs = e.block.path.split("/").filter(Boolean);
+      let cur = "";
+      for (const seg of segs) {
+        cur = cur ? `${cur}/${seg}` : seg;
+        const entry = map.get(cur);
+        if (!entry) {
+          map.set(cur, {
+            count: 1,
+            box: { minX: e.x, minY: e.y, minZ: e.z, maxX: e.x, maxY: e.y, maxZ: e.z },
+          });
+        } else {
+          entry.count++;
+          if (e.x < entry.box.minX) entry.box.minX = e.x;
+          if (e.y < entry.box.minY) entry.box.minY = e.y;
+          if (e.z < entry.box.minZ) entry.box.minZ = e.z;
+          if (e.x > entry.box.maxX) entry.box.maxX = e.x;
+          if (e.y > entry.box.maxY) entry.box.maxY = e.y;
+          if (e.z > entry.box.maxZ) entry.box.maxZ = e.z;
+        }
       }
     }
-    return result;
+    return [...map.entries()]
+      .map(([path, v]) => ({ path, blockCount: v.count, box: v.box }))
+      .sort((a, b) => a.path.localeCompare(b.path));
   }
 
   applyAutoConnections(): void {
@@ -330,6 +514,7 @@ export class VoxelGrid {
       if (isFenceId(block.id) || isPaneId(block.id)) {
         const states: BlockStates = { ...(block.states ?? {}) };
         for (const d of dirs) {
+          if (states[d] !== undefined) continue;
           const v = dirVector(d);
           const neighbor = this.get(x + v.x, y, z + v.z);
           const connects =

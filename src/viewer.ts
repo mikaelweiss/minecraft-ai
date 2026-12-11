@@ -1,65 +1,25 @@
-import { existsSync, readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
-import { parseMcfunction } from "./baseline";
-import { type LintReport, lintGrid } from "./linter";
-import { type SceneDoc, compileScene } from "./scene";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { type LoadedBuild, loadBuild } from "./loader";
 import { DEFAULT_TEXTURES_DIR } from "./textures";
-import type { VoxelGrid } from "./voxel";
 
-export interface LoadedTarget {
-  label: string;
-  path: string;
-  mode: "structured" | "baseline";
-  grid: VoxelGrid;
-  lint: LintReport;
-  errors: string[];
-}
-
-export function loadBuildTarget(filePath: string): LoadedTarget {
-  const abs = resolve(filePath);
-  const raw = readFileSync(abs, "utf8");
-  if (abs.endsWith(".json")) {
-    const doc = JSON.parse(raw) as SceneDoc;
-    const compiled = compileScene(doc);
-    const lint = lintGrid(compiled.grid, { rooms: compiled.rooms, symmetry: doc.symmetry });
-    return {
-      label: doc.name || basename(abs),
-      path: abs,
-      mode: "structured",
-      grid: compiled.grid,
-      lint,
-      errors: compiled.errors,
-    };
-  }
-  const parsed = parseMcfunction(raw);
-  const lint = lintGrid(parsed.grid);
+function serializeBuild(b: LoadedBuild) {
+  const bounds = b.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  const paths = b.grid.listPaths();
   return {
-    label: basename(abs),
-    path: abs,
-    mode: "baseline",
-    grid: parsed.grid,
-    lint,
-    errors: parsed.errors,
-  };
-}
-
-function serializeTarget(t: LoadedTarget) {
-  const bounds = t.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
-  const parts = [...t.grid.computePartBounds().entries()].map(([id, box]) => ({ id, box }));
-  return {
-    label: t.label,
-    mode: t.mode,
-    blockCount: t.grid.size,
+    label: b.label,
+    mode: b.mode,
+    blockCount: b.grid.size,
     bounds,
-    parts,
-    lint: t.lint,
-    blocks: t.grid.entries().map((e) => ({
+    paths,
+    lint: b.lint,
+    blocks: b.grid.entries().map((e) => ({
       x: e.x,
       y: e.y,
       z: e.z,
       id: e.block.id,
       states: e.block.states ?? {},
-      partId: e.block.partId ?? null,
+      path: e.block.path ?? null,
     })),
   };
 }
@@ -86,30 +46,30 @@ const VIEWER_HTML = `<!doctype html>
     .pane { flex: 1; position: relative; border-right: 1px solid #30363d; min-width: 0; }
     .pane:last-child { border-right: none; }
     .pane-label { position: absolute; top: 10px; left: 10px; background: rgba(13,17,23,0.85); border: 1px solid #30363d; border-radius: 6px; padding: 6px 10px; font-size: 12px; z-index: 5; pointer-events: none; }
-    aside { width: 250px; background: #161b22; border-left: 1px solid #30363d; padding: 12px; overflow-y: auto; font-size: 12px; }
-    .part-btn { display: flex; justify-content: space-between; width: 100%; text-align: left; margin-bottom: 4px; }
+    aside { width: 290px; background: #161b22; border-left: 1px solid #30363d; padding: 12px; overflow-y: auto; font-size: 12px; }
+    .part-btn { display: flex; justify-content: space-between; width: 100%; text-align: left; margin-bottom: 4px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
     .part-btn.active { border-color: #58a6ff; background: #1f3a5f; }
-    #hover-info { position: fixed; bottom: 12px; left: 12px; background: rgba(13,17,23,0.9); border: 1px solid #30363d; border-radius: 6px; padding: 6px 10px; font-size: 12px; pointer-events: none; z-index: 10; }
+    #hover-info { position: fixed; bottom: 12px; left: 12px; background: rgba(13,17,23,0.92); border: 1px solid #30363d; border-radius: 6px; padding: 6px 10px; font-size: 12px; pointer-events: none; z-index: 10; }
   </style>
 </head>
 <body>
   <header>
     <strong>mcai viewer</strong>
     <label>Max Y: <input id="sliceY" type="range" min="0" max="30" value="30" /> <span id="sliceYVal">all</span></label>
+    <button id="isolateBtn">Mode: Highlight</button>
     <button id="refreshBtn">Refresh</button>
     <button id="autoBtn">Auto-reload: ON</button>
-    <span id="status"></span>
   </header>
   <main>
     <div id="viewports"></div>
     <aside>
-      <div style="margin-bottom:8px;color:#8b949e">Parts (click to highlight)</div>
+      <div style="margin-bottom:8px;color:#8b949e">Component hierarchy</div>
       <div id="partsList"></div>
       <div style="margin-top:14px;margin-bottom:6px;color:#8b949e">Lint issues</div>
       <div id="lintList"></div>
     </aside>
   </main>
-  <div id="hover-info">Drag to orbit, scroll to zoom, hover block for coordinates.</div>
+  <div id="hover-info">Drag to orbit, scroll to zoom, hover block for coordinates and component path.</div>
 
   <script type="module">
     import * as THREE from "https://esm.sh/three@0.170.0";
@@ -120,6 +80,17 @@ const VIEWER_HTML = `<!doctype html>
     const woodTypes = ["oak","spruce","birch","jungle","acacia","dark_oak","mangrove","cherry","bamboo","crimson","warped","pale_oak"];
 
     function texNameFor(id, states) {
+      if (id === "repeater") return states.powered === "true" ? "repeater_on" : "repeater";
+      if (id === "comparator") return states.powered === "true" ? "comparator_on" : "comparator";
+      if (id === "sticky_piston") return "piston_top_sticky";
+      if (id === "piston") return "piston_top";
+      if (id === "observer") return "observer_top";
+      if (id === "redstone_wire") return "redstone_dust_dot";
+      if (id === "hopper") return "hopper_outside";
+      if (id === "dropper") return "dropper_front";
+      if (id === "dispenser") return "dispenser_front";
+      if (id === "water") return "water_still";
+      if (id.endsWith("_carpet") || id.endsWith("_bed")) return id.replace(/_(carpet|bed)$/, "_wool");
       if (id.endsWith("_door")) return id + (states.half === "upper" ? "_top" : "_bottom");
       if (id.endsWith("_pane")) return id.replace(/_pane$/, "");
       const stripped = id.replace(/_(stairs|slab|fence_gate|fence|wall)$/, "");
@@ -136,17 +107,19 @@ const VIEWER_HTML = `<!doctype html>
 
     function getMaterial(id, states, dimmed, highlighted) {
       const name = texNameFor(id, states);
-      const key = name + "|" + (dimmed ? "d" : "n") + "|" + (highlighted ? "h" : "n");
+      const key = name + "|" + id + "|" + (dimmed ? "d" : "n") + "|" + (highlighted ? "h" : "n");
       if (texCache.has(key)) return texCache.get(key);
       const tex = texLoader.load("/api/texture/" + encodeURIComponent(name));
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
       tex.colorSpace = THREE.SRGBColorSpace;
-      const isGlass = id.includes("glass");
+      const isTranslucent = id.includes("glass") || id === "water";
+      const tint = id === "redstone_wire" ? 0xd9261c : id === "water" ? 0x3b82f6 : 0xffffff;
       const mat = new THREE.MeshLambertMaterial({
         map: tex,
-        transparent: isGlass || dimmed,
-        opacity: dimmed ? 0.16 : isGlass ? 0.55 : 1.0,
+        color: new THREE.Color(tint),
+        transparent: isTranslucent || dimmed,
+        opacity: dimmed ? 0.14 : isTranslucent ? 0.55 : 1.0,
         emissive: highlighted ? new THREE.Color(0x1d4ed8) : new THREE.Color(0x000000),
         emissiveIntensity: highlighted ? 0.45 : 0,
       });
@@ -160,25 +133,36 @@ const VIEWER_HTML = `<!doctype html>
     const hoverEl = document.getElementById("hover-info");
     const sliceYInput = document.getElementById("sliceY");
     const sliceYVal = document.getElementById("sliceYVal");
-    let selectedPart = null;
+    const isolateBtn = document.getElementById("isolateBtn");
+    let selectedPath = null;
+    let isolateMode = false;
     let maxYFilter = Infinity;
     let lastData = null;
     let panes = [];
     let autoReload = true;
+
+    function pathMatches(blkPath, selected) {
+      if (!blkPath || !selected) return false;
+      return blkPath === selected || blkPath.startsWith(selected + "/");
+    }
+
+    const fullGeo = new THREE.BoxGeometry(1, 1, 1);
+    const slabGeo = new THREE.BoxGeometry(1, 0.5, 1);
+    const flatGeo = new THREE.BoxGeometry(0.95, 0.16, 0.95);
+    const fenceGeo = new THREE.BoxGeometry(0.28, 1, 0.28);
+    const paneGeo = new THREE.BoxGeometry(1, 1, 0.18);
 
     function createPane(target, idx) {
       const div = document.createElement("div");
       div.className = "pane";
       const label = document.createElement("div");
       label.className = "pane-label";
-      const badgeClass = target.lint.ok ? "pass" : "fail";
-      label.innerHTML = target.label + " (" + target.mode + ") &middot; " + target.blockCount + ' blocks <span class="pill ' + badgeClass + '">' + (target.lint.ok ? "PASS" : target.lint.errorCount + " ERR") + "</span>";
       div.appendChild(label);
       viewportsEl.appendChild(div);
 
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(0x141923);
-      const camera = new THREE.PerspectiveCamera(45, div.clientWidth / Math.max(1, div.clientHeight), 0.1, 300);
+      const camera = new THREE.PerspectiveCamera(45, div.clientWidth / Math.max(1, div.clientHeight), 0.1, 400);
       const renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setPixelRatio(window.devicePixelRatio);
       renderer.setSize(div.clientWidth, div.clientHeight);
@@ -199,8 +183,8 @@ const VIEWER_HTML = `<!doctype html>
       const cx = (b.minX + b.maxX) / 2;
       const cy = (b.minY + b.maxY) / 2;
       const cz = (b.minZ + b.maxZ) / 2;
-      const span = Math.max(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ, 8);
-      camera.position.set(cx + span * 1.3, cy + span * 0.9, cz + span * 1.4);
+      const span = Math.max(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ, 6);
+      camera.position.set(cx + span * 1.35, cy + span * 0.95, cz + span * 1.45);
       controls.target.set(cx, cy, cz);
       controls.update();
 
@@ -222,7 +206,7 @@ const VIEWER_HTML = `<!doctype html>
         if (hits.length > 0 && hits[0].object.userData.block) {
           const blk = hits[0].object.userData.block;
           const st = Object.entries(blk.states || {}).map(([k, v]) => k + "=" + v).join(",");
-          hoverEl.textContent = "(" + blk.x + ", " + blk.y + ", " + blk.z + ")  " + blk.id + (st ? "[" + st + "]" : "") + (blk.partId ? "  #" + blk.partId : "");
+          hoverEl.textContent = "(" + blk.x + ", " + blk.y + ", " + blk.z + ")  " + blk.id + (st ? "[" + st + "]" : "") + (blk.path ? "  #" + blk.path : "");
         }
       });
 
@@ -231,24 +215,24 @@ const VIEWER_HTML = `<!doctype html>
       return paneObj;
     }
 
-    const fullGeo = new THREE.BoxGeometry(1, 1, 1);
-    const slabGeo = new THREE.BoxGeometry(1, 0.5, 1);
-    const fenceGeo = new THREE.BoxGeometry(0.28, 1, 0.28);
-    const paneGeo = new THREE.BoxGeometry(1, 1, 0.18);
-
     function populateGroup(paneObj, target) {
       while (paneObj.group.children.length) paneObj.group.remove(paneObj.group.children[0]);
       for (const blk of target.blocks) {
         if (blk.y > maxYFilter) continue;
-        const dimmed = selectedPart !== null && blk.partId !== selectedPart;
-        const highlighted = selectedPart !== null && blk.partId === selectedPart;
+        const matched = selectedPath !== null && pathMatches(blk.path, selectedPath);
+        if (selectedPath !== null && isolateMode && !matched) continue;
+        const dimmed = selectedPath !== null && !matched;
+        const highlighted = selectedPath !== null && matched && !isolateMode;
         const mat = getMaterial(blk.id, blk.states, dimmed, highlighted);
         let geo = fullGeo;
         let dy = 0;
-        if (blk.id.endsWith("_slab")) {
+        if (blk.id === "redstone_wire" || blk.id === "repeater" || blk.id === "comparator" || blk.id.endsWith("_carpet")) {
+          geo = flatGeo;
+          dy = -0.42;
+        } else if (blk.id.endsWith("_slab") || blk.id.endsWith("_bed")) {
           geo = slabGeo;
           dy = blk.states.type === "top" ? 0.25 : -0.25;
-        } else if (blk.id.endsWith("_fence")) {
+        } else if (blk.id.endsWith("_fence") || blk.id === "iron_bars") {
           geo = fenceGeo;
         } else if (blk.id.endsWith("_pane") || blk.id.endsWith("_door")) {
           geo = paneGeo;
@@ -268,17 +252,20 @@ const VIEWER_HTML = `<!doctype html>
     function renderSidebar(targets) {
       partsListEl.innerHTML = "";
       const allBtn = document.createElement("button");
-      allBtn.className = "part-btn" + (selectedPart === null ? " active" : "");
-      allBtn.textContent = "All parts";
-      allBtn.onclick = () => { selectedPart = null; rebuildAll(); };
+      allBtn.className = "part-btn" + (selectedPath === null ? " active" : "");
+      allBtn.textContent = "All components";
+      allBtn.onclick = () => { selectedPath = null; rebuildAll(); };
       partsListEl.appendChild(allBtn);
 
-      const parts = targets[0]?.parts || [];
-      for (const p of parts) {
+      const paths = targets[0]?.paths || [];
+      for (const p of paths) {
+        const depth = p.path.split("/").length - 1;
         const btn = document.createElement("button");
-        btn.className = "part-btn" + (selectedPart === p.id ? " active" : "");
-        btn.textContent = "#" + p.id;
-        btn.onclick = () => { selectedPart = selectedPart === p.id ? null : p.id; rebuildAll(); };
+        btn.className = "part-btn" + (selectedPath === p.path ? " active" : "");
+        btn.style.paddingLeft = (8 + depth * 10) + "px";
+        btn.textContent = p.path.split("/").pop() + " (" + p.blockCount + ")";
+        btn.title = p.path;
+        btn.onclick = () => { selectedPath = selectedPath === p.path ? null : p.path; rebuildAll(); };
         partsListEl.appendChild(btn);
       }
 
@@ -336,6 +323,11 @@ const VIEWER_HTML = `<!doctype html>
       rebuildAll();
     });
 
+    isolateBtn.onclick = () => {
+      isolateMode = !isolateMode;
+      isolateBtn.textContent = "Mode: " + (isolateMode ? "Isolate" : "Highlight");
+      rebuildAll();
+    };
     document.getElementById("refreshBtn").onclick = load;
     const autoBtn = document.getElementById("autoBtn");
     autoBtn.onclick = () => {
@@ -366,17 +358,35 @@ const VIEWER_HTML = `<!doctype html>
 </body>
 </html>`;
 
-export function startViewer(targets: string[], port = 3456, texturesDir = DEFAULT_TEXTURES_DIR) {
+export interface ViewerOptions {
+  port?: number;
+  exportName?: string;
+  focus?: string;
+  texturesDir?: string;
+}
+
+export function startViewer(targets: string[], options?: ViewerOptions) {
+  const port = options?.port ?? 3456;
+  const texturesDir = options?.texturesDir ?? DEFAULT_TEXTURES_DIR;
+
   const server = Bun.serve({
     port,
-    fetch(req) {
+    async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/") {
         return new Response(VIEWER_HTML, { headers: { "content-type": "text/html; charset=utf-8" } });
       }
       if (url.pathname === "/api/build") {
-        const loaded = targets.map((t) => serializeTarget(loadBuildTarget(t)));
-        return Response.json({ targets: loaded });
+        const loaded = await Promise.all(
+          targets.map((t) =>
+            loadBuild(t, {
+              exportName: options?.exportName,
+              focus: options?.focus,
+              bustCache: true,
+            }),
+          ),
+        );
+        return Response.json({ targets: loaded.map(serializeBuild) });
       }
       if (url.pathname.startsWith("/api/texture/")) {
         const rawName = decodeURIComponent(url.pathname.slice("/api/texture/".length)).replace(/[^a-z0-9_]/gi, "");
