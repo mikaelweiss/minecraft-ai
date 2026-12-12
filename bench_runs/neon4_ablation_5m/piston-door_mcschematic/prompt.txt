@@ -1,8 +1,0 @@
-GOAL: Build a working flush 2x2 piston door in a stone wall with a lever to open and close it (Minecraft Java 26.4).
-You have a hard 5-minute time limit. Keep your current best build saved to the output file as you work.
-
-ENVIRONMENT:
-- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic. Do NOT use mcai or a Minecraft server.
-- A Python venv with `mcschematic` is installed at `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic/.venv/bin/python`.
-- Save your build to `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic/result.schem` (and optional relative `summon` commands to `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic/entities.mcfunction`).
-- Coordinates: start at x>=0, y>=0, z>=0.

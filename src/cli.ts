@@ -3,7 +3,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parseMcfunction } from "./baseline";
-import { ALL_ARMS, ALL_TASKS, type ArmId, type RunnerId, type TaskId, parseDurationSeconds, runBenchmark } from "./bench";
 import { formatLintReport } from "./linter";
 import { writeLitematic } from "./litematic";
 import { loadBuild } from "./loader";
@@ -111,13 +110,10 @@ interface Command {
   flags?: Record<string, string | null>;
   required?: string[];
   summary: string;
-  // Benchmark arms set these env vars to "1" to take tools away from the agent
-  disabledBy?: string[];
   run?: (input: Input) => void | Promise<void>;
   subcommands?: Record<string, Command>;
 }
 
-const BLIND = ["MCAI_BLIND"];
 
 function usageLine(prefix: string, cmd: Command): string {
   const flags = Object.entries(cmd.flags ?? {}).map(([name, hint]) => {
@@ -154,12 +150,6 @@ function joinNegativeValues(argv: string[], flags: Record<string, string | null>
 }
 
 async function dispatch(prefix: string, cmd: Command, argv: string[]): Promise<void> {
-  const disabled = cmd.disabledBy?.find((name) => process.env[name] === "1");
-  if (disabled) {
-    console.error(`${prefix} is disabled in this environment (${disabled}=1).`);
-    process.exit(1);
-  }
-
   if (cmd.subcommands) {
     const [subName, ...rest] = argv;
     const sub = subName ? cmd.subcommands[subName] : undefined;
@@ -463,7 +453,6 @@ async function renderPerspective(input: Input): Promise<void> {
     width,
     height,
     title: loaded.label,
-    assetsDir: input.str("assets"),
   });
   writeFileSync(outPath, png);
   console.log(`Rendered perspective view: ${outPath} (${width}x${height}, fov=${fov})`);
@@ -680,36 +669,6 @@ const SIM_COMMANDS: Record<string, Command> = {
   },
 };
 
-async function bench(input: Input): Promise<void> {
-  const list = (raw: string | undefined) => raw?.split(",").map((s) => s.trim());
-  const arms = (list(input.str("arms")) ?? ALL_ARMS) as ArmId[];
-  const tasks = (list(input.str("tasks")) ?? ALL_TASKS) as TaskId[];
-  for (const a of arms) {
-    if (!ALL_ARMS.includes(a)) throw new UsageError(`Unknown arm "${a}". Valid arms: ${ALL_ARMS.join(", ")}`);
-  }
-  for (const t of tasks) {
-    if (!ALL_TASKS.includes(t)) throw new UsageError(`Unknown task "${t}". Valid tasks: ${ALL_TASKS.join(", ")}`);
-  }
-  const runner = (input.str("runner") ?? "agy") as RunnerId;
-  if (runner !== "agy" && runner !== "claude") throw new UsageError(`Unknown runner "${runner}"`);
-  const noTimeLimit = input.bool("no-time-limit");
-
-  await runBenchmark({
-    outDir: resolve(input.str("out") ?? join(process.cwd(), "bench_runs", `run_${Date.now()}`)),
-    arms,
-    tasks,
-    runner,
-    model: input.str("model") ?? (runner === "agy" ? "gemini-4-neon-high" : "claude-opus-5-5"),
-    timeoutSec: parseDurationSeconds(input.str("timeout") ?? (noTimeLimit ? "60m" : "15m")),
-    noTimeLimit,
-    customPrompt: input.str("prompt"),
-    jar: input.str("jar"),
-    assetsDir: input.str("assets"),
-    sprintTicks: input.num("sprint-ticks"),
-    randomTickSpeed: input.num("random-tick-speed"),
-  });
-}
-
 const COMMANDS: Record<string, Command> = {
   init: {
     args: "<dir>",
@@ -728,21 +687,18 @@ const COMMANDS: Record<string, Command> = {
     flags: { ...EXPORT, focus: "path", "cutaway-y": "N", out: "dir" },
     summary:
       "Render annotated.png, print the hierarchy, slices, and lint report, and export .mcfunction, .nbt, and .litematic. Accepts .ts, .litematic, .schem, .nbt, and .mcfunction",
-    disabledBy: BLIND,
     run: build,
   },
   "build-raw": {
     args: "<file.mcfunction>",
     flags: { out: "dir" },
     summary: "Render raw setblock and fill commands to an unannotated plain.png",
-    disabledBy: BLIND,
     run: buildRaw,
   },
   inspect: {
     args: "<file>",
     flags: { ...EXPORT, focus: "path", y: "N", "slice-x": "N", "slice-z": "N", "cutaway-y": "N", out: "dir" },
     summary: "Print one layer or cross-section, or render a single component",
-    disabledBy: BLIND,
     run: inspect,
   },
   render: {
@@ -755,19 +711,16 @@ const COMMANDS: Record<string, Command> = {
       height: "600",
       ...EXPORT,
       focus: "path",
-      assets: "dir",
       out: "view.png",
     },
     required: ["eye", "look"],
     summary: "Render a first-person perspective PNG from inside or near the build",
-    disabledBy: BLIND,
     run: renderPerspective,
   },
   lint: {
     args: "<file>",
     flags: EXPORT,
     summary: "Run the block physics and redstone linter",
-    disabledBy: BLIND,
     run: lint,
   },
   compare: {
@@ -791,26 +744,7 @@ const COMMANDS: Record<string, Command> = {
   sim: {
     args: "<subcommand>",
     summary: "Run and verify builds on a headless Minecraft server",
-    disabledBy: ["MCAI_BLIND", "MCAI_DISABLE_SIM"],
     subcommands: SIM_COMMANDS,
-  },
-  bench: {
-    flags: {
-      out: "dir",
-      arms: "list",
-      tasks: "list",
-      runner: "agy|claude",
-      model: "id",
-      timeout: "15m",
-      "no-time-limit": null,
-      prompt: "text",
-      jar: "server.jar",
-      assets: "dir",
-      "sprint-ticks": "6000",
-      "random-tick-speed": "300",
-    },
-    summary: `Run every task and arm in parallel, then score each build on a clean server. Arms: ${ALL_ARMS.join(", ")}. Tasks: ${ALL_TASKS.join(", ")}`,
-    run: bench,
   },
   api: {
     summary: "Print the TypeScript SDK reference",

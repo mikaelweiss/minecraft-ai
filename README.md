@@ -12,7 +12,7 @@ unzip <minecraft-26.4-client.jar> 'assets/minecraft/*' -d ~/.mcai
 cp <minecraft-26.4-server.jar> ~/.mcai/server.jar
 ```
 
-The textures are needed for every render. The server jar is needed only for `mcai sim` and `mcai bench`. Fabric and Carpet download on first use.
+The textures are needed for every render. The server jar is needed only for `mcai sim`. Fabric and Carpet download on first use.
 
 ## Usage
 
@@ -32,6 +32,3 @@ Examples live in `examples/` and `builds/`.
 | `MINECRAFT_SERVER_JAR` | `~/.mcai/server.jar` |
 | `MCAI_SIM_DIR` | `~/.mcai/sim` |
 | `MCAI_FABRIC_DIR` | `~/.mcai/fabric-26.4` |
-| `AGY_BIN`, `CLAUDE_BIN` | `agy`, `claude` (benchmark runners) |
-
-`mcai bench` also needs `uv` for the Python arms.

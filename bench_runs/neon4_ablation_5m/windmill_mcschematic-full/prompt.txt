@@ -1,9 +1,0 @@
-GOAL: Build a modern windmill in Minecraft Java 26.4.
-You have a hard 5-minute time limit. Keep your current best build saved to the output file as you work.
-
-ENVIRONMENT:
-- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic-full.
-- A Python venv with `mcschematic` is installed at `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic-full/.venv/bin/python`.
-- Build with `mcschematic` and save to `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic-full/result.schem` (do NOT write a TypeScript SDK build).
-- Inspection, rendering, linting, and live Minecraft 26.4 simulation CLI are available via `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts` (run `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts` and `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts sim` for commands; they accept `result.schem` directly, and sim dir/ports are preconfigured in env vars).
-- Coordinates: start at x>=0, y>=0, z>=0.

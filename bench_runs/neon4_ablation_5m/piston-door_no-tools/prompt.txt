@@ -1,7 +1,0 @@
-GOAL: Build a working flush 2x2 piston door in a stone wall with a lever to open and close it (Minecraft Java 26.4).
-You have a hard 5-minute time limit. Keep your current best build saved to the output file as you work.
-
-ENVIRONMENT:
-- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_no-tools. Do NOT use mcai or external Minecraft packages/servers.
-- Save your build as Minecraft Java 26.4 commands (`setblock`, `fill`, `summon`) using relative coordinates (`~x ~y ~z`) in `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_no-tools/result.mcfunction`.
-- Coordinates: start at x>=0, y>=0, z>=0.

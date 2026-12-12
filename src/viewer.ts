@@ -394,13 +394,12 @@ export interface ViewerOptions {
   port?: number;
   exportName?: string;
   focus?: string;
-  assetsDir?: string;
 }
 
 export function startViewer(targets: string[], options?: ViewerOptions) {
   const port = options?.port ?? 3456;
-  const resolver = new MinecraftModelResolver(options?.assetsDir);
-  const atlas = new TextureAtlas(resolver.assetsDir);
+  const resolver = new MinecraftModelResolver();
+  const atlas = new TextureAtlas();
 
   const server = Bun.serve({
     port,

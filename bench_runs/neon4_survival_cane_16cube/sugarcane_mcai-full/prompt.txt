@@ -1,7 +1,0 @@
-GOAL: Make the most efficient sugarcane farm as possible in a 16x16x16 radius, and use the min number of blocks/types of blocks possible (so it is easy to build in survival) and make sure that as few sugarcane drops are lost as possible
-
-ENVIRONMENT:
-- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_mcai-full.
-- CLI available via `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts` (run `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts`, `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts api`, and `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts sim` for reference; sim server dir and ports are preconfigured in env vars).
-- Write your build in `/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_mcai-full/build.ts` importing from `/Volumes/The Vault/mcai-bench/repo/src/index.ts`.
-- Coordinates: x=0..15, y=0..15, z=0..15.

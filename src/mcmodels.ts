@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { BlockSpec, BlockStates } from "./voxel";
 
-export function resolveAssetsDir(explicit?: string): string {
-  const dir = explicit ?? process.env.MINECRAFT_ASSETS_DIR ?? join(homedir(), ".mcai", "assets", "minecraft");
+export function resolveAssetsDir(): string {
+  const dir = process.env.MINECRAFT_ASSETS_DIR ?? join(homedir(), ".mcai", "assets", "minecraft");
   if (!existsSync(join(dir, "blockstates"))) {
     throw new Error(
       `Minecraft assets not found at ${dir}. Set MINECRAFT_ASSETS_DIR or extract them from the client jar: unzip client.jar 'assets/minecraft/*' -d ~/.mcai`,
@@ -533,11 +533,7 @@ export class MinecraftModelResolver {
   private modelCache = new Map<string, ModelFile | null>();
   private resolvedCache = new Map<string, ResolvedModel>();
 
-  public readonly assetsDir: string;
-
-  constructor(assetsDir?: string) {
-    this.assetsDir = resolveAssetsDir(assetsDir);
-  }
+  private readonly assetsDir = resolveAssetsDir();
 
   private readBlockstate(blockId: string): BlockstateFile | null {
     const mapped = blockId === "chain" ? "iron_chain" : blockId;

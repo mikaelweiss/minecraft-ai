@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseMcfunction } from "../src/baseline";
-import { parseDurationSeconds, parseStreamTranscript } from "../src/bench";
 import { lintGrid } from "../src/linter";
 import { readLitematic, writeLitematic } from "../src/litematic";
 import { loadBuild } from "../src/loader";
@@ -248,74 +246,6 @@ describe("audit upgrades: mirror origin, repeater arrows, rails, entities, and N
     expect(parsed.rawEntities[0].id).toBe("hopper_minecart");
     const chestBlk = parsed.rawBlocks.find((x) => x.id === "chest");
     expect(chestBlk?.nbt?.Items).toBeDefined();
-  });
-});
-
-describe("benchmark harness utilities", () => {
-  test("parses agy stream-json transcripts and duration strings", () => {
-    expect(parseDurationSeconds("15m")).toBe(900);
-    expect(parseDurationSeconds("45s")).toBe(45);
-
-    const dir = mkdtempSync(join(tmpdir(), "mcai-bench-test-"));
-    try {
-      const p = join(dir, "transcript.ndjson");
-      writeFileSync(
-        p,
-        [
-          JSON.stringify({ event: "init", init: { model: "gemini-4-neon-high" } }),
-          JSON.stringify({
-            event: "step_update",
-            step_update: { step_index: 1, state: "DONE", step_type: "tool_call", tool_name: "run_command" },
-          }),
-          JSON.stringify({
-            event: "step_update",
-            step_update: {
-              step_index: 2,
-              state: "DONE",
-              step_type: "agent_response",
-              usage: { input_tokens: 1000, output_tokens: 200, thinking_tokens: 50, cache_read_tokens: 400, total_tokens: 1200 },
-            },
-          }),
-          JSON.stringify({
-            event: "result",
-            result: {
-              status: "SUCCESS",
-              duration_seconds: 12.5,
-              num_turns: 2,
-              usage: { input_tokens: 2000, output_tokens: 400, thinking_tokens: 100, cache_read_tokens: 800, total_tokens: 2400 },
-            },
-          }),
-        ].join("\n") + "\n",
-      );
-      const summary = parseStreamTranscript(p, false, 13);
-      expect(summary.status).toBe("SUCCESS");
-      expect(summary.totalTokens).toBe(2400);
-      expect(summary.thinkingTokens).toBe(100);
-      expect(summary.numTurns).toBe(2);
-      expect(summary.toolCounts.run_command).toBe(1);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("rcon MCP server answers initialize and tools/list over stdio", async () => {
-    const proc = Bun.spawn([process.execPath, "run", join(ROOT, "src/bench/rcon-mcp.ts")], {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    proc.stdin.write(
-      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) +
-        "\n" +
-        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) +
-        "\n",
-    );
-    proc.stdin.end();
-    const out = await new Response(proc.stdout).text();
-    const lines = out.trim().split("\n").map((l) => JSON.parse(l));
-    expect(lines.length).toBe(2);
-    expect(lines[0].result.serverInfo.name).toBe("minecraft-rcon-mcp");
-    expect(lines[1].result.tools.map((t: { name: string }) => t.name)).toContain("run_command");
   });
 });
 

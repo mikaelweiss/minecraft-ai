@@ -47,11 +47,7 @@ export class TextureAtlas {
   private spriteCache = new Map<string, Texture16>();
   private croppedPngCache = new Map<string, Buffer | null>();
 
-  private readonly assetsDir: string;
-
-  constructor(assetsDir?: string) {
-    this.assetsDir = resolveAssetsDir(assetsDir);
-  }
+  private readonly assetsDir = resolveAssetsDir();
 
   private resolveSpriteFile(sprite: string): string | null {
     const clean = sprite.replace(/^minecraft:/, "").replace(/^\/+/, "");

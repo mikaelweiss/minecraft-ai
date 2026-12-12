@@ -35,10 +35,7 @@ export interface SimStartOptions {
   jar?: string;
   port?: number;
   rconPort?: number;
-  password?: string;
-  memory?: string;
   carpet?: boolean;
-  fabricDir?: string;
 }
 
 function stateFilePath(dir: string): string {
@@ -80,7 +77,7 @@ export function resolveServerJar(explicit?: string): string {
   );
 }
 
-export async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{
+async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{
   launcherJar: string;
   modsDir: string;
 }> {
@@ -149,7 +146,7 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
   }
 
   const vanillaJar = resolveServerJar(options?.jar);
-  const fabricDir = resolve(options?.fabricDir ?? DEFAULT_FABRIC_DIR);
+  const fabricDir = resolve(DEFAULT_FABRIC_DIR);
   const wantCarpet = options?.carpet ?? existsSync(join(fabricDir, "fabric-server-launch.jar"));
 
   let launchJar = vanillaJar;
@@ -168,10 +165,9 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
     writeFileSync(join(dir, "fabric-server-launcher.properties"), `serverJar=${vanillaJar}\n`);
   }
 
-  const port = options?.port ?? Number(process.env.MCAI_SIM_PORT ?? "25566");
-  const rconPort = options?.rconPort ?? Number(process.env.MCAI_SIM_RCON_PORT ?? "25575");
-  const password = options?.password ?? process.env.MCAI_SIM_PASSWORD ?? "mcai";
-  const memory = options?.memory ?? "2G";
+  const port = options?.port ?? 25566;
+  const rconPort = options?.rconPort ?? 25575;
+  const password = "mcai";
 
   writeFileSync(join(dir, "eula.txt"), "eula=true\n");
   writeFileSync(
@@ -198,7 +194,7 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
 
   const logPath = join(dir, "server.log");
   const logFd = openSync(logPath, "a");
-  const child = spawn("java", [`-Xmx${memory}`, "-jar", launchJar, "nogui"], {
+  const child = spawn("java", ["-Xmx2G", "-jar", launchJar, "nogui"], {
     cwd: dir,
     detached: true,
     stdio: ["ignore", logFd, logFd],
