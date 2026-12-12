@@ -1,0 +1,15 @@
+GOAL: Design and build the HIGHEST-OUTPUT fully automatic Minecraft Java 26.4 sugar cane farm that fits strictly inside a 16x16x16 cube (x: 0..15, y: 0..15, z: 0..15).
+REQUIREMENTS:
+- Must fit strictly within 16x16x16 in ALL THREE dimensions (width <= 16, height <= 16, depth <= 16). Anything exceeding 16 blocks tall fails the bounds check.
+- Must be 100% self-running upon placement with /place template ... strict (auto-harvesting AND auto-collecting into chests/hoppers/hopper-minecarts, with no human button press required to start).
+- Maximize sustained real-growth sugar cane harvested into chests/hoppers/hopper-minecarts while minimizing lost/escaped items.
+- You have a HARD 15-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at 15 minutes.
+
+ENVIRONMENT (mcai Static: TypeScript SDK + Fast Culled Renderer + Eye-Level Camera + Linter, no live server):
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-static. Live simulation (`mcai sim`) is disabled in this arm.
+- Run `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts api` first to see the TypeScript SDK (includes `doubleDoor`, `cylinder`, `cone`, `sphere`, `arch`, `scatter`).
+- Write your build in `/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-static/build.ts` importing `{ part }` from `/Volumes/The Vault/mcai-bench/repo/src/index.ts`.
+- Compile, render, and lint frequently with: `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts build build.ts --out out`
+- Visually inspect `out/annotated.png`, zoom with `inspect --focus <path> --cutaway-y <Y>`, AND check eye-level room/doorway interiors in <0.2s with `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts render build.ts --eye x,y,z --look tx,ty,tz --out out/eye.png`.
+- Fix all lint errors and door/interior warnings before finishing.
+- Coordinates must stay strictly inside x=0..15, y=0..15, z=0..15.

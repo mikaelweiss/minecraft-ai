@@ -1,0 +1,13 @@
+GOAL: Design and build a LARGE, INTRICATE Minecraft Java 26.4 castle with authentic, richly furnished rooms inside AND impressive fortifications outside.
+REQUIREMENTS:
+- Exterior: curtain walls, crenellated battlements, corner towers (round or polygonal towers welcome), gatehouse with archway/portcullis or double doors, courtyard, banners/lanterns.
+- Interior: multiple distinct, furnished, connected rooms matching a real castle (great hall, throne room, kitchen/pantry, armory, guard barracks, library, dungeon/cells, connected staircases and corridors).
+- Clean details at player eye level: properly framed doors with outer hinges (no backwards double doors), walkable staircases with clear headroom, furniture facing into rooms (not into walls), supported torches/lanterns/banners, no floating blocks.
+- You have a HARD 15-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at 15 minutes.
+
+ENVIRONMENT (External Python Schematic Tool: mcschematic):
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic. Do NOT use mcai or a Minecraft server.
+- A Python virtual environment with `mcschematic` preinstalled is ready at `/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic/.venv/bin/python`.
+- Use `mcschematic` (`MCSchematic`, `setBlock`, `save`) to construct your build and save it as `/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic/result.schem` (note: `schem.save("/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic", "result", Version.JE_1_20_1)` or latest supported Version enum writes `result.schem`).
+- If your build includes entities like hopper minecarts, write relative `summon ~x ~y ~z ...` commands to `/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic/entities.mcfunction`.
+- Coordinates should start at x>=0, y>=0, z>=0.

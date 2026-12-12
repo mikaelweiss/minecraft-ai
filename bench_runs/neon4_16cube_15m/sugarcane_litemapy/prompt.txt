@@ -1,0 +1,13 @@
+GOAL: Design and build the HIGHEST-OUTPUT fully automatic Minecraft Java 26.4 sugar cane farm that fits strictly inside a 16x16x16 cube (x: 0..15, y: 0..15, z: 0..15).
+REQUIREMENTS:
+- Must fit strictly within 16x16x16 in ALL THREE dimensions (width <= 16, height <= 16, depth <= 16). Anything exceeding 16 blocks tall fails the bounds check.
+- Must be 100% self-running upon placement with /place template ... strict (auto-harvesting AND auto-collecting into chests/hoppers/hopper-minecarts, with no human button press required to start).
+- Maximize sustained real-growth sugar cane harvested into chests/hoppers/hopper-minecarts while minimizing lost/escaped items.
+- You have a HARD 15-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at 15 minutes.
+
+ENVIRONMENT (External Python Schematic Tool: litemapy):
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_litemapy. Do NOT use mcai or a Minecraft server.
+- A Python virtual environment with `litemapy` preinstalled is ready at `/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_litemapy/.venv/bin/python`.
+- Use `litemapy` (Schematic, Region, BlockState) to construct your build and save it to `/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_litemapy/result.litematic`.
+- If your build includes entities like hopper minecarts, either embed them in the litematic region or also write relative `summon ~x ~y ~z ...` commands to `/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_litemapy/entities.mcfunction`.
+- Coordinates must stay strictly inside x=0..15, y=0..15, z=0..15.

@@ -1,0 +1,123 @@
+{
+  "label": "modern_windmill",
+  "exports": [
+    "controlStation",
+    "default",
+    "nacelle",
+    "rotorAssembly",
+    "sitePlaza",
+    "taperedTower",
+    "towerPedestal"
+  ],
+  "blockCount": 6813,
+  "entityCount": 0,
+  "bounds": {
+    "minX": 3,
+    "minY": 0,
+    "minZ": 4,
+    "maxX": 54,
+    "maxY": 72,
+    "maxZ": 40
+  },
+  "paths": [
+    {
+      "path": "modern_windmill",
+      "blockCount": 6813,
+      "box": {
+        "minX": 3,
+        "minY": 0,
+        "minZ": 4,
+        "maxX": 54,
+        "maxY": 72,
+        "maxZ": 40
+      }
+    },
+    {
+      "path": "modern_windmill/control_station",
+      "blockCount": 388,
+      "box": {
+        "minX": 39,
+        "minY": 3,
+        "minZ": 14,
+        "maxX": 49,
+        "maxY": 8,
+        "maxZ": 25
+      }
+    },
+    {
+      "path": "modern_windmill/nacelle",
+      "blockCount": 427,
+      "box": {
+        "minX": 27,
+        "minY": 42,
+        "minZ": 12,
+        "maxX": 33,
+        "maxY": 52,
+        "maxZ": 28
+      }
+    },
+    {
+      "path": "modern_windmill/pedestal",
+      "blockCount": 358,
+      "box": {
+        "minX": 24,
+        "minY": 3,
+        "minZ": 16,
+        "maxX": 36,
+        "maxY": 7,
+        "maxZ": 30
+      }
+    },
+    {
+      "path": "modern_windmill/rotor",
+      "blockCount": 528,
+      "box": {
+        "minX": 3,
+        "minY": 26,
+        "minZ": 28,
+        "maxX": 49,
+        "maxY": 72,
+        "maxZ": 36
+      }
+    },
+    {
+      "path": "modern_windmill/site",
+      "blockCount": 4189,
+      "box": {
+        "minX": 6,
+        "minY": 0,
+        "minZ": 4,
+        "maxX": 54,
+        "maxY": 8,
+        "maxZ": 40
+      }
+    },
+    {
+      "path": "modern_windmill/tower",
+      "blockCount": 923,
+      "box": {
+        "minX": 26,
+        "minY": 3,
+        "minZ": 18,
+        "maxX": 34,
+        "maxY": 41,
+        "maxZ": 26
+      }
+    }
+  ],
+  "entities": [],
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "countsByCategory": {
+      "floating": 0,
+      "redstone_support": 0,
+      "attachment": 0,
+      "part_overlap": 0,
+      "symmetry": 0,
+      "orientation": 0
+    },
+    "issues": []
+  }
+}

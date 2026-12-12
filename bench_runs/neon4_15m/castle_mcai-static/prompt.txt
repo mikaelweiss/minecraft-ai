@@ -1,0 +1,14 @@
+GOAL: Design and build a LARGE, INTRICATE Minecraft Java 26.4 castle with authentic, richly furnished rooms inside AND impressive fortifications outside.
+REQUIREMENTS:
+- Exterior: curtain walls, crenellated battlements, corner towers, gatehouse with archway/portcullis or doors, courtyard, banners/lanterns.
+- Interior: multiple distinct, furnished, connected rooms matching a real castle (great hall, throne room, kitchen/pantry, armory, guard barracks, library, dungeon/cells, connected staircases and corridors).
+- Clean geometry: no floating blocks, valid door halves and walkable doorways, properly oriented stairs and furnishings.
+- You have a HARD 15-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at 15 minutes.
+
+ENVIRONMENT (mcai Static: TypeScript SDK + Real-Model Renderer + Linter, no live server):
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_15m/castle_mcai-static. Live simulation (`mcai sim`) is disabled in this arm.
+- Run `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts api` first to see the TypeScript SDK.
+- Write your build in `/Volumes/The Vault/mcai-bench/runs/neon4_15m/castle_mcai-static/build.ts` importing `{ part }` from `/Volumes/The Vault/mcai-bench/repo/src/index.ts`.
+- Compile, render, and lint frequently with: `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts build build.ts --out out`
+- Visually inspect `out/annotated.png` (and use `inspect --focus <path> --cutaway-y <Y>` for interior rooms or sub-circuits), check 2D slices and lint errors, and iterate until clean.
+- Coordinates should start at x>=0, y>=0, z>=0.

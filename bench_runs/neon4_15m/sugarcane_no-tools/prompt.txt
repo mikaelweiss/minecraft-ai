@@ -1,0 +1,12 @@
+GOAL: Design and build the HIGHEST-OUTPUT fully automatic Minecraft Java 26.4 sugar cane farm that fits strictly inside a SINGLE 16x16 chunk (x: 0..15, z: 0..15, any height y >= 0).
+REQUIREMENTS:
+- Must fit strictly within 16x16 horizontally (width <= 16, depth <= 16).
+- Must be 100% self-running upon placement (auto-harvesting AND auto-collecting into chests/hoppers/hopper-minecarts, with no human button press required to start).
+- Maximize real sugar cane harvested into chests/hoppers/hopper-minecarts while minimizing lost/escaped items.
+- You have a HARD 15-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at 15 minutes.
+
+ENVIRONMENT (Control - No Minecraft tools):
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_15m/sugarcane_no-tools. Do NOT use mcai or any external Minecraft server/libraries.
+- Write your final build as standard Minecraft Java 26.4 commands (`setblock`, `fill`, `summon`) using relative coordinates (`~x ~y ~z`) in `/Volumes/The Vault/mcai-bench/runs/neon4_15m/sugarcane_no-tools/result.mcfunction`.
+- You may write a small Python/TypeScript generator script inside /Volumes/The Vault/mcai-bench/runs/neon4_15m/sugarcane_no-tools to generate `result.mcfunction`, as long as you do not use mcai or external Minecraft packages.
+- Coordinates should start at x=0..15, z=0..15, y>=0.

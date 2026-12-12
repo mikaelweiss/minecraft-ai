@@ -1,0 +1,16 @@
+GOAL: Design and build a LARGE, INTRICATE Minecraft Java 26.4 castle with authentic, richly furnished rooms inside AND impressive fortifications outside.
+REQUIREMENTS:
+- Exterior: curtain walls, crenellated battlements, corner towers, gatehouse with archway/portcullis or doors, courtyard, banners/lanterns.
+- Interior: multiple distinct, furnished, connected rooms matching a real castle (great hall, throne room, kitchen/pantry, armory, guard barracks, library, dungeon/cells, connected staircases and corridors).
+- Clean geometry: no floating blocks, valid door halves and walkable doorways, properly oriented stairs and furnishings.
+- You have a HARD 15-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at 15 minutes.
+
+ENVIRONMENT (mcai Full: TypeScript SDK + Real-Model Renderer + Linter + Live Headless Minecraft 26.4 Sim):
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_15m/castle_mcai-full.
+- Run `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts api` first to see the SDK, and `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts sim` to see simulation commands.
+- Write your build in `/Volumes/The Vault/mcai-bench/runs/neon4_15m/castle_mcai-full/build.ts` importing `{ part }` from `/Volumes/The Vault/mcai-bench/repo/src/index.ts`.
+- Compile, render, and lint with: `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts build build.ts --out out`
+- Visually inspect `out/annotated.png` and zoom with `inspect --focus <path> --cutaway-y <Y>`.
+- Test live physics in Minecraft 26.4 using `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts sim start`, `sim place build.ts --at 48,-60,16`, `sim tick`, `sim scan --diff build.ts --render out/live.png`, and `sim items`. (Your dedicated server dir and ports are preconfigured in env vars — no need to pass --port or --dir.)
+- Stop the sim server before finishing (or it will be stopped automatically at cutoff).
+- Coordinates should start at x>=0, y>=0, z>=0.

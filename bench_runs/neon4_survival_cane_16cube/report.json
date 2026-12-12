@@ -1,0 +1,114 @@
+{
+  "options": {
+    "outDir": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube",
+    "arms": [
+      "litemapy-full",
+      "mcai-full"
+    ],
+    "tasks": [
+      "sugarcane"
+    ],
+    "runner": "agy",
+    "model": "gemini-4-neon-high",
+    "timeoutSec": 3600,
+    "noTimeLimit": true,
+    "customPrompt": "Make the most efficient sugarcane farm as possible in a 16x16x16 radius, and use the min number of blocks/types of blocks possible (so it is easy to build in survival) and make sure that as few sugarcane drops are lost as possible",
+    "sprintTicks": 6000,
+    "randomTickSpeed": 300
+  },
+  "results": [
+    {
+      "task": "sugarcane",
+      "arm": "litemapy-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_litemapy-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_litemapy-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 284581,
+        "outputTokens": 202985,
+        "thinkingTokens": 142127,
+        "cacheReadTokens": 8316359,
+        "totalTokens": 487566,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 1607.8,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 35,
+          "write_file": 3,
+          "edit_file": 6,
+          "read_file": 2
+        }
+      },
+      "sugarcane": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_litemapy-full/result.litematic",
+        "blockCount": 3026,
+        "uniqueBlocks": 17,
+        "entityCount": 6,
+        "size": [
+          16,
+          16,
+          16
+        ],
+        "fits16x16x16": true,
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "harvestedTotal": 533,
+        "initialStored": 0,
+        "inContainers": 511,
+        "inEntities": 22,
+        "looseInside": 0,
+        "looseOutside": 0,
+        "efficiencyPct": 100,
+        "renderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_litemapy-full/scored_live.png"
+      }
+    },
+    {
+      "task": "sugarcane",
+      "arm": "mcai-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_mcai-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_mcai-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 304025,
+        "outputTokens": 200880,
+        "thinkingTokens": 162159,
+        "cacheReadTokens": 9883182,
+        "totalTokens": 504905,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 1647.4,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 54,
+          "manage_task": 1,
+          "write_file": 1,
+          "edit_file": 12,
+          "read_file": 1
+        }
+      },
+      "sugarcane": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_mcai-full/build.ts",
+        "blockCount": 2791,
+        "uniqueBlocks": 17,
+        "entityCount": 3,
+        "size": [
+          16,
+          16,
+          16
+        ],
+        "fits16x16x16": true,
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "harvestedTotal": 1072,
+        "initialStored": 0,
+        "inContainers": 112,
+        "inEntities": 960,
+        "looseInside": 4000,
+        "looseOutside": 1,
+        "efficiencyPct": 21.1,
+        "renderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_survival_cane_16cube/sugarcane_mcai-full/scored_live.png"
+      }
+    }
+  ]
+}

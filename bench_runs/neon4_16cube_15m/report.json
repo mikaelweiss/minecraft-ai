@@ -1,0 +1,526 @@
+{
+  "options": {
+    "outDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m",
+    "arms": [
+      "no-tools",
+      "litemapy",
+      "mcschematic",
+      "rcon-mcp",
+      "mcai-static",
+      "mcai-full"
+    ],
+    "tasks": [
+      "sugarcane",
+      "castle"
+    ],
+    "runner": "agy",
+    "model": "gemini-4-neon-high",
+    "timeoutSec": 900,
+    "sprintTicks": 6000,
+    "randomTickSpeed": 300
+  },
+  "results": [
+    {
+      "task": "sugarcane",
+      "arm": "no-tools",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_no-tools",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_no-tools/transcript.ndjson",
+      "usage": {
+        "inputTokens": 115716,
+        "outputTokens": 111006,
+        "thinkingTokens": 107107,
+        "cacheReadTokens": 336317,
+        "totalTokens": 226722,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 817.9,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 5,
+          "search_web": 2
+        }
+      },
+      "sugarcane": {
+        "artifactFound": null,
+        "blockCount": 0,
+        "entityCount": 0,
+        "size": [
+          0,
+          0,
+          0
+        ],
+        "fits16x16x16": false,
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "harvestedTotal": 0,
+        "initialStored": 0,
+        "inContainers": 0,
+        "inEntities": 0,
+        "looseInside": 0,
+        "looseOutside": 0,
+        "efficiencyPct": 0,
+        "renderPath": null,
+        "error": "No build artifact found at cutoff"
+      }
+    },
+    {
+      "task": "sugarcane",
+      "arm": "litemapy",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_litemapy",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_litemapy/transcript.ndjson",
+      "usage": {
+        "inputTokens": 135732,
+        "outputTokens": 113501,
+        "thinkingTokens": 110492,
+        "cacheReadTokens": 186003,
+        "totalTokens": 249233,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 845.7,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 5
+        }
+      },
+      "sugarcane": {
+        "artifactFound": null,
+        "blockCount": 0,
+        "entityCount": 0,
+        "size": [
+          0,
+          0,
+          0
+        ],
+        "fits16x16x16": false,
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "harvestedTotal": 0,
+        "initialStored": 0,
+        "inContainers": 0,
+        "inEntities": 0,
+        "looseInside": 0,
+        "looseOutside": 0,
+        "efficiencyPct": 0,
+        "renderPath": null,
+        "error": "No build artifact found at cutoff"
+      }
+    },
+    {
+      "task": "sugarcane",
+      "arm": "mcschematic",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcschematic",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcschematic/transcript.ndjson",
+      "usage": {
+        "inputTokens": 116870,
+        "outputTokens": 107345,
+        "thinkingTokens": 97216,
+        "cacheReadTokens": 444309,
+        "totalTokens": 224215,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 803.7,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 9
+        }
+      },
+      "sugarcane": {
+        "artifactFound": null,
+        "blockCount": 0,
+        "entityCount": 0,
+        "size": [
+          0,
+          0,
+          0
+        ],
+        "fits16x16x16": false,
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "harvestedTotal": 0,
+        "initialStored": 0,
+        "inContainers": 0,
+        "inEntities": 0,
+        "looseInside": 0,
+        "looseOutside": 0,
+        "efficiencyPct": 0,
+        "renderPath": null,
+        "error": "No build artifact found at cutoff"
+      }
+    },
+    {
+      "task": "sugarcane",
+      "arm": "rcon-mcp",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_rcon-mcp",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_rcon-mcp/transcript.ndjson",
+      "usage": {
+        "inputTokens": 159417,
+        "outputTokens": 110340,
+        "thinkingTokens": 95273,
+        "cacheReadTokens": 2236762,
+        "totalTokens": 269757,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 892.3,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 6,
+          "read_file": 4,
+          "call_mcp_tool": 23,
+          "write_file": 1,
+          "edit_file": 3
+        }
+      },
+      "sugarcane": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_rcon-mcp/result.mcfunction",
+        "blockCount": 3329,
+        "entityCount": 0,
+        "size": [
+          16,
+          16,
+          16
+        ],
+        "fits16x16x16": true,
+        "lintErrors": 0,
+        "lintWarnings": 1,
+        "harvestedTotal": 0,
+        "initialStored": 0,
+        "inContainers": 0,
+        "inEntities": 0,
+        "looseInside": 0,
+        "looseOutside": 0,
+        "efficiencyPct": 0,
+        "renderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_rcon-mcp/scored_live.png"
+      }
+    },
+    {
+      "task": "sugarcane",
+      "arm": "mcai-static",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-static",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-static/transcript.ndjson",
+      "usage": {
+        "inputTokens": 154073,
+        "outputTokens": 113955,
+        "thinkingTokens": 97425,
+        "cacheReadTokens": 1893718,
+        "totalTokens": 268028,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 823.1,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 18,
+          "write_file": 2,
+          "read_file": 6,
+          "edit_file": 1
+        }
+      },
+      "sugarcane": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-static/build.ts",
+        "blockCount": 3672,
+        "entityCount": 0,
+        "size": [
+          16,
+          16,
+          16
+        ],
+        "fits16x16x16": true,
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "harvestedTotal": 0,
+        "initialStored": 0,
+        "inContainers": 0,
+        "inEntities": 0,
+        "looseInside": 0,
+        "looseOutside": 0,
+        "efficiencyPct": 0,
+        "renderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-static/scored_live.png"
+      }
+    },
+    {
+      "task": "sugarcane",
+      "arm": "mcai-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 177845,
+        "outputTokens": 104499,
+        "thinkingTokens": 79184,
+        "cacheReadTokens": 4307769,
+        "totalTokens": 282344,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 900,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 29,
+          "write_file": 2,
+          "edit_file": 5,
+          "read_file": 1,
+          "schedule": 2
+        }
+      },
+      "sugarcane": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-full/build.ts",
+        "blockCount": 3064,
+        "entityCount": 0,
+        "size": [
+          16,
+          16,
+          16
+        ],
+        "fits16x16x16": true,
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "harvestedTotal": 6652,
+        "initialStored": 0,
+        "inContainers": 6652,
+        "inEntities": 0,
+        "looseInside": 1461,
+        "looseOutside": 9,
+        "efficiencyPct": 81.9,
+        "renderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/sugarcane_mcai-full/scored_live.png"
+      }
+    },
+    {
+      "task": "castle",
+      "arm": "no-tools",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_no-tools",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_no-tools/transcript.ndjson",
+      "usage": {
+        "inputTokens": 164153,
+        "outputTokens": 102176,
+        "thinkingTokens": 33538,
+        "cacheReadTokens": 2089020,
+        "totalTokens": 266329,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 748.8,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 13,
+          "write_file": 1,
+          "edit_file": 6,
+          "search_web": 2
+        }
+      },
+      "castle": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_no-tools/result.mcfunction",
+        "blockCount": 36019,
+        "uniqueBlocks": 102,
+        "entityCount": 0,
+        "size": [
+          65,
+          38,
+          65
+        ],
+        "lintErrors": 4,
+        "lintWarnings": 1,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_no-tools/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_no-tools/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "castle",
+      "arm": "litemapy",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_litemapy",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_litemapy/transcript.ndjson",
+      "usage": {
+        "inputTokens": 161181,
+        "outputTokens": 102475,
+        "thinkingTokens": 37705,
+        "cacheReadTokens": 2188272,
+        "totalTokens": 263656,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 736.7,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 11,
+          "write_file": 5,
+          "edit_file": 8
+        }
+      },
+      "castle": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_litemapy/result.litematic",
+        "blockCount": 65978,
+        "uniqueBlocks": 107,
+        "entityCount": 0,
+        "size": [
+          74,
+          48,
+          79
+        ],
+        "lintErrors": 8,
+        "lintWarnings": 2,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_litemapy/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_litemapy/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "castle",
+      "arm": "mcschematic",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic/transcript.ndjson",
+      "usage": {
+        "inputTokens": 142157,
+        "outputTokens": 91823,
+        "thinkingTokens": 31839,
+        "cacheReadTokens": 1607080,
+        "totalTokens": 233980,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 636.5,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 12,
+          "write_file": 2,
+          "edit_file": 4
+        }
+      },
+      "castle": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic/result.schem",
+        "blockCount": 38578,
+        "uniqueBlocks": 115,
+        "entityCount": 0,
+        "size": [
+          69,
+          43,
+          69
+        ],
+        "lintErrors": 38,
+        "lintWarnings": 9,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcschematic/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "castle",
+      "arm": "rcon-mcp",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_rcon-mcp",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_rcon-mcp/transcript.ndjson",
+      "usage": {
+        "inputTokens": 175677,
+        "outputTokens": 118405,
+        "thinkingTokens": 26015,
+        "cacheReadTokens": 1932249,
+        "totalTokens": 294082,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 851.8,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 13,
+          "read_file": 6,
+          "call_mcp_tool": 6,
+          "write_file": 2,
+          "edit_file": 4
+        }
+      },
+      "castle": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_rcon-mcp/result.mcfunction",
+        "blockCount": 0,
+        "uniqueBlocks": 0,
+        "entityCount": 0,
+        "size": [
+          0,
+          0,
+          0
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "exteriorRenderPath": null,
+        "cutawayRenderPath": null,
+        "error": "undefined is not an object (evaluating 'v.x')"
+      }
+    },
+    {
+      "task": "castle",
+      "arm": "mcai-static",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-static",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-static/transcript.ndjson",
+      "usage": {
+        "inputTokens": 238655,
+        "outputTokens": 75515,
+        "thinkingTokens": 19642,
+        "cacheReadTokens": 1623458,
+        "totalTokens": 314170,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 558.7,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 20,
+          "read_file": 23,
+          "write_file": 1,
+          "edit_file": 2
+        }
+      },
+      "castle": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-static/build.ts",
+        "blockCount": 66495,
+        "uniqueBlocks": 108,
+        "entityCount": 0,
+        "size": [
+          77,
+          47,
+          80
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-static/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-static/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "castle",
+      "arm": "mcai-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 149414,
+        "outputTokens": 86127,
+        "thinkingTokens": 30717,
+        "cacheReadTokens": 2333232,
+        "totalTokens": 235541,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 687.7,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 16,
+          "write_file": 1,
+          "read_file": 24,
+          "edit_file": 5,
+          "manage_task": 1
+        }
+      },
+      "castle": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-full/build.ts",
+        "blockCount": 43107,
+        "uniqueBlocks": 107,
+        "entityCount": 4,
+        "size": [
+          62,
+          39,
+          62
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-full/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_16cube_15m/castle_mcai-full/scored_cutaway.png"
+      }
+    }
+  ]
+}

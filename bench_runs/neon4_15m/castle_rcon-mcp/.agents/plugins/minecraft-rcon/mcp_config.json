@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "minecraft-rcon": {
+      "command": "/nix/store/92ivw8fpllmvx9wdk923qk841g5d738v-bun-1.4.4/bin/bun",
+      "args": [
+        "run",
+        "/Volumes/The Vault/mcai-bench/repo/src/rcon-mcp.ts"
+      ],
+      "env": {
+        "RCON_HOST": "127.0.0.1",
+        "RCON_PORT": "25707",
+        "RCON_PASSWORD": "mcai"
+      }
+    }
+  }
+}

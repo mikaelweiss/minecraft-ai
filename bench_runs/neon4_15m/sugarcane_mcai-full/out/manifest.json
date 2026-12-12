@@ -1,0 +1,863 @@
+{
+  "label": "sugarcane_farm",
+  "exports": [
+    "default"
+  ],
+  "blockCount": 56244,
+  "entityCount": 0,
+  "bounds": {
+    "minX": 0,
+    "minY": 0,
+    "minZ": 0,
+    "maxX": 15,
+    "maxY": 252,
+    "maxZ": 15
+  },
+  "paths": [
+    {
+      "path": "sugarcane_farm",
+      "blockCount": 56244,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 252,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0",
+      "blockCount": 13997,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 62,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/clock",
+      "blockCount": 317,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 2,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_0",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 3,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 6,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_1",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 7,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 10,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_10",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 43,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 46,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_11",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 47,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 50,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_12",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 51,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 54,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_13",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 55,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 58,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_14",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 59,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 62,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_2",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 11,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 14,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_3",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 15,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 18,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_4",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 19,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 22,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_5",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 23,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 26,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_6",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 27,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 30,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_7",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 31,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 34,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_8",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 35,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 38,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_0/layers_9",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 39,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 42,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1",
+      "blockCount": 13997,
+      "box": {
+        "minX": 0,
+        "minY": 63,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 125,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/clock",
+      "blockCount": 317,
+      "box": {
+        "minX": 0,
+        "minY": 63,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 65,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_0",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 66,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 69,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_1",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 70,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 73,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_10",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 106,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 109,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_11",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 110,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 113,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_12",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 114,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 117,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_13",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 118,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 121,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_14",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 122,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 125,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_2",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 74,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 77,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_3",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 78,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 81,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_4",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 82,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 85,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_5",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 86,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 89,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_6",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 90,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 93,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_7",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 94,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 97,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_8",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 98,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 101,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_1/layers_9",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 102,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 105,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2",
+      "blockCount": 13997,
+      "box": {
+        "minX": 0,
+        "minY": 126,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 188,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/clock",
+      "blockCount": 317,
+      "box": {
+        "minX": 0,
+        "minY": 126,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 128,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_0",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 129,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 132,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_1",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 133,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 136,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_10",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 169,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 172,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_11",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 173,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 176,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_12",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 177,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 180,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_13",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 181,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 184,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_14",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 185,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 188,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_2",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 137,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 140,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_3",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 141,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 144,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_4",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 145,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 148,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_5",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 149,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 152,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_6",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 153,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 156,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_7",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 157,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 160,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_8",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 161,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 164,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_2/layers_9",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 165,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 168,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3",
+      "blockCount": 13997,
+      "box": {
+        "minX": 0,
+        "minY": 189,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 251,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/clock",
+      "blockCount": 317,
+      "box": {
+        "minX": 0,
+        "minY": 189,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 191,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_0",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 192,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 195,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_1",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 196,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 199,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_10",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 232,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 235,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_11",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 236,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 239,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_12",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 240,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 243,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_13",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 244,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 247,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_14",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 248,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 251,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_2",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 200,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 203,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_3",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 204,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 207,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_4",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 208,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 211,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_5",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 212,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 215,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_6",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 216,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 219,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_7",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 220,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 223,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_8",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 224,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 227,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/seg_3/layers_9",
+      "blockCount": 912,
+      "box": {
+        "minX": 0,
+        "minY": 228,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 231,
+        "maxZ": 15
+      }
+    }
+  ],
+  "entities": [],
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "countsByCategory": {
+      "floating": 0,
+      "redstone_support": 0,
+      "roof_leak": 0,
+      "door_malformed": 0,
+      "door_blocked": 0,
+      "part_overlap": 0,
+      "symmetry": 0,
+      "orientation": 0
+    },
+    "issues": []
+  }
+}

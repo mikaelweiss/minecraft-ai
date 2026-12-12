@@ -1,0 +1,178 @@
+{
+  "label": "sugarcane_farm",
+  "exports": [
+    "default"
+  ],
+  "blockCount": 2791,
+  "entityCount": 3,
+  "bounds": {
+    "minX": 0,
+    "minY": 0,
+    "minZ": 0,
+    "maxX": 15,
+    "maxY": 15,
+    "maxZ": 15
+  },
+  "paths": [
+    {
+      "path": "sugarcane_farm",
+      "blockCount": 2791,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 15,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/layer_0",
+      "blockCount": 832,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 4,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/layer_0/sweeper",
+      "blockCount": 20,
+      "box": {
+        "minX": 1,
+        "minY": 4,
+        "minZ": 1,
+        "maxX": 14,
+        "maxY": 4,
+        "maxZ": 4
+      }
+    },
+    {
+      "path": "sugarcane_farm/layer_1",
+      "blockCount": 894,
+      "box": {
+        "minX": 0,
+        "minY": 5,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 9,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/layer_1/sweeper",
+      "blockCount": 20,
+      "box": {
+        "minX": 1,
+        "minY": 9,
+        "minZ": 1,
+        "maxX": 14,
+        "maxY": 9,
+        "maxZ": 4
+      }
+    },
+    {
+      "path": "sugarcane_farm/layer_2",
+      "blockCount": 948,
+      "box": {
+        "minX": 0,
+        "minY": 10,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 15,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_farm/layer_2/sweeper",
+      "blockCount": 20,
+      "box": {
+        "minX": 1,
+        "minY": 14,
+        "minZ": 1,
+        "maxX": 14,
+        "maxY": 14,
+        "maxZ": 4
+      }
+    },
+    {
+      "path": "sugarcane_farm/redstone_and_storage",
+      "blockCount": 117,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 9,
+        "maxY": 14,
+        "maxZ": 15
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "hopper_minecart",
+      "pos": [
+        14.5,
+        1.0625,
+        1.5
+      ],
+      "nbt": {
+        "Motion": [
+          -0.4,
+          0,
+          0
+        ]
+      },
+      "path": "sugarcane_farm/layer_0"
+    },
+    {
+      "id": "hopper_minecart",
+      "pos": [
+        14.5,
+        6.0625,
+        1.5
+      ],
+      "nbt": {
+        "Motion": [
+          -0.4,
+          0,
+          0
+        ]
+      },
+      "path": "sugarcane_farm/layer_1"
+    },
+    {
+      "id": "hopper_minecart",
+      "pos": [
+        14.5,
+        11.0625,
+        1.5
+      ],
+      "nbt": {
+        "Motion": [
+          -0.4,
+          0,
+          0
+        ]
+      },
+      "path": "sugarcane_farm/layer_2"
+    }
+  ],
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "countsByCategory": {
+      "floating": 0,
+      "redstone_support": 0,
+      "attachment": 0,
+      "part_overlap": 0,
+      "symmetry": 0,
+      "orientation": 0
+    },
+    "issues": []
+  }
+}

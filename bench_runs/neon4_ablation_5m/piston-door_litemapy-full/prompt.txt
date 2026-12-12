@@ -1,0 +1,9 @@
+GOAL: Build a working flush 2x2 piston door in a stone wall with a lever to open and close it (Minecraft Java 26.4).
+You have a hard 5-minute time limit. Keep your current best build saved to the output file as you work.
+
+ENVIRONMENT:
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy-full.
+- A Python venv with `litemapy` is installed at `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy-full/.venv/bin/python`.
+- Build with `litemapy` and save to `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy-full/result.litematic` (do NOT write a TypeScript SDK build).
+- Inspection, rendering, linting, and live Minecraft 26.4 simulation CLI are available via `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts` (run `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts` and `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts sim` for commands; they accept `result.litematic` directly, and sim dir/ports are preconfigured in env vars).
+- Coordinates: start at x>=0, y>=0, z>=0.

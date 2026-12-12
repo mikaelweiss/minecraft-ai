@@ -1,0 +1,43 @@
+{
+  "label": "result.schem",
+  "exports": [],
+  "blockCount": 8444,
+  "entityCount": 0,
+  "bounds": {
+    "minX": 0,
+    "minY": 0,
+    "minZ": 0,
+    "maxX": 44,
+    "maxY": 63,
+    "maxZ": 36
+  },
+  "paths": [
+    {
+      "path": "schematic",
+      "blockCount": 8444,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 44,
+        "maxY": 63,
+        "maxZ": 36
+      }
+    }
+  ],
+  "entities": [],
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "countsByCategory": {
+      "floating": 0,
+      "redstone_support": 0,
+      "attachment": 0,
+      "part_overlap": 0,
+      "symmetry": 0,
+      "orientation": 0
+    },
+    "issues": []
+  }
+}

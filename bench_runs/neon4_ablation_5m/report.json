@@ -1,0 +1,571 @@
+{
+  "options": {
+    "outDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m",
+    "arms": [
+      "no-tools",
+      "litemapy",
+      "litemapy-full",
+      "mcschematic",
+      "mcschematic-full",
+      "mcai-blind",
+      "mcai-full"
+    ],
+    "tasks": [
+      "piston-door",
+      "windmill"
+    ],
+    "runner": "agy",
+    "model": "gemini-4-neon-high",
+    "timeoutSec": 300
+  },
+  "results": [
+    {
+      "task": "piston-door",
+      "arm": "no-tools",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_no-tools",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_no-tools/transcript.ndjson",
+      "usage": {
+        "inputTokens": 15107,
+        "outputTokens": 510,
+        "thinkingTokens": 438,
+        "cacheReadTokens": 0,
+        "totalTokens": 15617,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 5.3,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 1
+        }
+      },
+      "pistonDoor": {
+        "artifactFound": null,
+        "blockCount": 0,
+        "size": [
+          0,
+          0,
+          0
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "leverFound": false,
+        "blocksChanged": 0,
+        "door2x2Toggled": false,
+        "cleanRoundTrip": false,
+        "state0RenderPath": null,
+        "state1RenderPath": null,
+        "error": "No build artifact found at cutoff"
+      }
+    },
+    {
+      "task": "piston-door",
+      "arm": "litemapy",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy/transcript.ndjson",
+      "usage": {
+        "inputTokens": 15177,
+        "outputTokens": 548,
+        "thinkingTokens": 401,
+        "cacheReadTokens": 0,
+        "totalTokens": 15725,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 5.9,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 1
+        }
+      },
+      "pistonDoor": {
+        "artifactFound": null,
+        "blockCount": 0,
+        "size": [
+          0,
+          0,
+          0
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "leverFound": false,
+        "blocksChanged": 0,
+        "door2x2Toggled": false,
+        "cleanRoundTrip": false,
+        "state0RenderPath": null,
+        "state1RenderPath": null,
+        "error": "No build artifact found at cutoff"
+      }
+    },
+    {
+      "task": "piston-door",
+      "arm": "litemapy-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 75398,
+        "outputTokens": 34671,
+        "thinkingTokens": 26001,
+        "cacheReadTokens": 604833,
+        "totalTokens": 110069,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 295.6,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 13,
+          "write_file": 2,
+          "read_file": 2
+        }
+      },
+      "pistonDoor": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy-full/result.litematic",
+        "blockCount": 187,
+        "size": [
+          10,
+          5,
+          6
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "leverFound": true,
+        "blocksChanged": 1,
+        "door2x2Toggled": false,
+        "cleanRoundTrip": true,
+        "state0RenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy-full/scored_state0.png",
+        "state1RenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_litemapy-full/scored_state1.png"
+      }
+    },
+    {
+      "task": "piston-door",
+      "arm": "mcschematic",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic/transcript.ndjson",
+      "usage": {
+        "inputTokens": 24926,
+        "outputTokens": 760,
+        "thinkingTokens": 405,
+        "cacheReadTokens": 37409,
+        "totalTokens": 25686,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 16.8,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 3
+        }
+      },
+      "pistonDoor": {
+        "artifactFound": null,
+        "blockCount": 0,
+        "size": [
+          0,
+          0,
+          0
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "leverFound": false,
+        "blocksChanged": 0,
+        "door2x2Toggled": false,
+        "cleanRoundTrip": false,
+        "state0RenderPath": null,
+        "state1RenderPath": null,
+        "error": "No build artifact found at cutoff"
+      }
+    },
+    {
+      "task": "piston-door",
+      "arm": "mcschematic-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 90431,
+        "outputTokens": 33829,
+        "thinkingTokens": 27759,
+        "cacheReadTokens": 875393,
+        "totalTokens": 124260,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 293.5,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 17,
+          "write_file": 1,
+          "read_file": 3,
+          "edit_file": 1
+        }
+      },
+      "pistonDoor": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic-full/result.schem",
+        "blockCount": 221,
+        "size": [
+          10,
+          6,
+          6
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "leverFound": true,
+        "blocksChanged": 0,
+        "door2x2Toggled": false,
+        "cleanRoundTrip": true,
+        "state0RenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic-full/scored_state0.png",
+        "state1RenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcschematic-full/scored_state1.png"
+      }
+    },
+    {
+      "task": "piston-door",
+      "arm": "mcai-blind",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcai-blind",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcai-blind/transcript.ndjson",
+      "usage": {
+        "inputTokens": 64949,
+        "outputTokens": 43688,
+        "thinkingTokens": 40726,
+        "cacheReadTokens": 138323,
+        "totalTokens": 108637,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 296.1,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 2,
+          "write_file": 1,
+          "read_file": 1
+        }
+      },
+      "pistonDoor": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcai-blind/build.ts",
+        "blockCount": 0,
+        "size": [
+          0,
+          0,
+          0
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "leverFound": false,
+        "blocksChanged": 0,
+        "door2x2Toggled": false,
+        "cleanRoundTrip": false,
+        "state0RenderPath": null,
+        "state1RenderPath": null,
+        "error": "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received type boolean (false)"
+      }
+    },
+    {
+      "task": "piston-door",
+      "arm": "mcai-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcai-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcai-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 93793,
+        "outputTokens": 33755,
+        "thinkingTokens": 25363,
+        "cacheReadTokens": 1042751,
+        "totalTokens": 127548,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 296.9,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 17,
+          "write_file": 2,
+          "read_file": 3,
+          "edit_file": 1
+        }
+      },
+      "pistonDoor": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcai-full/build.ts",
+        "blockCount": 237,
+        "size": [
+          12,
+          5,
+          6
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "leverFound": true,
+        "blocksChanged": 1,
+        "door2x2Toggled": false,
+        "cleanRoundTrip": true,
+        "state0RenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcai-full/scored_state0.png",
+        "state1RenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/piston-door_mcai-full/scored_state1.png"
+      }
+    },
+    {
+      "task": "windmill",
+      "arm": "no-tools",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_no-tools",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_no-tools/transcript.ndjson",
+      "usage": {
+        "inputTokens": 72010,
+        "outputTokens": 42575,
+        "thinkingTokens": 13683,
+        "cacheReadTokens": 321852,
+        "totalTokens": 114585,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 288.9,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 6,
+          "write_file": 2
+        }
+      },
+      "windmill": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_no-tools/result.mcfunction",
+        "blockCount": 24774,
+        "uniqueBlocks": 48,
+        "entityCount": 0,
+        "size": [
+          67,
+          84,
+          65
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 1,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_no-tools/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_no-tools/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "windmill",
+      "arm": "litemapy",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy/transcript.ndjson",
+      "usage": {
+        "inputTokens": 52297,
+        "outputTokens": 28822,
+        "thinkingTokens": 9118,
+        "cacheReadTokens": 203544,
+        "totalTokens": 81119,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 217.2,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 5,
+          "write_file": 2,
+          "read_file": 1
+        }
+      },
+      "windmill": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy/result.litematic",
+        "blockCount": 22131,
+        "uniqueBlocks": 50,
+        "entityCount": 0,
+        "size": [
+          71,
+          89,
+          64
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "windmill",
+      "arm": "litemapy-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 73771,
+        "outputTokens": 40934,
+        "thinkingTokens": 9956,
+        "cacheReadTokens": 451345,
+        "totalTokens": 114705,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 300,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 7,
+          "write_file": 2,
+          "read_file": 4,
+          "edit_file": 1
+        }
+      },
+      "windmill": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy-full/result.litematic",
+        "blockCount": 9159,
+        "uniqueBlocks": 63,
+        "entityCount": 0,
+        "size": [
+          47,
+          64,
+          46
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy-full/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_litemapy-full/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "windmill",
+      "arm": "mcschematic",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic/transcript.ndjson",
+      "usage": {
+        "inputTokens": 61153,
+        "outputTokens": 42867,
+        "thinkingTokens": 13124,
+        "cacheReadTokens": 279477,
+        "totalTokens": 104020,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 288.8,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 5,
+          "write_file": 2,
+          "edit_file": 1,
+          "read_file": 1
+        }
+      },
+      "windmill": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic/result.schem",
+        "blockCount": 10746,
+        "uniqueBlocks": 53,
+        "entityCount": 0,
+        "size": [
+          65,
+          86,
+          57
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 8,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "windmill",
+      "arm": "mcschematic-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 95061,
+        "outputTokens": 39082,
+        "thinkingTokens": 10243,
+        "cacheReadTokens": 825961,
+        "totalTokens": 134143,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 297.7,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 19,
+          "write_file": 2,
+          "read_file": 10,
+          "edit_file": 1
+        }
+      },
+      "windmill": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic-full/result.schem",
+        "blockCount": 8444,
+        "uniqueBlocks": 50,
+        "entityCount": 0,
+        "size": [
+          45,
+          64,
+          37
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic-full/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcschematic-full/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "windmill",
+      "arm": "mcai-blind",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-blind",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-blind/transcript.ndjson",
+      "usage": {
+        "inputTokens": 67428,
+        "outputTokens": 43577,
+        "thinkingTokens": 18063,
+        "cacheReadTokens": 200533,
+        "totalTokens": 111005,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 299.2,
+        "timedOut": true,
+        "status": "TIMEOUT",
+        "toolCounts": {
+          "run_command": 5,
+          "write_file": 2,
+          "edit_file": 1
+        }
+      },
+      "windmill": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-blind/build.ts",
+        "blockCount": 11510,
+        "uniqueBlocks": 52,
+        "entityCount": 0,
+        "size": [
+          55,
+          84,
+          47
+        ],
+        "lintErrors": 2,
+        "lintWarnings": 8,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-blind/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-blind/scored_cutaway.png"
+      }
+    },
+    {
+      "task": "windmill",
+      "arm": "mcai-full",
+      "workDir": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-full",
+      "transcriptPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-full/transcript.ndjson",
+      "usage": {
+        "inputTokens": 71472,
+        "outputTokens": 34374,
+        "thinkingTokens": 9237,
+        "cacheReadTokens": 444252,
+        "totalTokens": 105846,
+        "costUsd": null,
+        "numTurns": 1,
+        "durationSec": 259.1,
+        "timedOut": false,
+        "status": "SUCCESS",
+        "toolCounts": {
+          "run_command": 8,
+          "write_file": 2,
+          "read_file": 7
+        }
+      },
+      "windmill": {
+        "artifactFound": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-full/build.ts",
+        "blockCount": 6813,
+        "uniqueBlocks": 49,
+        "entityCount": 0,
+        "size": [
+          52,
+          73,
+          37
+        ],
+        "lintErrors": 0,
+        "lintWarnings": 0,
+        "exteriorRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-full/scored_exterior.png",
+        "cutawayRenderPath": "/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-full/scored_cutaway.png"
+      }
+    }
+  ]
+}

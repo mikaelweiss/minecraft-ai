@@ -1,0 +1,70 @@
+{
+  "label": "result.schem",
+  "exports": [],
+  "blockCount": 8164,
+  "entityCount": 0,
+  "bounds": {
+    "minX": 0,
+    "minY": 0,
+    "minZ": 0,
+    "maxX": 44,
+    "maxY": 62,
+    "maxZ": 36
+  },
+  "paths": [
+    {
+      "path": "schematic",
+      "blockCount": 8164,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 44,
+        "maxY": 62,
+        "maxZ": 36
+      }
+    }
+  ],
+  "entities": [],
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 2,
+    "countsByCategory": {
+      "floating": 2,
+      "redstone_support": 0,
+      "attachment": 0,
+      "part_overlap": 0,
+      "symmetry": 0,
+      "orientation": 0
+    },
+    "issues": [
+      {
+        "severity": "warning",
+        "category": "floating",
+        "path": "schematic",
+        "coords": [
+          [
+            22,
+            13,
+            17
+          ]
+        ],
+        "message": "Disconnected cluster of 1 block(s) near (22, 13, 17) in #schematic."
+      },
+      {
+        "severity": "warning",
+        "category": "floating",
+        "path": "schematic",
+        "coords": [
+          [
+            22,
+            21,
+            17
+          ]
+        ],
+        "message": "Disconnected cluster of 1 block(s) near (22, 21, 17) in #schematic."
+      }
+    ]
+  }
+}

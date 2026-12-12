@@ -1,6 +1,5 @@
 node_modules/
 out/
 runs/
-bench_runs/
 .DS_Store
 *.log

@@ -1,0 +1,8 @@
+GOAL: Build a modern windmill in Minecraft Java 26.4.
+You have a hard 5-minute time limit. Keep your current best build saved to the output file as you work.
+
+ENVIRONMENT:
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-blind. Rendering, slicing, linting, and live simulation are disabled in this environment.
+- Run `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts api` to view the TypeScript SDK, and `bun run /Volumes/The Vault/mcai-bench/repo/src/cli.ts compile build.ts` to verify compilation.
+- Write your build in `/Volumes/The Vault/mcai-bench/runs/neon4_ablation_5m/windmill_mcai-blind/build.ts` importing from `/Volumes/The Vault/mcai-bench/repo/src/index.ts`.
+- Coordinates: start at x>=0, y>=0, z>=0.

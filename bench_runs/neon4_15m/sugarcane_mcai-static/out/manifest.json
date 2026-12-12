@@ -1,0 +1,1235 @@
+{
+  "label": "sugarcane_chunk_farm",
+  "exports": [
+    "default"
+  ],
+  "blockCount": 57822,
+  "entityCount": 0,
+  "bounds": {
+    "minX": 0,
+    "minY": 0,
+    "minZ": 0,
+    "maxX": 15,
+    "maxY": 252,
+    "maxZ": 15
+  },
+  "paths": [
+    {
+      "path": "sugarcane_chunk_farm",
+      "blockCount": 57822,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 252,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0",
+      "blockCount": 19114,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 83,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_down_0",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 5,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 5,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_down_1",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 10,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 10,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_down_2",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 15,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 15,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_down_3",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 20,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 20,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_down_4",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 25,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 25,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_down_5",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 30,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 30,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_down_6",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 35,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 35,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_up_0",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 49,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 49,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_up_1",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 54,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 54,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_up_2",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 59,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 59,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_up_3",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 64,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 64,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_up_4",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 69,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 69,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_up_5",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 74,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 74,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/bus_up_6",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 79,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 79,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/clock",
+      "blockCount": 650,
+      "box": {
+        "minX": 0,
+        "minY": 40,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 43,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/down_0",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 0,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 4,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/down_1",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 5,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 9,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/down_2",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 10,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 14,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/down_3",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 15,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 19,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/down_4",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 20,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 24,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/down_5",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 25,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 29,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/down_6",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 30,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 34,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/down_7",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 35,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 39,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/up_0",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 44,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 48,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/up_1",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 49,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 53,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/up_2",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 54,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 58,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/up_3",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 59,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 63,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/up_4",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 64,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 68,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/up_5",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 69,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 73,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/up_6",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 74,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 78,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_0/up_7",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 79,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 83,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1",
+      "blockCount": 19114,
+      "box": {
+        "minX": 0,
+        "minY": 84,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 167,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_down_0",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 89,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 89,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_down_1",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 94,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 94,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_down_2",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 99,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 99,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_down_3",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 104,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 104,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_down_4",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 109,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 109,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_down_5",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 114,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 114,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_down_6",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 119,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 119,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_up_0",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 133,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 133,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_up_1",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 138,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 138,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_up_2",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 143,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 143,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_up_3",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 148,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 148,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_up_4",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 153,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 153,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_up_5",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 158,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 158,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/bus_up_6",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 163,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 163,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/clock",
+      "blockCount": 650,
+      "box": {
+        "minX": 0,
+        "minY": 124,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 127,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/down_0",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 84,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 88,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/down_1",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 89,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 93,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/down_2",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 94,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 98,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/down_3",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 99,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 103,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/down_4",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 104,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 108,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/down_5",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 109,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 113,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/down_6",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 114,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 118,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/down_7",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 119,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 123,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/up_0",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 128,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 132,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/up_1",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 133,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 137,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/up_2",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 138,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 142,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/up_3",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 143,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 147,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/up_4",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 148,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 152,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/up_5",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 153,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 157,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/up_6",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 158,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 162,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_1/up_7",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 163,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 167,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2",
+      "blockCount": 19114,
+      "box": {
+        "minX": 0,
+        "minY": 168,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 251,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_down_0",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 173,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 173,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_down_1",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 178,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 178,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_down_2",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 183,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 183,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_down_3",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 188,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 188,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_down_4",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 193,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 193,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_down_5",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 198,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 198,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_down_6",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 203,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 203,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_up_0",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 217,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 217,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_up_1",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 222,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 222,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_up_2",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 227,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 227,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_up_3",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 232,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 232,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_up_4",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 237,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 237,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_up_5",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 242,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 242,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/bus_up_6",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 247,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 247,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/clock",
+      "blockCount": 650,
+      "box": {
+        "minX": 0,
+        "minY": 208,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 211,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/down_0",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 168,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 172,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/down_1",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 173,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 177,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/down_2",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 178,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 182,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/down_3",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 183,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 187,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/down_4",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 188,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 192,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/down_5",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 193,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 197,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/down_6",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 198,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 202,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/down_7",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 203,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 207,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/up_0",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 212,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 216,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/up_1",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 217,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 221,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/up_2",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 222,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 226,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/up_3",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 227,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 231,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/up_4",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 232,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 236,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/up_5",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 237,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 241,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/up_6",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 242,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 246,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_2/up_7",
+      "blockCount": 1056,
+      "box": {
+        "minX": 0,
+        "minY": 247,
+        "minZ": 0,
+        "maxX": 15,
+        "maxY": 251,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_bus_0",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 84,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 84,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_bus_1",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 168,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 168,
+        "maxZ": 15
+      }
+    },
+    {
+      "path": "sugarcane_chunk_farm/sec_bus_2",
+      "blockCount": 112,
+      "box": {
+        "minX": 1,
+        "minY": 252,
+        "minZ": 0,
+        "maxX": 14,
+        "maxY": 252,
+        "maxZ": 15
+      }
+    }
+  ],
+  "entities": [],
+  "lint": {
+    "ok": true,
+    "errorCount": 0,
+    "warningCount": 0,
+    "countsByCategory": {
+      "floating": 0,
+      "redstone_support": 0,
+      "roof_leak": 0,
+      "door_malformed": 0,
+      "door_blocked": 0,
+      "part_overlap": 0,
+      "symmetry": 0,
+      "orientation": 0
+    },
+    "issues": []
+  }
+}

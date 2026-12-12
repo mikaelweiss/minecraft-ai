@@ -1,0 +1,12 @@
+GOAL: Design and build a LARGE, INTRICATE Minecraft Java 26.4 castle with authentic, richly furnished rooms inside AND impressive fortifications outside.
+REQUIREMENTS:
+- Exterior: curtain walls, crenellated battlements, corner towers, gatehouse with archway/portcullis or doors, courtyard, banners/lanterns.
+- Interior: multiple distinct, furnished, connected rooms matching a real castle (great hall, throne room, kitchen/pantry, armory, guard barracks, library, dungeon/cells, connected staircases and corridors).
+- Clean geometry: no floating blocks, valid door halves and walkable doorways, properly oriented stairs and furnishings.
+- You have a HARD 15-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at 15 minutes.
+
+ENVIRONMENT (Control - No Minecraft tools):
+- Work ONLY inside /Volumes/The Vault/mcai-bench/runs/neon4_15m/castle_no-tools. Do NOT use mcai or any external Minecraft server/libraries.
+- Write your final build as standard Minecraft Java 26.4 commands (`setblock`, `fill`, `summon`) using relative coordinates (`~x ~y ~z`) in `/Volumes/The Vault/mcai-bench/runs/neon4_15m/castle_no-tools/result.mcfunction`.
+- You may write a small Python/TypeScript generator script inside /Volumes/The Vault/mcai-bench/runs/neon4_15m/castle_no-tools to generate `result.mcfunction`, as long as you do not use mcai or external Minecraft packages.
+- Coordinates should start at x>=0, y>=0, z>=0.
