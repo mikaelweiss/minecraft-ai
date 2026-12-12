@@ -1,6 +1,7 @@
 {
   "name": "minecraft-ai",
   "version": "1.0.0",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "mcai": "./src/cli.ts"
