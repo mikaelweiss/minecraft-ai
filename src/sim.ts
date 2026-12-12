@@ -278,10 +278,9 @@ export async function simPlace(
   const worldMaxY = oy + bounds.maxY;
   const worldMaxZ = oz + bounds.maxZ;
 
-  // Use atomic NBT structure template when within Minecraft's 48x48x48 template bound
-  const useTemplate = sx <= 48 && sy <= 48 && sz <= 48;
-  const structName = `mcai_place_${Date.now()}`;
-  let method: "template" | "setblock" = "setblock";
+  const tileSize = 48;
+  const baseStructName = `mcai_place_${Date.now()}`;
+  let method: "template" | "setblock" = "template";
 
   await withRcon(state.host, state.rconPort, state.password, async (rcon) => {
     if (options.forceload !== false) {
@@ -290,48 +289,67 @@ export async function simPlace(
       );
     }
 
-    // Clear target volume and stray non-player entities
+    // Clear target volume in <=32k-block slabs to respect Minecraft /fill limits
     const clearMinY = Math.max(-63, worldMinY);
+    const clearMaxY = Math.min(319, worldMaxY + pad);
+    const clearW = sx + pad * 2;
+    const clearD = sz + pad * 2;
+    const maxSlabH = Math.max(1, Math.floor(30000 / Math.max(1, clearW * clearD)));
+    for (let y = clearMinY; y <= clearMaxY; y += maxSlabH) {
+      const yEnd = Math.min(clearMaxY, y + maxSlabH - 1);
+      await rcon.send(
+        `fill ${worldMinX - pad} ${y} ${worldMinZ - pad} ${worldMaxX + pad} ${yEnd} ${worldMaxZ + pad} minecraft:air`,
+      );
+    }
     await rcon.send(
-      `fill ${worldMinX - pad} ${clearMinY} ${worldMinZ - pad} ${worldMaxX + pad} ${worldMaxY + pad} ${worldMaxZ + pad} minecraft:air`,
-    );
-    await rcon.send(
-      `kill @e[type=!player,x=${worldMinX - pad},y=${clearMinY},z=${worldMinZ - pad},dx=${sx + pad * 2},dy=${sy + pad * 2},dz=${sz + pad * 2}]`,
+      `kill @e[type=!player,x=${worldMinX - pad},y=${clearMinY},z=${worldMinZ - pad},dx=${clearW},dy=${clearMaxY - clearMinY + 1},dz=${clearD}]`,
     );
 
-    if (useTemplate) {
-      // Minecraft 26.4 reads generated structure templates from world/generated/<ns>/structure/<name>.nbt
-      const structDir = join(state.dir, "world", "generated", "mcai", "structure");
-      mkdirSync(structDir, { recursive: true });
-      const nbtPath = join(structDir, `${structName}.nbt`);
-      const { buffer } = writeStructureNbt(loaded.grid, { includeAir: true });
-      writeFileSync(nbtPath, buffer);
-      const placeOut = await rcon.send(
-        `place template mcai:${structName} ${worldMinX} ${worldMinY} ${worldMinZ} none none 1.0 0 strict`,
-      );
-      try {
-        rmSync(nbtPath);
-      } catch {
-        // ignore cleanup error
-      }
-      if (!placeOut.toLowerCase().includes("unknown") && !placeOut.toLowerCase().includes("failed")) {
-        method = "template";
-      } else {
-        const lines = loaded.grid
-          .toMcfunction()
-          .split("\n")
-          .filter((l) => l.trim() && !l.startsWith("#") && !l.startsWith("summon "));
-        for (const l of lines) {
-          await rcon.send(`execute positioned ${ox} ${oy} ${oz} run ${l}`);
+    // Tile into 48x48x48 .nbt structure templates for fast, atomic placement of arbitrarily large builds
+    const structDir = join(state.dir, "world", "generated", "mcai", "structure");
+    mkdirSync(structDir, { recursive: true });
+    let tileIdx = 0;
+
+    for (let ty = bounds.minY; ty <= bounds.maxY; ty += tileSize) {
+      const tyMax = Math.min(bounds.maxY, ty + tileSize - 1);
+      for (let tz = bounds.minZ; tz <= bounds.maxZ; tz += tileSize) {
+        const tzMax = Math.min(bounds.maxZ, tz + tileSize - 1);
+        for (let tx = bounds.minX; tx <= bounds.maxX; tx += tileSize) {
+          const txMax = Math.min(bounds.maxX, tx + tileSize - 1);
+          const sub = new VoxelGrid();
+          for (let y = ty; y <= tyMax; y++) {
+            for (let z = tz; z <= tzMax; z++) {
+              for (let x = tx; x <= txMax; x++) {
+                const blk = loaded.grid.get(x, y, z);
+                if (blk) sub.set(x - tx, y - ty, z - tz, blk, { allowOverwrite: true });
+              }
+            }
+          }
+          if (sub.size === 0) continue;
+          const subBounds = sub.bounds()!;
+          const structName = `${baseStructName}_${tileIdx++}`;
+          const nbtPath = join(structDir, `${structName}.nbt`);
+          const { buffer } = writeStructureNbt(sub, { includeAir: false });
+          writeFileSync(nbtPath, buffer);
+          const px = ox + tx + subBounds.minX;
+          const py = oy + ty + subBounds.minY;
+          const pz = oz + tz + subBounds.minZ;
+          if (py > 319) {
+            try { rmSync(nbtPath); } catch {}
+            continue;
+          }
+          const placeOut = await rcon.send(
+            `place template mcai:${structName} ${px} ${py} ${pz} none none 1.0 0 strict`,
+          );
+          try {
+            rmSync(nbtPath);
+          } catch {
+            // ignore cleanup error
+          }
+          if (placeOut.toLowerCase().includes("unknown") || placeOut.toLowerCase().includes("failed")) {
+            method = "setblock";
+          }
         }
-      }
-    } else {
-      const lines = loaded.grid
-        .toMcfunction()
-        .split("\n")
-        .filter((l) => l.trim() && !l.startsWith("#") && !l.startsWith("summon "));
-      for (const l of lines) {
-        await rcon.send(`execute positioned ${ox} ${oy} ${oz} run ${l}`);
       }
     }
 
@@ -343,7 +361,7 @@ export async function simPlace(
       const nbt = ent.nbt && Object.keys(ent.nbt).length > 0 ? ` ${formatSnbt(ent.nbt)}` : "";
       await rcon.send(`summon minecraft:${ent.id} ${ex} ${ey} ${ez}${nbt}`);
     }
-  }, 30000);
+  }, 60000);
 
   return {
     label: loaded.label,
@@ -444,11 +462,7 @@ export async function simItems(options: {
   const [x0, y0, z0] = options.at;
   const [sx, sy, sz] = options.size;
   const scanAt: [number, number, number] = [x0 - pad, y0, z0 - pad];
-  const scanSize: [number, number, number] = [
-    Math.min(48, sx + pad * 2),
-    Math.min(48, sy + 2),
-    Math.min(48, sz + pad * 2),
-  ];
+  const scanSize: [number, number, number] = [sx + pad * 2, sy + 2, sz + pad * 2];
 
   const scanned = await simScan({ at: scanAt, size: scanSize, dir: options.dir });
   const inContainers: Record<string, number> = {};

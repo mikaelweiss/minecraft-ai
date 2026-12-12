@@ -613,8 +613,20 @@ async function scoreSugarcaneArm(
     const sz = b.maxZ - b.minZ + 1;
     const fits = sx <= 16 && sz <= 16;
 
+    // Clear full world column height before placing so tall towers from previous arms never remain
+    await simRcon(
+      [
+        "forceload add 32 0 79 47",
+        "fill 42 -60 10 69 40 37 minecraft:air",
+        "fill 42 41 10 69 140 37 minecraft:air",
+        "fill 42 141 10 69 240 37 minecraft:air",
+        "fill 42 241 10 69 319 37 minecraft:air",
+      ],
+      scoreSimDir,
+    );
+
     // Place onto clean scoring chunk (48, -60, 16)
-    await simPlace(artifact, { at: [48, -60, 16], clearPad: 6, dir: scoreSimDir });
+    await simPlace(artifact, { at: [48, -60, 16], clearPad: 4, dir: scoreSimDir });
 
     // Optional separate entities.mcfunction (e.g. from litemapy arm)
     const entFile = join(res.workDir, "entities.mcfunction");
@@ -656,7 +668,7 @@ async function scoreSugarcaneArm(
 
     const audit = await simItems({
       at: [48, -60, 16],
-      size: [Math.min(40, sx), Math.min(44, sy), Math.min(40, sz)],
+      size: [sx, Math.min(375, sy), sz],
       pad: 4,
       dir: scoreSimDir,
     });
