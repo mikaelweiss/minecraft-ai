@@ -117,10 +117,6 @@ export class RconClient {
     for (const cmd of commands) {
       const trimmed = cmd.trim();
       if (!trimmed || trimmed.startsWith("#")) continue;
-      if (trimmed.startsWith("sleep ")) {
-        await Bun.sleep(Number(trimmed.slice(6)));
-        continue;
-      }
       out.push(await this.send(trimmed));
     }
     return out;

@@ -166,7 +166,7 @@ describe("minecraft model resolver", () => {
   });
 });
 
-describe("audit upgrades: mirror origin, repeater arrows, rails, entities, and NBT", () => {
+describe("mirroring, signal arrows, rails, entities, and NBT", () => {
   test("mirrors around local origin by default and reflects station B into x=9..12", async () => {
     const unit = part("arm", (b) => {
       b.set([0, 0, 0], "note_block");
@@ -292,7 +292,7 @@ describe("geometry helpers, eye camera, and universal Minecraft physics linter",
     expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
   });
 
-  test("zero-magic compile, unified origin pivot, 16-way mirror rotation, state coercion, and .litematic export", () => {
+  test("keeps omitted states, coerces state values, transforms around the origin, and round-trips .litematic", () => {
     const piece = part("piece", (b) => {
       b.set([3, 0, 1], "redstone_wire");
       b.set([2, 0, 1], "repeater", { facing: "east", delay: 3, powered: false });
@@ -303,7 +303,7 @@ describe("geometry helpers, eye camera, and universal Minecraft physics linter",
       b.entity("hopper_minecart", [0.5, 1.0625, 0.5]);
     });
 
-    const scene = part("zero_magic_scene", (b) => {
+    const scene = part("transform_scene", (b) => {
       b.place("base", piece, { at: [0, 0, 0] });
       b.place("rot90", piece, { at: [10, 0, 0], rotate: 90 });
       b.place("mirX", piece, { at: [20, 0, 0], mirror: "x" });
@@ -330,7 +330,7 @@ describe("geometry helpers, eye camera, and universal Minecraft physics linter",
     expect(mirBanner?.states?.rotation).toBe("12");
 
     // 5. Native .litematic export round-trips cleanly with blocks, states, NBT, and entities
-    const buf = writeLitematic(compiled.grid, { name: "zero_magic_test" });
+    const buf = writeLitematic(compiled.grid, { name: "transform_test" });
     const decoded = readLitematic(buf);
     expect(decoded.size).toBe(compiled.grid.size);
     expect(decoded.entities.length).toBe(compiled.grid.entities.length);
