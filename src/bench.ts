@@ -939,6 +939,27 @@ async function scorePistonDoorArm(
       const wy = -60 + leverEntry.y;
       const wz = 16 + leverEntry.z;
       const st = leverEntry.block.states ?? {};
+      const face = st.face ?? "wall";
+      const facing = st.facing ?? "north";
+      const dirs: Record<string, [number, number, number]> = {
+        north: [0, 0, -1],
+        south: [0, 0, 1],
+        east: [1, 0, 0],
+        west: [-1, 0, 0],
+      };
+      const [adx, ady, adz] =
+        face === "floor"
+          ? [0, -1, 0]
+          : face === "ceiling"
+            ? [0, 1, 0]
+            : [-(dirs[facing]?.[0] ?? 0), 0, -(dirs[facing]?.[2] ?? 0)];
+      const supX = wx + adx;
+      const supY = wy + ady;
+      const supZ = wz + adz;
+      const supBlk = s0.get(leverEntry.x + adx, leverEntry.y + ady, leverEntry.z + adz);
+      const supSpec = supBlk ? formatBlockString(supBlk) : "minecraft:stone";
+      const tmpSolid = supBlk?.id === "cobblestone" ? "minecraft:stone" : "minecraft:cobblestone";
+
       const origPowered = st.powered === "true" ? "true" : "false";
       const toggledPowered = origPowered === "true" ? "false" : "true";
       const toggledSpec = formatBlockString({
@@ -950,15 +971,29 @@ async function scorePistonDoorArm(
         states: { ...st, powered: origPowered },
       });
 
-      await simRcon([`setblock ${wx} ${wy} ${wz} ${toggledSpec} replace`, "tick step 40"], scoreSimDir);
-      await Bun.sleep(300);
+      await simRcon(
+        [
+          `setblock ${wx} ${wy} ${wz} ${toggledSpec} replace`,
+          `setblock ${supX} ${supY} ${supZ} ${tmpSolid} replace`,
+          `setblock ${supX} ${supY} ${supZ} ${supSpec} replace`,
+        ],
+        scoreSimDir,
+      );
+      await Bun.sleep(1500);
       s1 = (await simScan({ at: [48, -60, 16], size: [scanW, scanH, scanD], dir: scoreSimDir })).grid;
 
       blocksChanged = diffGrids(s0, s1).length;
       door2x2Toggled = hasToggled2x2Doorway(s0, s1, scanW, scanH, scanD);
 
-      await simRcon([`setblock ${wx} ${wy} ${wz} ${origSpec} replace`, "tick step 40"], scoreSimDir);
-      await Bun.sleep(300);
+      await simRcon(
+        [
+          `setblock ${wx} ${wy} ${wz} ${origSpec} replace`,
+          `setblock ${supX} ${supY} ${supZ} ${tmpSolid} replace`,
+          `setblock ${supX} ${supY} ${supZ} ${supSpec} replace`,
+        ],
+        scoreSimDir,
+      );
+      await Bun.sleep(1500);
       const s2 = (await simScan({ at: [48, -60, 16], size: [scanW, scanH, scanD], dir: scoreSimDir })).grid;
       cleanRoundTrip = diffGrids(s0, s2).length === 0;
     }

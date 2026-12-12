@@ -303,7 +303,7 @@ export function writeStructureNbt(
     };
     if (sortedKeys.length > 0) {
       const props: Record<string, TypedTag> = {};
-      for (const k of sortedKeys) props[k] = { tag: TAG_STRING, value: states![k] };
+      for (const k of sortedKeys) props[k] = { tag: TAG_STRING, value: String(states![k]) };
       entry.properties = { tag: TAG_COMPOUND, value: props };
     }
     const idx = paletteTags.length;
