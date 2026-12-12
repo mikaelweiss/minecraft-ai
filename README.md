@@ -23,4 +23,5 @@ Available globally as `mcai` (or via `bun run mcai` inside this repo):
 - `mcai compare <fileA> <fileB> [--out comparison.png]` renders side-by-side comparison PNG and scorecard
 - `mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]` opens the interactive 3D browser viewer
 - `mcai sim start|stop|status|rcon|place|tick|scan|items` runs and inspects builds in a live headless Minecraft server
+- `mcai bench [--out dir] [--arms list] [--tasks list] [--runner agy|claude] [--model id] [--timeout 15m]` runs parallel multi-arm benchmarks and scores outputs on a clean Minecraft 26.4 server
 - `mcai api` prints the SDK reference

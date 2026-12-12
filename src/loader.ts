@@ -3,13 +3,15 @@ import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseMcfunction } from "./baseline";
 import { type LintReport, lintGrid } from "./linter";
+import { readLitematic } from "./litematic";
+import { readStructureNbt } from "./nbt";
 import { type InteriorZone, type PartDef, type SymmetryDecl, compilePart, isPartDef } from "./sdk";
 import type { VoxelGrid } from "./voxel";
 
 export interface LoadedBuild {
   label: string;
   path: string;
-  mode: "ts" | "baseline";
+  mode: "ts" | "baseline" | "litematic" | "nbt";
   exportName?: string;
   availableExports: string[];
   grid: VoxelGrid;
@@ -88,6 +90,39 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
       symmetry: compiled.symmetry,
       lint: fullLint,
       errors: compiled.errors,
+    };
+  }
+
+  if (abs.endsWith(".litematic")) {
+    const rawGrid = readLitematic(readFileSync(abs));
+    const lint = lintGrid(rawGrid);
+    const grid = options?.maxY !== undefined ? rawGrid.filter({ maxY: options.maxY }) : rawGrid;
+    return {
+      label: basename(abs),
+      path: abs,
+      mode: "litematic",
+      availableExports: [],
+      grid,
+      interiors: [],
+      lint,
+      errors: [],
+    };
+  }
+
+  if (abs.endsWith(".nbt")) {
+    const parsedNbt = readStructureNbt(readFileSync(abs));
+    const lint = lintGrid(parsedNbt.grid);
+    const grid =
+      options?.maxY !== undefined ? parsedNbt.grid.filter({ maxY: options.maxY }) : parsedNbt.grid;
+    return {
+      label: basename(abs),
+      path: abs,
+      mode: "nbt",
+      availableExports: [],
+      grid,
+      interiors: [],
+      lint,
+      errors: [],
     };
   }
 

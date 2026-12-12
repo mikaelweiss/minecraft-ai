@@ -511,6 +511,12 @@ export function readStructureNbt(buf: Buffer): ParsedStructureNbt {
   return { dataVersion, size, grid, rawBlocks, rawEntities };
 }
 
+export function readNbtBuffer(buf: Buffer): Record<string, unknown> {
+  const isGzip = buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
+  const raw = isGzip ? gunzipSync(buf) : buf;
+  return readNbtDocument(raw);
+}
+
 function readNbtDocument(raw: Buffer): Record<string, unknown> {
   const r = new ByteReader(raw);
   const rootTag = r.u8();

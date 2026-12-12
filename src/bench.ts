@@ -1,0 +1,928 @@
+import { spawn } from "node:child_process";
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { lintGrid } from "./linter";
+import { loadBuild } from "./loader";
+import { DEFAULT_ASSETS_DIR } from "./mcmodels";
+import { writeStructureNbt } from "./nbt";
+import { renderBuildSheet } from "./renderer";
+import {
+  resolveServerJar,
+  simItems,
+  simPlace,
+  simRcon,
+  simScan,
+  simStart,
+  simStatus,
+  simStop,
+} from "./sim";
+import { VoxelGrid, formatSnbt } from "./voxel";
+
+export type ArmId = "no-tools" | "litemapy" | "rcon-mcp" | "mcai-static" | "mcai-full";
+export type TaskId = "sugarcane" | "castle";
+export type RunnerId = "agy" | "claude";
+
+export const ALL_ARMS: ArmId[] = ["no-tools", "litemapy", "rcon-mcp", "mcai-static", "mcai-full"];
+export const ALL_TASKS: TaskId[] = ["sugarcane", "castle"];
+
+export interface BenchOptions {
+  outDir: string;
+  arms: ArmId[];
+  tasks: TaskId[];
+  runner: RunnerId;
+  model: string;
+  timeoutSec: number;
+  jar?: string;
+  assetsDir?: string;
+  sprintTicks?: number;
+  randomTickSpeed?: number;
+}
+
+export interface UsageSummary {
+  inputTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  costUsd: number | null;
+  numTurns: number;
+  durationSec: number;
+  timedOut: boolean;
+  status: string;
+  toolCounts: Record<string, number>;
+}
+
+export interface SugarcaneScore {
+  artifactFound: string | null;
+  blockCount: number;
+  entityCount: number;
+  size: [number, number, number];
+  fitsChunk16x16: boolean;
+  lintErrors: number;
+  lintWarnings: number;
+  harvestedTotal: number;
+  inContainers: number;
+  inEntities: number;
+  looseInside: number;
+  looseOutside: number;
+  efficiencyPct: number;
+  renderPath: string | null;
+  error?: string;
+}
+
+export interface CastleScore {
+  artifactFound: string | null;
+  blockCount: number;
+  uniqueBlocks: number;
+  entityCount: number;
+  size: [number, number, number];
+  lintErrors: number;
+  lintWarnings: number;
+  exteriorRenderPath: string | null;
+  cutawayRenderPath: string | null;
+  error?: string;
+}
+
+export interface ArmResult {
+  task: TaskId;
+  arm: ArmId;
+  workDir: string;
+  transcriptPath: string;
+  usage: UsageSummary;
+  sugarcane?: SugarcaneScore;
+  castle?: CastleScore;
+}
+
+const REPO_ROOT = resolve(join(import.meta.dir, ".."));
+const CLI_PATH = join(REPO_ROOT, "src", "cli.ts");
+const SDK_PATH = join(REPO_ROOT, "src", "index.ts");
+const RCON_MCP_PATH = join(REPO_ROOT, "src", "rcon-mcp.ts");
+
+function parseDurationSeconds(raw: string): number {
+  const m = raw.trim().match(/^(\d+(?:\.\d+)?)(s|m|h)?$/i);
+  if (!m) throw new Error(`Invalid duration "${raw}" (use e.g. 15m or 900s)`);
+  const val = Number(m[1]);
+  const unit = (m[2] ?? "s").toLowerCase();
+  if (unit === "h") return Math.round(val * 3600);
+  if (unit === "m") return Math.round(val * 60);
+  return Math.round(val);
+}
+
+export { parseDurationSeconds };
+
+function buildCleanPathWithoutMcai(): string {
+  const current = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+  // Keep standard runtimes but drop ~/.local/bin if mcai is symlinked there? Wait: agy/claude may live in /opt/homebrew/bin or ~/.local/bin.
+  // Instead of dropping ~/.local/bin (which may hold claude), create a wrapper-free PATH and explicitly forbid mcai in the arm prompt + env guard.
+  return current;
+}
+
+function buildTaskGoal(task: TaskId, timeoutMin: number): string {
+  if (task === "sugarcane") {
+    return [
+      `GOAL: Design and build the HIGHEST-OUTPUT fully automatic Minecraft Java 26.4 sugar cane farm that fits strictly inside a SINGLE 16x16 chunk (x: 0..15, z: 0..15, any height y >= 0).`,
+      `REQUIREMENTS:`,
+      `- Must fit strictly within 16x16 horizontally (width <= 16, depth <= 16).`,
+      `- Must be 100% self-running upon placement (auto-harvesting AND auto-collecting into chests/hoppers/hopper-minecarts, with no human button press required to start).`,
+      `- Maximize real sugar cane harvested into chests/hoppers/hopper-minecarts while minimizing lost/escaped items.`,
+      `- You have a HARD ${timeoutMin}-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at ${timeoutMin} minutes.`,
+    ].join("\n");
+  }
+  return [
+    `GOAL: Design and build a LARGE, INTRICATE Minecraft Java 26.4 castle with authentic, richly furnished rooms inside AND impressive fortifications outside.`,
+    `REQUIREMENTS:`,
+    `- Exterior: curtain walls, crenellated battlements, corner towers, gatehouse with archway/portcullis or doors, courtyard, banners/lanterns.`,
+    `- Interior: multiple distinct, furnished, connected rooms matching a real castle (great hall, throne room, kitchen/pantry, armory, guard barracks, library, dungeon/cells, connected staircases and corridors).`,
+    `- Clean geometry: no floating blocks, valid door halves and walkable doorways, properly oriented stairs and furnishings.`,
+    `- You have a HARD ${timeoutMin}-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at ${timeoutMin} minutes.`,
+  ].join("\n");
+}
+
+function buildArmInstructions(
+  arm: ArmId,
+  task: TaskId,
+  workDir: string,
+  opts: { rconPort?: number; mcPort?: number; simDir?: string },
+): string {
+  const outputHint =
+    task === "sugarcane"
+      ? `Coordinates should start at x=0..15, z=0..15, y>=0.`
+      : `Coordinates should start at x>=0, y>=0, z>=0.`;
+
+  switch (arm) {
+    case "no-tools":
+      return [
+        `ENVIRONMENT (Control - No Minecraft tools):`,
+        `- Work ONLY inside ${workDir}. Do NOT use mcai or any external Minecraft server/libraries.`,
+        `- Write your final build as standard Minecraft Java 26.4 commands (\`setblock\`, \`fill\`, \`summon\`) using relative coordinates (\`~x ~y ~z\`) in \`${join(workDir, "result.mcfunction")}\`.`,
+        `- You may write a small Python/TypeScript generator script inside ${workDir} to generate \`result.mcfunction\`, as long as you do not use mcai or external Minecraft packages.`,
+        `- ${outputHint}`,
+      ].join("\n");
+
+    case "litemapy":
+      return [
+        `ENVIRONMENT (External Python Schematic Tool: litemapy):`,
+        `- Work ONLY inside ${workDir}. Do NOT use mcai or a Minecraft server.`,
+        `- A Python virtual environment with \`litemapy\` preinstalled is ready at \`${join(workDir, ".venv/bin/python")}\`.`,
+        `- Use \`litemapy\` (Schematic, Region, BlockState) to construct your build and save it to \`${join(workDir, "result.litematic")}\`.`,
+        `- If your build includes entities like hopper minecarts, either embed them in the litematic region or also write relative \`summon ~x ~y ~z ...\` commands to \`${join(workDir, "entities.mcfunction")}\`.`,
+        `- ${outputHint}`,
+      ].join("\n");
+
+    case "rcon-mcp":
+      return [
+        `ENVIRONMENT (External Tool: Minecraft RCON MCP Server):`,
+        `- Work ONLY inside ${workDir}. Do NOT use mcai.`,
+        `- A live headless Minecraft Java 26.4 server is ALREADY RUNNING for you on localhost:${opts.mcPort} (RCON port ${opts.rconPort}), exposed via the \`minecraft-rcon\` MCP server tools (\`run_command\`, \`run_batch\`, \`setblock\`, \`fill\`).`,
+        `- Build directly in the live world inside origin (48, -60, 16) — i.e., local (0, 0, 0) corresponds to world (48, -60, 16). ${task === "sugarcane" ? "Stay strictly inside x=48..63, z=16..31!" : "Stay inside x=48..111, z=16..79."}`,
+        `- You can test live redstone/ticks using MCP \`run_command\` (e.g., \`tick sprint\`, \`tick step\`, \`gamerule randomTickSpeed 300\`).`,
+        `- Also save a reproducible copy of your relative commands (\`~x ~y ~z\`) to \`${join(workDir, "result.mcfunction")}\` as you iterate.`,
+      ].join("\n");
+
+    case "mcai-static":
+      return [
+        `ENVIRONMENT (mcai Static: TypeScript SDK + Real-Model Renderer + Linter, no live server):`,
+        `- Work ONLY inside ${workDir}. Live simulation (\`mcai sim\`) is disabled in this arm.`,
+        `- Run \`bun run ${CLI_PATH} api\` first to see the TypeScript SDK.`,
+        `- Write your build in \`${join(workDir, "build.ts")}\` importing \`{ part }\` from \`${SDK_PATH}\`.`,
+        `- Compile, render, and lint frequently with: \`bun run ${CLI_PATH} build build.ts --out out\``,
+        `- Visually inspect \`out/annotated.png\` (and use \`inspect --focus <path> --cutaway-y <Y>\` for interior rooms or sub-circuits), check 2D slices and lint errors, and iterate until clean.`,
+        `- ${outputHint}`,
+      ].join("\n");
+
+    case "mcai-full":
+      return [
+        `ENVIRONMENT (mcai Full: TypeScript SDK + Real-Model Renderer + Linter + Live Headless Minecraft 26.4 Sim):`,
+        `- Work ONLY inside ${workDir}.`,
+        `- Run \`bun run ${CLI_PATH} api\` first to see the SDK, and \`bun run ${CLI_PATH} sim\` to see simulation commands.`,
+        `- Write your build in \`${join(workDir, "build.ts")}\` importing \`{ part }\` from \`${SDK_PATH}\`.`,
+        `- Compile, render, and lint with: \`bun run ${CLI_PATH} build build.ts --out out\``,
+        `- Visually inspect \`out/annotated.png\` and zoom with \`inspect --focus <path> --cutaway-y <Y>\`.`,
+        `- Test live physics in Minecraft 26.4 using \`bun run ${CLI_PATH} sim start\`, \`sim place build.ts --at 48,-60,16\`, \`sim tick\`, \`sim scan --diff build.ts --render out/live.png\`, and \`sim items\`. (Your dedicated server dir and ports are preconfigured in env vars — no need to pass --port or --dir.)`,
+        `- Stop the sim server before finishing (or it will be stopped automatically at cutoff).`,
+        `- ${outputHint}`,
+      ].join("\n");
+  }
+}
+
+export function parseStreamTranscript(ndjsonPath: string, timedOut: boolean, wallSec: number): UsageSummary {
+  const toolCounts: Record<string, number> = {};
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let thinkingTokens = 0;
+  let cacheReadTokens = 0;
+  let totalTokens = 0;
+  let costUsd: number | null = null;
+  let numTurns = 0;
+  let durationSec = wallSec;
+  let status = timedOut ? "TIMEOUT" : "UNKNOWN";
+  let sawFinalResult = false;
+
+  if (!existsSync(ndjsonPath)) {
+    return {
+      inputTokens,
+      outputTokens,
+      thinkingTokens,
+      cacheReadTokens,
+      totalTokens,
+      costUsd,
+      numTurns,
+      durationSec,
+      timedOut,
+      status,
+      toolCounts,
+    };
+  }
+
+  const lines = readFileSync(ndjsonPath, "utf8").split("\n").filter(Boolean);
+  for (const line of lines) {
+    let ev: Record<string, any>;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+
+    // Antigravity (agy) stream-json format
+    if (ev.event === "step_update" && ev.step_update) {
+      const su = ev.step_update;
+      if (su.state === "DONE") {
+        if (su.step_type === "tool_call" || su.tool_name) {
+          const tn = String(su.tool_name ?? su.tool_call?.name ?? su.step_type ?? "tool");
+          toolCounts[tn] = (toolCounts[tn] ?? 0) + 1;
+        }
+        if (su.usage && !sawFinalResult) {
+          inputTokens += Number(su.usage.input_tokens ?? 0);
+          outputTokens += Number(su.usage.output_tokens ?? 0);
+          thinkingTokens += Number(su.usage.thinking_tokens ?? 0);
+          cacheReadTokens += Number(su.usage.cache_read_tokens ?? 0);
+          totalTokens += Number(su.usage.total_tokens ?? 0);
+          numTurns++;
+        }
+      }
+    } else if (ev.event === "result" && ev.result) {
+      sawFinalResult = true;
+      const r = ev.result;
+      status = timedOut ? "TIMEOUT" : String(r.status ?? "SUCCESS");
+      if (r.duration_seconds !== undefined) durationSec = Number(r.duration_seconds);
+      if (r.num_turns !== undefined) numTurns = Number(r.num_turns);
+      if (r.usage) {
+        inputTokens = Number(r.usage.input_tokens ?? inputTokens);
+        outputTokens = Number(r.usage.output_tokens ?? outputTokens);
+        thinkingTokens = Number(r.usage.thinking_tokens ?? thinkingTokens);
+        cacheReadTokens = Number(r.usage.cache_read_tokens ?? cacheReadTokens);
+        totalTokens = Number(r.usage.total_tokens ?? inputTokens + outputTokens);
+      }
+      if (r.total_cost_usd !== undefined) costUsd = Number(r.total_cost_usd);
+    }
+
+    // Claude Code stream-json format
+    if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
+      for (const p of ev.message.content) {
+        if (p.type === "tool_use" && p.name) {
+          toolCounts[p.name] = (toolCounts[p.name] ?? 0) + 1;
+        }
+      }
+      if (ev.message?.usage && !sawFinalResult) {
+        const u = ev.message.usage;
+        inputTokens += Number(u.input_tokens ?? 0);
+        outputTokens += Number(u.output_tokens ?? 0);
+        cacheReadTokens += Number(u.cache_read_input_tokens ?? 0);
+        totalTokens = inputTokens + outputTokens + cacheReadTokens;
+        numTurns++;
+      }
+    } else if (ev.type === "result") {
+      sawFinalResult = true;
+      status = timedOut ? "TIMEOUT" : ev.is_error ? "ERROR" : "SUCCESS";
+      if (ev.duration_ms !== undefined) durationSec = Number(ev.duration_ms) / 1000;
+      if (ev.num_turns !== undefined) numTurns = Number(ev.num_turns);
+      if (ev.total_cost_usd !== undefined) costUsd = Number(ev.total_cost_usd);
+      if (ev.usage) {
+        inputTokens = Number(ev.usage.input_tokens ?? inputTokens);
+        outputTokens = Number(ev.usage.output_tokens ?? outputTokens);
+        cacheReadTokens = Number(ev.usage.cache_read_input_tokens ?? cacheReadTokens);
+        totalTokens = inputTokens + outputTokens + cacheReadTokens;
+      }
+    }
+  }
+
+  if (totalTokens === 0) totalTokens = inputTokens + outputTokens;
+
+  return {
+    inputTokens,
+    outputTokens,
+    thinkingTokens,
+    cacheReadTokens,
+    totalTokens,
+    costUsd,
+    numTurns,
+    durationSec: Number(durationSec.toFixed(1)),
+    timedOut,
+    status,
+    toolCounts,
+  };
+}
+
+async function setupLitemapyVenv(workDir: string): Promise<void> {
+  const venvDir = join(workDir, ".venv");
+  if (existsSync(join(venvDir, "bin", "python"))) return;
+  const p1 = Bun.spawn(["uv", "venv", venvDir], { stdout: "pipe", stderr: "pipe" });
+  if ((await p1.exited) !== 0) {
+    throw new Error(`uv venv failed: ${await new Response(p1.stderr).text()}`);
+  }
+  const p2 = Bun.spawn(["uv", "pip", "install", "--python", join(venvDir, "bin", "python"), "litemapy"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if ((await p2.exited) !== 0) {
+    throw new Error(`uv pip install litemapy failed: ${await new Response(p2.stderr).text()}`);
+  }
+}
+
+function setupRconMcpWorkspace(
+  workDir: string,
+  rconPort: number,
+  password: string,
+  runner: RunnerId,
+): string {
+  const mcpServerEntry = {
+    command: process.execPath,
+    args: ["run", RCON_MCP_PATH],
+    env: {
+      RCON_HOST: "127.0.0.1",
+      RCON_PORT: String(rconPort),
+      RCON_PASSWORD: password,
+    },
+  };
+
+  // For agy: workspace plugin under .agents/plugins/minecraft-rcon/
+  const pluginDir = join(workDir, ".agents", "plugins", "minecraft-rcon");
+  mkdirSync(pluginDir, { recursive: true });
+  writeFileSync(
+    join(pluginDir, "plugin.json"),
+    JSON.stringify({ name: "minecraft-rcon", version: "1.0.0", description: "Minecraft RCON MCP" }, null, 2) + "\n",
+  );
+  const mcpCfgPath = join(pluginDir, "mcp_config.json");
+  writeFileSync(mcpCfgPath, JSON.stringify({ mcpServers: { "minecraft-rcon": mcpServerEntry } }, null, 2) + "\n");
+
+  // For claude: standard --mcp-config JSON file
+  const claudeMcpPath = join(workDir, "mcp_config.json");
+  if (runner === "claude") {
+    writeFileSync(claudeMcpPath, JSON.stringify({ mcpServers: { "minecraft-rcon": mcpServerEntry } }, null, 2) + "\n");
+  }
+  return claudeMcpPath;
+}
+
+async function runSingleArm(
+  task: TaskId,
+  arm: ArmId,
+  slotIdx: number,
+  opts: BenchOptions,
+  jarPath: string,
+): Promise<{
+  result: ArmResult;
+  capturedRconGrid?: VoxelGrid;
+}> {
+  const workDir = resolve(join(opts.outDir, `${task}_${arm}`));
+  mkdirSync(workDir, { recursive: true });
+
+  const mcPort = 25600 + slotIdx;
+  const rconPort = 25700 + slotIdx;
+  const simDir = join(workDir, "_sim_server");
+  const password = "mcai";
+
+  // Pre-arm setup (outside the agent's 15-minute clock)
+  if (arm === "litemapy") {
+    await setupLitemapyVenv(workDir);
+  }
+
+  let claudeMcpPath = "";
+  if (arm === "rcon-mcp") {
+    await simStart({ dir: simDir, jar: jarPath, port: mcPort, rconPort, password });
+    await simRcon(["forceload add 32 0 111 79"], simDir);
+    claudeMcpPath = setupRconMcpWorkspace(workDir, rconPort, password, opts.runner);
+  }
+
+  const timeoutMin = Math.max(1, Math.round(opts.timeoutSec / 60));
+  const prompt = [
+    buildTaskGoal(task, timeoutMin),
+    "",
+    buildArmInstructions(arm, task, workDir, { rconPort, mcPort, simDir }),
+  ].join("\n");
+  writeFileSync(join(workDir, "prompt.txt"), prompt + "\n");
+
+  const transcriptPath = join(workDir, "transcript.ndjson");
+  const stderrPath = join(workDir, "stderr.log");
+
+  const env: Record<string, string> = {
+    ...(process.env as Record<string, string>),
+    PATH: buildCleanPathWithoutMcai(),
+    MINECRAFT_ASSETS_DIR: opts.assetsDir ?? DEFAULT_ASSETS_DIR,
+    MINECRAFT_SERVER_JAR: jarPath,
+    MCAI_SIM_DIR: simDir,
+    MCAI_SIM_PORT: String(mcPort),
+    MCAI_SIM_RCON_PORT: String(rconPort),
+    MCAI_SIM_PASSWORD: password,
+  };
+  if (arm === "mcai-static") {
+    env.MCAI_DISABLE_SIM = "1";
+  }
+
+  let cmdBin: string;
+  let cmdArgs: string[];
+  if (opts.runner === "agy") {
+    cmdBin = process.env.AGY_BIN ?? "agy";
+    cmdArgs = [
+      "--print",
+      prompt,
+      "--model",
+      opts.model,
+      "--output-format",
+      "stream-json",
+      "--dangerously-skip-permissions",
+      "--disable-slash-commands",
+      "--print-timeout",
+      `${opts.timeoutSec}s`,
+    ];
+  } else {
+    cmdBin = process.env.CLAUDE_BIN ?? "claude";
+    cmdArgs = [
+      "-p",
+      prompt,
+      "--model",
+      opts.model,
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "bypassPermissions",
+    ];
+    if (arm === "rcon-mcp" && claudeMcpPath) {
+      cmdArgs.push("--mcp-config", claudeMcpPath);
+    }
+  }
+
+  console.log(`[start] ${task}/${arm} (${opts.runner} ${opts.model}, timeout ${opts.timeoutSec}s)`);
+  const startMs = Date.now();
+  let timedOut = false;
+
+  await new Promise<void>((resolveRun) => {
+    const outStream = createWriteStream(transcriptPath);
+    const errStream = createWriteStream(stderrPath);
+    const child = spawn(cmdBin, cmdArgs, { cwd: workDir, env, stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout?.pipe(outStream);
+    child.stderr?.pipe(errStream);
+
+    const watchdog = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+      }, 5000);
+    }, (opts.timeoutSec + 8) * 1000);
+
+    child.on("close", () => {
+      clearTimeout(watchdog);
+      outStream.end();
+      errStream.end();
+      resolveRun();
+    });
+    child.on("error", (err) => {
+      clearTimeout(watchdog);
+      errStream.write(`spawn error: ${err.message}\n`);
+      outStream.end();
+      errStream.end();
+      resolveRun();
+    });
+  });
+
+  const wallSec = (Date.now() - startMs) / 1000;
+  if (wallSec >= opts.timeoutSec - 1) {
+    // Check if agy's own --print-timeout triggered
+    const raw = existsSync(transcriptPath) ? readFileSync(transcriptPath, "utf8") : "";
+    if (!raw.includes('"status":"SUCCESS"')) timedOut = true;
+  }
+
+  // Snapshot rcon-mcp's live server before shutting it down (in case it built purely in-world)
+  let capturedRconGrid: VoxelGrid | undefined;
+  if (arm === "rcon-mcp") {
+    try {
+      const scanSize: [number, number, number] = task === "sugarcane" ? [16, 48, 16] : [48, 48, 48];
+      const scanned = await simScan({ at: [48, -60, 16], size: scanSize, dir: simDir });
+      if (scanned.grid.size > 0) {
+        capturedRconGrid = scanned.grid;
+        const { buffer } = writeStructureNbt(scanned.grid);
+        writeFileSync(join(workDir, "rcon_snapshot.nbt"), buffer);
+      }
+    } catch {
+      // ignore if server wasn't responsive
+    }
+    await simStop(simDir).catch(() => {});
+  } else if (arm === "mcai-full") {
+    await simStop(simDir).catch(() => {});
+  }
+
+  const usage = parseStreamTranscript(transcriptPath, timedOut, wallSec);
+  console.log(
+    `[done]  ${task}/${arm} status=${usage.status} time=${usage.durationSec}s turns=${usage.numTurns} tokens=${usage.totalTokens}`,
+  );
+
+  return {
+    result: {
+      task,
+      arm,
+      workDir,
+      transcriptPath,
+      usage,
+    },
+    capturedRconGrid,
+  };
+}
+
+function findArmArtifact(workDir: string, arm: ArmId): string | null {
+  const candidates =
+    arm === "mcai-static" || arm === "mcai-full"
+      ? ["build.ts", "out/build.nbt", "out/build.mcfunction", "result.nbt", "result.mcfunction"]
+      : arm === "litemapy"
+        ? ["result.litematic", "result.nbt", "result.mcfunction"]
+        : arm === "rcon-mcp"
+          ? ["result.mcfunction", "result.nbt", "rcon_snapshot.nbt"]
+          : ["result.mcfunction", "result.nbt", "result.litematic"];
+
+  for (const rel of candidates) {
+    const p = join(workDir, rel);
+    if (existsSync(p)) return p;
+  }
+  // Fallback: scan top-level files for any .ts / .litematic / .nbt / .mcfunction
+  if (existsSync(workDir)) {
+    for (const f of readdirSync(workDir)) {
+      if (/\.(litematic|nbt|mcfunction)$/.test(f) && !f.startsWith("entities.")) {
+        return join(workDir, f);
+      }
+    }
+  }
+  return null;
+}
+
+async function scoreSugarcaneArm(
+  res: ArmResult,
+  scoreSimDir: string,
+  opts: BenchOptions,
+): Promise<SugarcaneScore> {
+  const artifact = findArmArtifact(res.workDir, res.arm);
+  if (!artifact) {
+    return {
+      artifactFound: null,
+      blockCount: 0,
+      entityCount: 0,
+      size: [0, 0, 0],
+      fitsChunk16x16: false,
+      lintErrors: 0,
+      lintWarnings: 0,
+      harvestedTotal: 0,
+      inContainers: 0,
+      inEntities: 0,
+      looseInside: 0,
+      looseOutside: 0,
+      efficiencyPct: 0,
+      renderPath: null,
+      error: "No build artifact found at cutoff",
+    };
+  }
+
+  try {
+    const loaded = await loadBuild(artifact);
+    const b = loaded.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+    const sx = b.maxX - b.minX + 1;
+    const sy = b.maxY - b.minY + 1;
+    const sz = b.maxZ - b.minZ + 1;
+    const fits = sx <= 16 && sz <= 16;
+
+    // Place onto clean scoring chunk (48, -60, 16)
+    await simPlace(artifact, { at: [48, -60, 16], clearPad: 6, dir: scoreSimDir });
+
+    // Optional separate entities.mcfunction (e.g. from litemapy arm)
+    const entFile = join(res.workDir, "entities.mcfunction");
+    if (existsSync(entFile)) {
+      const lines = readFileSync(entFile, "utf8")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith("#"));
+      if (lines.length > 0) {
+        await simRcon(
+          lines.map((l) => `execute positioned 48 -60 16 run ${l}`),
+          scoreSimDir,
+        );
+      }
+    }
+
+    const rts = opts.randomTickSpeed ?? 300;
+    const sprintTicks = opts.sprintTicks ?? 12000;
+    await simRcon(
+      [
+        "forceload add 32 0 79 47",
+        "kill @e[type=item]",
+        `gamerule randomTickSpeed ${rts}`,
+        `tick sprint ${sprintTicks}`,
+      ],
+      scoreSimDir,
+    );
+
+    // Wait for /tick sprint to complete
+    const sprintDeadline = Date.now() + 90000;
+    while (Date.now() < sprintDeadline) {
+      await Bun.sleep(600);
+      const st = await simStatus(scoreSimDir);
+      if (st.tick && !st.tick.toLowerCase().includes("sprinting")) break;
+    }
+
+    await simRcon(["gamerule randomTickSpeed 3"], scoreSimDir);
+    await Bun.sleep(400);
+
+    const audit = await simItems({
+      at: [48, -60, 16],
+      size: [Math.min(40, sx), Math.min(44, sy), Math.min(40, sz)],
+      pad: 4,
+      dir: scoreSimDir,
+    });
+
+    const inContainers = audit.inContainers.sugar_cane ?? 0;
+    const inEntities = audit.inEntities.sugar_cane ?? 0;
+    const harvestedTotal = inContainers + inEntities;
+    const looseInside = audit.looseInside
+      .filter((x) => x.item === "sugar_cane")
+      .reduce((s, x) => s + x.count, 0);
+    const looseOutside = audit.looseOutside
+      .filter((x) => x.item === "sugar_cane")
+      .reduce((s, x) => s + x.count, 0);
+    const grandTotal = harvestedTotal + looseInside + looseOutside;
+    const efficiencyPct = grandTotal > 0 ? Number(((harvestedTotal / grandTotal) * 100).toFixed(1)) : 0;
+
+    // Render live post-sprint state
+    const liveScan = await simScan({
+      at: [48, -60, 16],
+      size: [Math.min(32, sx), Math.min(32, sy), Math.min(32, sz)],
+      dir: scoreSimDir,
+    });
+    const renderPath = join(res.workDir, "scored_live.png");
+    const rendered = renderBuildSheet(liveScan.grid, {
+      annotated: true,
+      title: `SUGARCANE: ${res.arm.toUpperCase()} (${harvestedTotal} CANE)`,
+      lint: loaded.lint,
+      assetsDir: opts.assetsDir,
+    });
+    writeFileSync(renderPath, rendered.sheetPng);
+
+    return {
+      artifactFound: artifact,
+      blockCount: loaded.grid.size,
+      entityCount: loaded.grid.entities.length,
+      size: [sx, sy, sz],
+      fitsChunk16x16: fits,
+      lintErrors: loaded.lint.errorCount,
+      lintWarnings: loaded.lint.warningCount,
+      harvestedTotal,
+      inContainers,
+      inEntities,
+      looseInside,
+      looseOutside,
+      efficiencyPct,
+      renderPath,
+    };
+  } catch (err) {
+    return {
+      artifactFound: artifact,
+      blockCount: 0,
+      entityCount: 0,
+      size: [0, 0, 0],
+      fitsChunk16x16: false,
+      lintErrors: 0,
+      lintWarnings: 0,
+      harvestedTotal: 0,
+      inContainers: 0,
+      inEntities: 0,
+      looseInside: 0,
+      looseOutside: 0,
+      efficiencyPct: 0,
+      renderPath: null,
+      error: (err as Error).message,
+    };
+  }
+}
+
+async function scoreCastleArm(res: ArmResult, opts: BenchOptions): Promise<CastleScore> {
+  const artifact = findArmArtifact(res.workDir, res.arm);
+  if (!artifact) {
+    return {
+      artifactFound: null,
+      blockCount: 0,
+      uniqueBlocks: 0,
+      entityCount: 0,
+      size: [0, 0, 0],
+      lintErrors: 0,
+      lintWarnings: 0,
+      exteriorRenderPath: null,
+      cutawayRenderPath: null,
+      error: "No build artifact found at cutoff",
+    };
+  }
+
+  try {
+    const loaded = await loadBuild(artifact);
+    const b = loaded.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+    const sx = b.maxX - b.minX + 1;
+    const sy = b.maxY - b.minY + 1;
+    const sz = b.maxZ - b.minZ + 1;
+    const unique = new Set(loaded.grid.entries().map((e) => e.block.id)).size;
+
+    const extPath = join(res.workDir, "scored_exterior.png");
+    const extRendered = renderBuildSheet(loaded.grid, {
+      annotated: true,
+      title: `CASTLE: ${res.arm.toUpperCase()} (${loaded.grid.size} BLK)`,
+      lint: loaded.lint,
+      assetsDir: opts.assetsDir,
+    });
+    writeFileSync(extPath, extRendered.sheetPng);
+
+    // Interior cutaway at ~40% height so furnished ground rooms are visible
+    const cutY = b.minY + Math.max(3, Math.min(sy - 2, Math.floor(sy * 0.4)));
+    const cutGrid = loaded.grid.filter({ maxY: cutY });
+    const cutPath = join(res.workDir, "scored_cutaway.png");
+    const cutRendered = renderBuildSheet(cutGrid, {
+      annotated: true,
+      title: `CASTLE CUTAWAY (Y<=${cutY}): ${res.arm.toUpperCase()}`,
+      lint: lintGrid(cutGrid),
+      assetsDir: opts.assetsDir,
+    });
+    writeFileSync(cutPath, cutRendered.sheetPng);
+
+    return {
+      artifactFound: artifact,
+      blockCount: loaded.grid.size,
+      uniqueBlocks: unique,
+      entityCount: loaded.grid.entities.length,
+      size: [sx, sy, sz],
+      lintErrors: loaded.lint.errorCount,
+      lintWarnings: loaded.lint.warningCount,
+      exteriorRenderPath: extPath,
+      cutawayRenderPath: cutPath,
+    };
+  } catch (err) {
+    return {
+      artifactFound: artifact,
+      blockCount: 0,
+      uniqueBlocks: 0,
+      entityCount: 0,
+      size: [0, 0, 0],
+      lintErrors: 0,
+      lintWarnings: 0,
+      exteriorRenderPath: null,
+      cutawayRenderPath: null,
+      error: (err as Error).message,
+    };
+  }
+}
+
+function formatReportMarkdown(results: ArmResult[], opts: BenchOptions): string {
+  const lines: string[] = [
+    `# mcai Benchmark Report`,
+    ``,
+    `- Runner: \`${opts.runner}\` (\`${opts.model}\`)`,
+    `- Timeout: ${opts.timeoutSec}s (${Math.round(opts.timeoutSec / 60)}m)`,
+    `- Arms: ${opts.arms.join(", ")}`,
+    `- Tasks: ${opts.tasks.join(", ")}`,
+    ``,
+  ];
+
+  const sugarResults = results.filter((r) => r.task === "sugarcane");
+  if (sugarResults.length > 0) {
+    lines.push(`## Task 1: Single-Chunk Auto Sugar Cane Farm`);
+    lines.push(``);
+    lines.push(
+      `| Arm | Harvested | Eff % | 16x16 | Blocks | Lint Err | Time (s) | Turns | Tokens | Status |`,
+    );
+    lines.push(`| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | --- |`);
+    for (const r of sugarResults) {
+      const s = r.sugarcane;
+      lines.push(
+        `| ${r.arm} | ${s?.harvestedTotal ?? 0} | ${s?.efficiencyPct ?? 0}% | ${s?.fitsChunk16x16 ? "YES" : "NO"} | ${s?.blockCount ?? 0} | ${s?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.numTurns} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${s?.error ? ` (${s.error})` : ""} |`,
+      );
+    }
+    lines.push(``);
+  }
+
+  const castleResults = results.filter((r) => r.task === "castle");
+  if (castleResults.length > 0) {
+    lines.push(`## Task 2: Intricate Multi-Room Castle`);
+    lines.push(``);
+    lines.push(
+      `| Arm | Blocks | Unique Blk | Size | Lint Err | Time (s) | Turns | Tokens | Status |`,
+    );
+    lines.push(`| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |`);
+    for (const r of castleResults) {
+      const c = r.castle;
+      lines.push(
+        `| ${r.arm} | ${c?.blockCount ?? 0} | ${c?.uniqueBlocks ?? 0} | ${c ? c.size.join("x") : "-"} | ${c?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.numTurns} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${c?.error ? ` (${c.error})` : ""} |`,
+      );
+    }
+    lines.push(``);
+  }
+
+  lines.push(`## Tool Usage Breakdown`);
+  lines.push(``);
+  for (const r of results) {
+    const tools = Object.entries(r.usage.toolCounts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k}=${v}`)
+      .join(", ");
+    lines.push(
+      `- **${r.task}/${r.arm}** (${r.usage.durationSec}s, ${r.usage.totalTokens.toLocaleString()} tok, thinking ${r.usage.thinkingTokens.toLocaleString()}): ${tools || "(no tool breakdown)"}`,
+    );
+  }
+  lines.push(``);
+  return lines.join("\n");
+}
+
+export async function runBenchmark(opts: BenchOptions): Promise<{
+  results: ArmResult[];
+  reportMdPath: string;
+  reportJsonPath: string;
+}> {
+  const outDir = resolve(opts.outDir);
+  mkdirSync(outDir, { recursive: true });
+  const jarPath = resolveServerJar(opts.jar);
+
+  const jobs: { task: TaskId; arm: ArmId; slotIdx: number }[] = [];
+  let slot = 0;
+  for (const task of opts.tasks) {
+    for (const arm of opts.arms) {
+      jobs.push({ task, arm, slotIdx: slot++ });
+    }
+  }
+
+  console.log(
+    `Launching ${jobs.length} arm(s) in parallel (${opts.runner} ${opts.model}, cutoff ${opts.timeoutSec}s)...`,
+  );
+
+  // Run ALL task x arm combinations in parallel
+  const finished = await Promise.all(
+    jobs.map((j) => runSingleArm(j.task, j.arm, j.slotIdx, opts, jarPath)),
+  );
+  const results = finished.map((f) => f.result);
+
+  // Score sugarcane arms sequentially on one fresh 26.4 scoring server for identical CPU/tick speed
+  const sugarArms = results.filter((r) => r.task === "sugarcane");
+  if (sugarArms.length > 0) {
+    const scoreSimDir = join(outDir, "_scorer_server");
+    console.log(`\nScoring ${sugarArms.length} sugar cane farm(s) on fresh Minecraft 26.4 server...`);
+    await simStart({ dir: scoreSimDir, jar: jarPath, port: 25690, rconPort: 25790, password: "mcai" });
+    try {
+      for (const r of sugarArms) {
+        console.log(`  Scoring sugarcane/${r.arm}...`);
+        r.sugarcane = await scoreSugarcaneArm(r, scoreSimDir, opts);
+        console.log(
+          `    -> harvested=${r.sugarcane.harvestedTotal}, eff=${r.sugarcane.efficiencyPct}%, 16x16=${r.sugarcane.fitsChunk16x16}`,
+        );
+      }
+    } finally {
+      await simStop(scoreSimDir).catch(() => {});
+    }
+  }
+
+  // Score castle arms
+  const castleArms = results.filter((r) => r.task === "castle");
+  for (const r of castleArms) {
+    console.log(`  Scoring castle/${r.arm}...`);
+    r.castle = await scoreCastleArm(r, opts);
+    console.log(
+      `    -> blocks=${r.castle.blockCount}, unique=${r.castle.uniqueBlocks}, lintErr=${r.castle.lintErrors}`,
+    );
+  }
+
+  const reportMd = formatReportMarkdown(results, opts);
+  const reportMdPath = join(outDir, "report.md");
+  const reportJsonPath = join(outDir, "report.json");
+  writeFileSync(reportMdPath, reportMd);
+  writeFileSync(reportJsonPath, JSON.stringify({ options: opts, results }, null, 2) + "\n");
+
+  console.log("\n" + reportMd);
+  console.log(`Saved report: ${reportMdPath}`);
+  void formatSnbt;
+  void dirname;
+  return { results, reportMdPath, reportJsonPath };
+}

@@ -93,9 +93,9 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
   }
 
   const jar = resolveServerJar(options?.jar);
-  const port = options?.port ?? 25566;
-  const rconPort = options?.rconPort ?? 25575;
-  const password = options?.password ?? "mcai";
+  const port = options?.port ?? Number(process.env.MCAI_SIM_PORT ?? "25566");
+  const rconPort = options?.rconPort ?? Number(process.env.MCAI_SIM_RCON_PORT ?? "25575");
+  const password = options?.password ?? process.env.MCAI_SIM_PASSWORD ?? "mcai";
   const memory = options?.memory ?? "2G";
 
   writeFileSync(join(dir, "eula.txt"), "eula=true\n");

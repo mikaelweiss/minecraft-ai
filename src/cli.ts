@@ -2,6 +2,15 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseMcfunction } from "./baseline";
+import {
+  ALL_ARMS,
+  ALL_TASKS,
+  type ArmId,
+  type RunnerId,
+  type TaskId,
+  parseDurationSeconds,
+  runBenchmark,
+} from "./bench";
 import { formatLintReport } from "./linter";
 import { loadBuild } from "./loader";
 import { writeStructureNbt } from "./nbt";
@@ -86,6 +95,8 @@ Commands:
   mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]
                                                                    Interactive 3D browser viewer
   mcai sim <start|stop|status|rcon|place|tick|scan|items> ...      Headless Minecraft test server & live physics verification
+  mcai bench [--out dir] [--arms list] [--tasks list] [--runner agy|claude] [--model id] [--timeout 15m]
+                                                                   Run parallel multi-arm benchmark & objective 26.4 scorer
   mcai api                                                         Print the TypeScript SDK reference
 `);
 }
@@ -134,6 +145,14 @@ const VALUE_FLAGS = new Set([
   "--pad",
   "--render",
   "--diff",
+  "--arms",
+  "--tasks",
+  "--runner",
+  "--model",
+  "--timeout",
+  "--assets",
+  "--sprint-ticks",
+  "--random-tick-speed",
 ]);
 
 function positionalArgs(args: string[]): string[] {
@@ -493,6 +512,10 @@ function runView(args: string[]): void {
 }
 
 async function runSim(args: string[]): Promise<void> {
+  if (process.env.MCAI_DISABLE_SIM === "1") {
+    console.error("mcai sim is disabled in this environment (MCAI_DISABLE_SIM=1).");
+    process.exit(1);
+  }
   const sub = args[0];
   const rest = args.slice(1);
   const dir = getFlag(rest, "--dir") ?? DEFAULT_SIM_DIR;
@@ -647,6 +670,50 @@ async function runSim(args: string[]): Promise<void> {
   }
 }
 
+async function runBenchCmd(args: string[]): Promise<void> {
+  const outDir = resolve(getFlag(args, "--out") ?? join(process.cwd(), "bench_runs", `run_${Date.now()}`));
+  const armsRaw = getFlag(args, "--arms");
+  const tasksRaw = getFlag(args, "--tasks");
+  const arms = (armsRaw ? armsRaw.split(",").map((s) => s.trim()) : ALL_ARMS) as ArmId[];
+  const tasks = (tasksRaw ? tasksRaw.split(",").map((s) => s.trim()) : ALL_TASKS) as TaskId[];
+  const runner = (getFlag(args, "--runner") ?? "agy") as RunnerId;
+  const model =
+    getFlag(args, "--model") ?? (runner === "agy" ? "gemini-4-neon-high" : "claude-opus-5-5");
+  const timeoutSec = parseDurationSeconds(getFlag(args, "--timeout") ?? "15m");
+  const jar = getFlag(args, "--jar");
+  const assetsDir = getFlag(args, "--assets");
+  const sprintTicks = getFlag(args, "--sprint-ticks") ? Number(getFlag(args, "--sprint-ticks")) : undefined;
+  const randomTickSpeed = getFlag(args, "--random-tick-speed")
+    ? Number(getFlag(args, "--random-tick-speed"))
+    : undefined;
+
+  for (const a of arms) {
+    if (!ALL_ARMS.includes(a)) {
+      console.error(`Unknown arm "${a}". Valid arms: ${ALL_ARMS.join(", ")}`);
+      process.exit(1);
+    }
+  }
+  for (const t of tasks) {
+    if (!ALL_TASKS.includes(t)) {
+      console.error(`Unknown task "${t}". Valid tasks: ${ALL_TASKS.join(", ")}`);
+      process.exit(1);
+    }
+  }
+
+  await runBenchmark({
+    outDir,
+    arms,
+    tasks,
+    runner,
+    model,
+    timeoutSec,
+    jar,
+    assetsDir,
+    sprintTicks,
+    randomTickSpeed,
+  });
+}
+
 const [, , cmd, ...rest] = process.argv;
 switch (cmd) {
   case "init":
@@ -672,6 +739,9 @@ switch (cmd) {
     break;
   case "sim":
     await runSim(rest);
+    break;
+  case "bench":
+    await runBenchCmd(rest);
     break;
   case "api":
     console.log(API_HELP);
