@@ -1,5 +1,5 @@
+import { DATA_VERSION } from "./mojang";
 import {
-  DEFAULT_DATA_VERSION,
   TAG_COMPOUND,
   TAG_DOUBLE,
   TAG_END,
@@ -150,7 +150,7 @@ export function writeLitematic(grid: VoxelGrid, options?: WriteLitematicOptions)
   const root: Record<string, TypedTag> = {
     Version: { tag: TAG_INT, value: 6 },
     SubVersion: { tag: TAG_INT, value: 1 },
-    MinecraftDataVersion: { tag: TAG_INT, value: options?.dataVersion ?? DEFAULT_DATA_VERSION },
+    MinecraftDataVersion: { tag: TAG_INT, value: options?.dataVersion ?? DATA_VERSION },
     Metadata: {
       tag: TAG_COMPOUND,
       value: {

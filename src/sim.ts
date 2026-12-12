@@ -1,8 +1,19 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { loadBuild } from "./loader";
+import { MINECRAFT_VERSION, downloadJar } from "./mojang";
 import { type ParsedStructureNbt, readAnvilRegion, writeStructureNbt } from "./nbt";
 import { withRcon } from "./rcon";
 import {
@@ -17,7 +28,7 @@ export const DEFAULT_SIM_DIR =
   process.env.MCAI_SIM_DIR ?? join(homedir(), ".mcai", "sim");
 
 export const DEFAULT_FABRIC_DIR =
-  process.env.MCAI_FABRIC_DIR ?? join(homedir(), ".mcai", "fabric-26.4");
+  process.env.MCAI_FABRIC_DIR ?? join(homedir(), ".mcai", `fabric-${MINECRAFT_VERSION}`);
 
 export interface SimState {
   pid: number;
@@ -61,20 +72,21 @@ export function readSimState(dir = DEFAULT_SIM_DIR): SimState | null {
   }
 }
 
-export function resolveServerJar(explicit?: string): string {
-  const candidates = [
-    explicit,
-    process.env.MINECRAFT_SERVER_JAR,
-    join(homedir(), ".mcai", "server.jar"),
-  ].filter(Boolean) as string[];
-
-  for (const c of candidates) {
-    const abs = resolve(c);
-    if (existsSync(abs)) return abs;
+async function ensureServerJar(explicit?: string): Promise<string> {
+  const chosen = explicit ?? process.env.MINECRAFT_SERVER_JAR;
+  if (chosen) {
+    const abs = resolve(chosen);
+    if (!existsSync(abs)) throw new Error(`Minecraft server jar not found at ${abs}.`);
+    return abs;
   }
-  throw new Error(
-    `Minecraft server.jar not found. Pass --jar <path>, set MINECRAFT_SERVER_JAR, or place it at ${join(homedir(), ".mcai", "server.jar")}.`,
-  );
+  const jar = join(homedir(), ".mcai", `server-${MINECRAFT_VERSION}.jar`);
+  if (!existsSync(jar)) {
+    const bytes = await downloadJar("server");
+    mkdirSync(dirname(jar), { recursive: true });
+    writeFileSync(`${jar}.partial`, bytes);
+    renameSync(`${jar}.partial`, jar);
+  }
+  return jar;
 }
 
 async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{
@@ -97,11 +109,11 @@ async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{
 
   if (!existsSync(launcherJar)) {
     const installers = (await (await fetch("https://meta.fabricmc.net/v2/versions/installer")).json()) as Array<{ version: string }>;
-    const loaders = (await (await fetch("https://meta.fabricmc.net/v2/versions/loader/26.4")).json()) as Array<{ loader: { version: string } }>;
+    const loaders = (await (await fetch(`https://meta.fabricmc.net/v2/versions/loader/${MINECRAFT_VERSION}`)).json()) as Array<{ loader: { version: string } }>;
     const instVer = installers[0]?.version ?? "1.1.2";
     const loaderVer = loaders[0]?.loader?.version ?? "0.20.1";
     await downloadIfMissing(
-      `https://meta.fabricmc.net/v2/versions/loader/26.4/${loaderVer}/${instVer}/server/jar`,
+      `https://meta.fabricmc.net/v2/versions/loader/${MINECRAFT_VERSION}/${loaderVer}/${instVer}/server/jar`,
       launcherJar,
     );
   }
@@ -120,9 +132,9 @@ async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{
       loaders?: string[];
       files?: Array<{ primary?: boolean; url: string }>;
     }>;
-    const v = vers.find((x) => x.game_versions?.includes("26.4") && x.loaders?.includes("fabric"));
+    const v = vers.find((x) => x.game_versions?.includes(MINECRAFT_VERSION) && x.loaders?.includes("fabric"));
     const file = v?.files?.find((f) => f.primary) ?? v?.files?.[0];
-    if (!file) throw new Error(`No Minecraft 26.4 Fabric jar found on Modrinth for "${slug}".`);
+    if (!file) throw new Error(`No Minecraft ${MINECRAFT_VERSION} Fabric jar found on Modrinth for "${slug}".`);
     await downloadIfMissing(file.url, dest);
   }
 
@@ -145,7 +157,7 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
     }
   }
 
-  const vanillaJar = resolveServerJar(options?.jar);
+  const vanillaJar = await ensureServerJar(options?.jar);
   const fabricDir = resolve(DEFAULT_FABRIC_DIR);
   const wantCarpet = options?.carpet ?? existsSync(join(fabricDir, "fabric-server-launch.jar"));
 

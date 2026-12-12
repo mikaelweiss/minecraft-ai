@@ -8,11 +8,9 @@ Builds are TypeScript files that export `part(name, (b) => { ... })`. Parts are 
 
 ```sh
 bun install
-unzip <minecraft-26.4-client.jar> 'assets/minecraft/*' -d ~/.mcai
-cp <minecraft-26.4-server.jar> ~/.mcai/server.jar
 ```
 
-The textures are needed for every render. The server jar is needed only for `mcai sim`. Fabric and Carpet download on first use.
+The first render downloads the Minecraft 26.4 client jar from Mojang and keeps its block models and textures. The first `mcai sim start` downloads the server jar, and `--carpet` adds Fabric and Carpet. Each download happens once. `mcai sim` also needs Java.
 
 ## Usage
 
@@ -28,7 +26,7 @@ Examples live in `examples/` and `builds/`.
 
 | Variable | Default |
 | --- | --- |
-| `MINECRAFT_ASSETS_DIR` | `~/.mcai/assets/minecraft` |
-| `MINECRAFT_SERVER_JAR` | `~/.mcai/server.jar` |
+| `MINECRAFT_ASSETS_DIR` | `~/.mcai/assets-26.4` |
+| `MINECRAFT_SERVER_JAR` | `~/.mcai/server-26.4.jar` |
 | `MCAI_SIM_DIR` | `~/.mcai/sim` |
 | `MCAI_FABRIC_DIR` | `~/.mcai/fabric-26.4` |

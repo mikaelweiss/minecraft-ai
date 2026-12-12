@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { ensureAssets } from "../src/assets";
 import { lintGrid } from "../src/linter";
 import { readLitematic, writeLitematic } from "../src/litematic";
 import { loadBuild } from "../src/loader";
@@ -10,6 +11,8 @@ import { compilePart, part } from "../src/sdk";
 import { blockToSymbol, renderHorizontalSlice } from "../src/slices";
 
 const ROOT = join(import.meta.dir, "..");
+
+await ensureAssets();
 
 describe("composable TypeScript SDK", () => {
   test("auto-rotates and auto-mirrors redstone facings, axes, and door hinges", () => {

@@ -1,0 +1,37 @@
+import { createHash } from "node:crypto";
+
+export const MINECRAFT_VERSION = "26.4";
+export const DATA_VERSION = 5136;
+
+const VERSION_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+
+interface JarDownload {
+  url: string;
+  sha1: string;
+  size: number;
+}
+
+async function fetchOk(url: string): Promise<Response> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Download failed (${res.status}) for ${url}`);
+  return res;
+}
+
+export async function downloadJar(kind: "client" | "server"): Promise<Uint8Array> {
+  const manifest = (await (await fetchOk(VERSION_MANIFEST_URL)).json()) as {
+    versions: Array<{ id: string; url: string }>;
+  };
+  const entry = manifest.versions.find((v) => v.id === MINECRAFT_VERSION);
+  if (!entry) throw new Error(`Minecraft ${MINECRAFT_VERSION} is missing from Mojang's version manifest.`);
+  const version = (await (await fetchOk(entry.url)).json()) as { downloads: Record<string, JarDownload> };
+  const jar = version.downloads[kind];
+
+  console.error(
+    `Downloading the Minecraft ${MINECRAFT_VERSION} ${kind} jar from Mojang (one time, ${Math.round(jar.size / 1_000_000)} MB)...`,
+  );
+  const bytes = new Uint8Array(await (await fetchOk(jar.url)).arrayBuffer());
+  if (createHash("sha1").update(bytes).digest("hex") !== jar.sha1) {
+    throw new Error(`The downloaded Minecraft ${kind} jar failed its checksum. Try again.`);
+  }
+  return bytes;
+}

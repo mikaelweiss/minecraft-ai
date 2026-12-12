@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, gzipSync, inflateSync } from "node:zlib";
+import { DATA_VERSION } from "./mojang";
 import {
   type BlockStates,
   type NbtCompound,
@@ -8,8 +9,6 @@ import {
   VoxelGrid,
   normalizeBlockId,
 } from "./voxel";
-
-export const DEFAULT_DATA_VERSION = 5136; // Minecraft Java 26.4
 
 export const TAG_END = 0;
 export const TAG_BYTE = 1;
@@ -406,7 +405,7 @@ export function writeStructureNbt(
   const root: TypedTag = {
     tag: TAG_COMPOUND,
     value: {
-      DataVersion: { tag: TAG_INT, value: options?.dataVersion ?? DEFAULT_DATA_VERSION },
+      DataVersion: { tag: TAG_INT, value: options?.dataVersion ?? DATA_VERSION },
       size: {
         tag: TAG_LIST,
         elemTag: TAG_INT,
@@ -600,7 +599,7 @@ export function readAnvilRegion(
   const rawBlocks: ParsedStructureNbt["rawBlocks"] = [];
   const rawEntities: ParsedStructureNbt["rawEntities"] = [];
   const blockEntityMap = new Map<string, Record<string, unknown>>();
-  let dataVersion = DEFAULT_DATA_VERSION;
+  let dataVersion = DATA_VERSION;
 
   for (let cz = minCZ; cz <= maxCZ; cz++) {
     for (let cx = minCX; cx <= maxCX; cx++) {

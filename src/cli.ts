@@ -2,6 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { ensureAssets } from "./assets";
 import { formatLintReport } from "./linter";
 import { writeLitematic } from "./litematic";
 import { loadBuild } from "./loader";
@@ -277,6 +278,7 @@ async function build(input: Input): Promise<void> {
   const outDir = outDirFor(input, absIn);
 
   const loaded = await loadBuild(absIn, { exportName: input.str("export"), focus, maxY: input.num("cutaway-y") });
+  await ensureAssets();
   const rendered = renderBuildSheet(loaded.grid, {
     title: loaded.label,
     focusPrefix: focus,
@@ -378,6 +380,7 @@ async function inspect(input: Input): Promise<void> {
     return;
   }
 
+  await ensureAssets();
   const rendered = renderBuildSheet(loaded.grid, {
     title: loaded.label,
     focusPrefix: focus,
@@ -399,6 +402,7 @@ async function renderPerspective(input: Input): Promise<void> {
 
   const loaded = await loadBuild(input.args[0], { exportName: input.str("export"), focus: input.str("focus") });
   mkdirSync(dirname(outPath), { recursive: true });
+  await ensureAssets();
   const png = renderPerspectiveView(loaded.grid, {
     eye: input.requiredTuple("eye"),
     look: input.requiredTuple("look"),
@@ -539,6 +543,7 @@ const SIM_COMMANDS: Record<string, Command> = {
       if (renderOut) {
         const absOut = resolve(renderOut);
         mkdirSync(dirname(absOut), { recursive: true });
+        await ensureAssets();
         const rendered = renderBuildSheet(scanned.grid, { title: `LIVE SCAN (${at.join(",")})` });
         writeFileSync(absOut, rendered.sheetPng);
         console.log(`Live Render: ${absOut}`);
@@ -642,7 +647,8 @@ const COMMANDS: Record<string, Command> = {
     args: "<fileA> [fileB]",
     flags: { ...EXPORT, focus: "path", port: "3456" },
     summary: "Open the interactive 3D browser viewer",
-    run: (input) => {
+    async run(input) {
+      await ensureAssets();
       startViewer(input.args.slice(0, 2), {
         port: input.num("port") ?? 3456,
         exportName: input.str("export"),

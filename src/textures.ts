@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
-import { resolveAssetsDir } from "./mcmodels";
+import { resolveAssetsDir } from "./assets";
 
 export interface Texture16 {
   width: number;

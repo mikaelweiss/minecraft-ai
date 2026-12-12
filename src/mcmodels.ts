@@ -1,17 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveAssetsDir } from "./assets";
 import type { BlockSpec, BlockStates } from "./voxel";
-
-export function resolveAssetsDir(): string {
-  const dir = process.env.MINECRAFT_ASSETS_DIR ?? join(homedir(), ".mcai", "assets", "minecraft");
-  if (!existsSync(join(dir, "blockstates"))) {
-    throw new Error(
-      `Minecraft assets not found at ${dir}. Set MINECRAFT_ASSETS_DIR or extract them from the client jar: unzip client.jar 'assets/minecraft/*' -d ~/.mcai`,
-    );
-  }
-  return dir;
-}
 
 export type Vec3Tuple = [number, number, number];
 export type UVTuple = [number, number];
