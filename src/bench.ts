@@ -61,6 +61,8 @@ export interface BenchOptions {
   runner: RunnerId;
   model: string;
   timeoutSec: number;
+  noTimeLimit?: boolean;
+  customPrompt?: string;
   jar?: string;
   assetsDir?: string;
   sprintTicks?: number;
@@ -84,6 +86,7 @@ export interface UsageSummary {
 export interface SugarcaneScore {
   artifactFound: string | null;
   blockCount: number;
+  uniqueBlocks: number;
   entityCount: number;
   size: [number, number, number];
   fits16x16x16: boolean;
@@ -164,28 +167,38 @@ function buildCleanPathWithoutMcai(): string {
   return current;
 }
 
-function buildTaskGoal(task: TaskId, timeoutMin: number): string {
+function buildTaskGoal(task: TaskId, timeoutMin: number, opts?: { noTimeLimit?: boolean; customPrompt?: string }): string {
+  const timeLine = opts?.noTimeLimit
+    ? null
+    : `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`;
+
+  if (opts?.customPrompt) {
+    return [
+      `GOAL: ${opts.customPrompt}`,
+      ...(timeLine ? [timeLine] : []),
+    ].join("\n");
+  }
   if (task === "sugarcane") {
     return [
       `GOAL: Build the most efficient automatic Minecraft Java 26.4 sugar cane farm that fits inside a 16x16x16 area (x: 0..15, y: 0..15, z: 0..15).`,
-      `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
+      ...(timeLine ? [timeLine] : []),
     ].join("\n");
   }
   if (task === "piston-door") {
     return [
       `GOAL: Build a working flush 2x2 piston door in a stone wall with a lever to open and close it (Minecraft Java 26.4).`,
-      `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
+      ...(timeLine ? [timeLine] : []),
     ].join("\n");
   }
   if (task === "windmill") {
     return [
       `GOAL: Build a modern windmill in Minecraft Java 26.4.`,
-      `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
+      ...(timeLine ? [timeLine] : []),
     ].join("\n");
   }
   return [
     `GOAL: Build a castle in Minecraft Java 26.4.`,
-    `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
+    ...(timeLine ? [timeLine] : []),
   ].join("\n");
 }
 
@@ -487,7 +500,7 @@ async function runSingleArm(
 
   const timeoutMin = Math.max(1, Math.round(opts.timeoutSec / 60));
   const prompt = [
-    buildTaskGoal(task, timeoutMin),
+    buildTaskGoal(task, timeoutMin, { noTimeLimit: opts.noTimeLimit, customPrompt: opts.customPrompt }),
     "",
     buildArmInstructions(arm, task, workDir, { rconPort, mcPort, simDir }),
   ].join("\n");
@@ -669,6 +682,7 @@ async function scoreSugarcaneArm(
     return {
       artifactFound: null,
       blockCount: 0,
+      uniqueBlocks: 0,
       entityCount: 0,
       size: [0, 0, 0],
       fits16x16x16: false,
@@ -688,6 +702,7 @@ async function scoreSugarcaneArm(
 
   try {
     const loaded = await loadBuild(artifact);
+    const uniqueBlocks = new Set(loaded.grid.entries().map((e) => e.block.id)).size;
     const b = loaded.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
     const sx = b.maxX - b.minX + 1;
     const sy = b.maxY - b.minY + 1;
@@ -801,6 +816,7 @@ async function scoreSugarcaneArm(
     return {
       artifactFound: artifact,
       blockCount: loaded.grid.size,
+      uniqueBlocks,
       entityCount: loaded.grid.entities.length,
       size: [sx, sy, sz],
       fits16x16x16: fits,
@@ -819,6 +835,7 @@ async function scoreSugarcaneArm(
     return {
       artifactFound: artifact,
       blockCount: 0,
+      uniqueBlocks: 0,
       entityCount: 0,
       size: [0, 0, 0],
       fits16x16x16: false,
@@ -904,6 +921,7 @@ async function scorePistonDoorArm(
 
   try {
     const loaded = await loadBuild(artifact);
+    const uniqueBlocks = new Set(loaded.grid.entries().map((e) => e.block.id)).size;
     const b = loaded.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
     const sx = b.maxX - b.minX + 1;
     const sy = b.maxY - b.minY + 1;
@@ -1069,6 +1087,7 @@ async function scoreVisualArm(res: ArmResult, opts: BenchOptions, label: string)
 
   try {
     const loaded = await loadBuild(artifact);
+    const uniqueBlocks = new Set(loaded.grid.entries().map((e) => e.block.id)).size;
     const b = loaded.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
     const sx = b.maxX - b.minX + 1;
     const sy = b.maxY - b.minY + 1;
@@ -1139,13 +1158,14 @@ function formatReportMarkdown(results: ArmResult[], opts: BenchOptions): string 
     lines.push(`## Task: 16x16x16 Auto Sugar Cane Farm (Real-Growth Random Ticks)`);
     lines.push(``);
     lines.push(
-      `| Arm | Harvested | Eff % | 16x16x16 | Size | Blocks | Lint Err | Time (s) | Turns | Tokens | Status |`,
+      `| Arm | Harvested | Eff % | Lost | 16x16x16 | Size | Blocks | Unique Blk | Lint Err | Time (s) | Tokens | Status |`,
     );
-    lines.push(`| --- | ---: | ---: | :---: | --- | ---: | ---: | ---: | ---: | ---: | --- |`);
+    lines.push(`| --- | ---: | ---: | ---: | :---: | --- | ---: | ---: | ---: | ---: | ---: | --- |`);
     for (const r of sugarResults) {
       const s = r.sugarcane;
+      const lost = (s?.looseInside ?? 0) + (s?.looseOutside ?? 0);
       lines.push(
-        `| ${r.arm} | ${s?.harvestedTotal ?? 0} | ${s?.efficiencyPct ?? 0}% | ${s?.fits16x16x16 ? "YES" : "NO"} | ${s ? s.size.join("x") : "-"} | ${s?.blockCount ?? 0} | ${s?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.numTurns} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${s?.error ? ` (${s.error})` : ""} |`,
+        `| ${r.arm} | ${s?.harvestedTotal ?? 0} | ${s?.efficiencyPct ?? 0}% | ${lost} | ${s?.fits16x16x16 ? "YES" : "NO"} | ${s ? s.size.join("x") : "-"} | ${s?.blockCount ?? 0} | ${s?.uniqueBlocks ?? 0} | ${s?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${s?.error ? ` (${s.error})` : ""} |`,
       );
     }
     lines.push(``);

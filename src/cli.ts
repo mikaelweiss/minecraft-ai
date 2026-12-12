@@ -168,6 +168,7 @@ const VALUE_FLAGS = new Set([
   "--height",
   "--name",
   "--gamemode",
+  "--prompt",
 ]);
 
 function positionalArgs(args: string[]): string[] {
@@ -772,7 +773,9 @@ async function runBenchCmd(args: string[]): Promise<void> {
   const runner = (getFlag(args, "--runner") ?? "agy") as RunnerId;
   const model =
     getFlag(args, "--model") ?? (runner === "agy" ? "gemini-4-neon-high" : "claude-opus-5-5");
-  const timeoutSec = parseDurationSeconds(getFlag(args, "--timeout") ?? "15m");
+  const noTimeLimit = hasFlag(args, "--no-time-limit");
+  const timeoutSec = parseDurationSeconds(getFlag(args, "--timeout") ?? (noTimeLimit ? "60m" : "15m"));
+  const customPrompt = getFlag(args, "--prompt");
   const jar = getFlag(args, "--jar");
   const assetsDir = getFlag(args, "--assets");
   const sprintTicks = getFlag(args, "--sprint-ticks") ? Number(getFlag(args, "--sprint-ticks")) : undefined;
@@ -800,6 +803,8 @@ async function runBenchCmd(args: string[]): Promise<void> {
     runner,
     model,
     timeoutSec,
+    noTimeLimit,
+    customPrompt,
     jar,
     assetsDir,
     sprintTicks,
