@@ -151,7 +151,8 @@ export default part("castle_keep", (b) => {
   // South gatehouse entrance archway
   b.group("gatehouse", (g) => {
     g.carveBox([7, 1, 14], [9, 4, 14]);
-    g.door([8, 1, 14], "dark_oak_door", "north");
+    g.set([8, 1, 14], "dark_oak_door", { facing: "north", half: "lower", hinge: "left", open: "false" }, { overwrite: true });
+    g.set([8, 2, 14], "dark_oak_door", { facing: "north", half: "upper", hinge: "left", open: "false" }, { overwrite: true });
     g.set([7, 1, 14], "deepslate_bricks", undefined, { overwrite: true });
     g.set([7, 2, 14], "deepslate_bricks", undefined, { overwrite: true });
     g.set([9, 1, 14], "deepslate_bricks", undefined, { overwrite: true });
@@ -171,7 +172,6 @@ export default part("castle_keep", (b) => {
   // Detailed multi-story interior rooms (inspectable via --focus castle_keep/interior/throne_room)
   b.group("interior", (g) => {
     const throne = g.place("throne_room", throneRoom, { at: [4, 0, 4], overwrite: true });
-    g.markInterior([4, 1, 4], [12, 5, 12]);
     g.place("guard_barracks", guardBarracks, {
       align: { to: throne, mode: "on_top_of" },
       overwrite: true,

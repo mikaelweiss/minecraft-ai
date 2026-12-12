@@ -149,11 +149,6 @@ export interface SymmetryDecl {
   center?: number;
 }
 
-export interface InteriorZone {
-  path: string;
-  box: BoundingBox;
-}
-
 export interface PartDef {
   readonly __mcaiPart: true;
   readonly name: string;
@@ -164,7 +159,6 @@ export interface CompiledBuild {
   name: string;
   grid: VoxelGrid;
   root: PlacedHandle;
-  interiors: InteriorZone[];
   symmetry?: SymmetryDecl;
   errors: string[];
 }
@@ -191,7 +185,6 @@ interface BuiltBlueprint {
   ops: RawOp[];
   entities: RawEntityOp[];
   sockets: Map<string, SocketInfo>;
-  interiors: InteriorZone[];
   symmetry?: SymmetryDecl;
   bounds: BoundingBox;
 }
@@ -409,7 +402,6 @@ export class PartBuilder {
   private ops: RawOp[] = [];
   private entities: RawEntityOp[] = [];
   private sockets = new Map<string, SocketInfo>();
-  private interiors: InteriorZone[] = [];
   private symmetryDecl?: SymmetryDecl;
   private errors: string[] = [];
 
@@ -529,60 +521,6 @@ export class PartBuilder {
       const y = Math.round(y0 + (y1 - y0) * t);
       const z = Math.round(z0 + (z1 - z0) * t);
       this.set([x, y, z], block, states, { overwrite: true });
-    }
-    return this;
-  }
-
-  door(
-    pos: Pos3,
-    block: string,
-    facing: Direction,
-    options?: { hinge?: "left" | "right"; open?: boolean },
-  ): this {
-    const [x, y, z] = pos.map((n) => Math.round(n)) as Pos3;
-    const hinge = options?.hinge ?? "left";
-    const open = options?.open ? "true" : "false";
-    this.set([x, y, z], block, { facing, half: "lower", hinge, open }, { overwrite: true });
-    this.set([x, y + 1, z], block, { facing, half: "upper", hinge, open }, { overwrite: true });
-    return this;
-  }
-
-  /**
-   * Places a 2-wide double door with hinges guaranteed on the outer doorframe.
-   * `pos` is the lower-coordinate corner: (x,y,z)+(x+1,y,z) for north/south,
-   * or (x,y,z)+(x,y,z+1) for east/west.
-   */
-  doubleDoor(
-    pos: Pos3,
-    block: string,
-    facing: Direction,
-    options?: { open?: boolean; carvePassage?: boolean },
-  ): this {
-    const [x, y, z] = pos.map((n) => Math.round(n)) as Pos3;
-    const open = options?.open ?? false;
-    const isNS = facing === "north" || facing === "south";
-    const p1: Pos3 = [x, y, z];
-    const p2: Pos3 = isNS ? [x + 1, y, z] : [x, y, z + 1];
-
-    // Outer hinges depend on facing: looking along facing, north/east put p1 on the left; south/west put p1 on the right.
-    const h1: "left" | "right" = facing === "north" || facing === "east" ? "left" : "right";
-    const h2: "left" | "right" = h1 === "left" ? "right" : "left";
-
-    this.door(p1, block, facing, { hinge: h1, open });
-    this.door(p2, block, facing, { hinge: h2, open });
-
-    if (options?.carvePassage) {
-      const [dx, dz] =
-        facing === "north" ? [0, -1]
-        : facing === "south" ? [0, 1]
-        : facing === "east" ? [1, 0]
-        : [-1, 0];
-      for (const p of [p1, p2]) {
-        for (const dy of [0, 1]) {
-          this.carve([p[0] + dx, p[1] + dy, p[2] + dz]);
-          this.carve([p[0] - dx, p[1] + dy, p[2] - dz]);
-        }
-      }
     }
     return this;
   }
@@ -874,21 +812,6 @@ export class PartBuilder {
     return this;
   }
 
-  markInterior(from: Pos3, to: Pos3): this {
-    this.interiors.push({
-      path: this.scopePath,
-      box: {
-        minX: Math.min(Math.round(from[0]), Math.round(to[0])),
-        minY: Math.min(Math.round(from[1]), Math.round(to[1])),
-        minZ: Math.min(Math.round(from[2]), Math.round(to[2])),
-        maxX: Math.max(Math.round(from[0]), Math.round(to[0])),
-        maxY: Math.max(Math.round(from[1]), Math.round(to[1])),
-        maxZ: Math.max(Math.round(from[2]), Math.round(to[2])),
-      },
-    });
-    return this;
-  }
-
   symmetry(axis: MirrorAxis, center?: number): this {
     this.symmetryDecl = { axis, center };
     return this;
@@ -901,7 +824,6 @@ export class PartBuilder {
     const bp = sub.finalize(id);
     for (const op of bp.ops) this.ops.push(op);
     for (const ent of bp.entities) this.entities.push(ent);
-    for (const zone of bp.interiors) this.interiors.push(zone);
 
     const socketsObj: Record<string, SocketInfo> = {};
     for (const [k, v] of bp.sockets) {
@@ -1084,21 +1006,6 @@ export class PartBuilder {
         });
       }
 
-      for (const zone of bp.interiors) {
-        const zb = transformBox(zone.box, rotation, mirror, mirrorPivot);
-        this.interiors.push({
-          path: zone.path ? `${childPath}/${zone.path}` : childPath,
-          box: {
-            minX: zb.minX + dx,
-            minY: zb.minY + dy,
-            minZ: zb.minZ + dz,
-            maxX: zb.maxX + dx,
-            maxY: zb.maxY + dy,
-            maxZ: zb.maxZ + dz,
-          },
-        });
-      }
-
       const socketsObj: Record<string, SocketInfo> = {};
       for (const [sName, s] of bp.sockets) {
         const [sx, sy, sz] = transformPos(
@@ -1205,7 +1112,6 @@ export class PartBuilder {
       ops: this.ops,
       entities: this.entities,
       sockets: this.sockets,
-      interiors: this.interiors,
       symmetry: this.symmetryDecl,
       bounds,
     };
@@ -1288,7 +1194,6 @@ export function compilePart(def: PartDef): CompiledBuild {
     name: def.name,
     grid,
     root,
-    interiors: bp.interiors,
     symmetry: bp.symmetry,
     errors,
   };

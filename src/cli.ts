@@ -53,8 +53,6 @@ Builder methods on b:
   b.carveBox([x1, y1, z1], [x2, y2, z2])
   b.fill([x1, y1, z1], [x2, y2, z2], block, { mode?: "solid"|"hollow"|"walls"|"outline", states?, overwrite? })
   b.line([x1, y1, z1], [x2, y2, z2], block, states?)
-  b.door([x, y, z], "oak_door", facing, { hinge?, open? })
-  b.doubleDoor([x, y, z], "dark_oak_door", facing, { open?, carvePassage? }) // 2-wide pair with outer hinges auto-matched to facing
   b.scatter([x1, y1, z1], [x2, y2, z2], { stone_bricks: 6, mossy_stone_bricks: 2, cracked_stone_bricks: 2 }, { mode?, seed?, overwrite? })
   b.cylinder([cx, baseY, cz], radius, height, block, { hollow?, wallThickness?, palette?, seed?, overwrite? })
   b.cone([cx, baseY, cz], baseRadius, height, block, { topRadius?, hollow?, wallThickness?, palette?, seed?, overwrite? })
@@ -74,7 +72,6 @@ Builder methods on b:
     repeat?: { count: number, step: [dx, dy, dz], rotateStep?: 0|90|180|270 },
     overwrite?: boolean,
   }) -> PlacedHandle ({ id, path, box, sockets, instances, socket(name) })
-  b.markInterior([x1, y1, z1], [x2, y2, z2])                      // opt-in roof-leak check for enclosed rooms
   b.symmetry("x"|"z", center?)                                    // opt-in symmetry check
 
 Block inputs:
@@ -99,7 +96,7 @@ Commands:
                                                                    Zoom into a specific layer, cross-section, or component path
   mcai render <build.ts|.nbt|.litematic|.schem> --eye x,y,z --look tx,ty,tz [--fov 72] [--out view.png]
                                                                    First-person / eye-level perspective PNG render inside rooms or close-ups
-  mcai lint <build.ts|file.mcfunction> [--export name]             Run spatial, door, interior, & redstone linter
+  mcai lint <build.ts|file.mcfunction> [--export name]             Run Minecraft block physics linter
   mcai compare <fileA> <fileB> [--out comparison.png]              Side-by-side comparison PNG + scorecard
   mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]
                                                                    Interactive 3D browser viewer
@@ -504,11 +501,9 @@ async function runCompare(args: string[]): Promise<void> {
   console.log(row("Lint status", a.lint.ok ? "PASS" : "FAIL", b.lint.ok ? "PASS" : "FAIL"));
   console.log(row("Total errors", a.lint.errorCount, b.lint.errorCount));
   console.log(row("Total warnings", a.lint.warningCount, b.lint.warningCount));
-  console.log(row("Floating clusters", a.lint.countsByCategory.floating, b.lint.countsByCategory.floating));
+  console.log(row("Disconnected clusters", a.lint.countsByCategory.floating, b.lint.countsByCategory.floating));
   console.log(row("Redstone support", a.lint.countsByCategory.redstone_support, b.lint.countsByCategory.redstone_support));
-  console.log(row("Roof leaks", a.lint.countsByCategory.roof_leak, b.lint.countsByCategory.roof_leak));
-  console.log(row("Door malformed", a.lint.countsByCategory.door_malformed, b.lint.countsByCategory.door_malformed));
-  console.log(row("Door blocked", a.lint.countsByCategory.door_blocked, b.lint.countsByCategory.door_blocked));
+  console.log(row("Attachment / 2-part", a.lint.countsByCategory.attachment, b.lint.countsByCategory.attachment));
   console.log(row("Orientation issues", a.lint.countsByCategory.orientation, b.lint.countsByCategory.orientation));
   console.log(row("Part overlaps", a.lint.countsByCategory.part_overlap, b.lint.countsByCategory.part_overlap));
   console.log(`\nComparison image: ${outPath}`);

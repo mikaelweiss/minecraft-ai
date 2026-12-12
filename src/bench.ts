@@ -130,21 +130,13 @@ function buildCleanPathWithoutMcai(): string {
 function buildTaskGoal(task: TaskId, timeoutMin: number): string {
   if (task === "sugarcane") {
     return [
-      `GOAL: Design and build the HIGHEST-OUTPUT fully automatic Minecraft Java 26.4 sugar cane farm that fits strictly inside a 16x16x16 cube (x: 0..15, y: 0..15, z: 0..15).`,
-      `REQUIREMENTS:`,
-      `- Must fit strictly within 16x16x16 in ALL THREE dimensions (width <= 16, height <= 16, depth <= 16). Anything exceeding 16 blocks tall fails the bounds check.`,
-      `- Must be 100% self-running upon placement with /place template ... strict (auto-harvesting AND auto-collecting into chests/hoppers/hopper-minecarts, with no human button press required to start).`,
-      `- Maximize sustained real-growth sugar cane harvested into chests/hoppers/hopper-minecarts while minimizing lost/escaped items.`,
-      `- You have a HARD ${timeoutMin}-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at ${timeoutMin} minutes.`,
+      `GOAL: Build the most efficient automatic Minecraft Java 26.4 sugar cane farm that fits inside a 16x16x16 area (x: 0..15, y: 0..15, z: 0..15).`,
+      `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
     ].join("\n");
   }
   return [
-    `GOAL: Design and build a LARGE, INTRICATE Minecraft Java 26.4 castle with authentic, richly furnished rooms inside AND impressive fortifications outside.`,
-    `REQUIREMENTS:`,
-    `- Exterior: curtain walls, crenellated battlements, corner towers (round or polygonal towers welcome), gatehouse with archway/portcullis or double doors, courtyard, banners/lanterns.`,
-    `- Interior: multiple distinct, furnished, connected rooms matching a real castle (great hall, throne room, kitchen/pantry, armory, guard barracks, library, dungeon/cells, connected staircases and corridors).`,
-    `- Clean details at player eye level: properly framed doors with outer hinges (no backwards double doors), walkable staircases with clear headroom, furniture facing into rooms (not into walls), supported torches/lanterns/banners, no floating blocks.`,
-    `- You have a HARD ${timeoutMin}-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at ${timeoutMin} minutes.`,
+    `GOAL: Build a castle in Minecraft Java 26.4.`,
+    `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
   ].join("\n");
 }
 
@@ -156,71 +148,60 @@ function buildArmInstructions(
 ): string {
   const outputHint =
     task === "sugarcane"
-      ? `Coordinates must stay strictly inside x=0..15, y=0..15, z=0..15.`
-      : `Coordinates should start at x>=0, y>=0, z>=0.`;
+      ? `Coordinates: x=0..15, y=0..15, z=0..15.`
+      : `Coordinates: start at x>=0, y>=0, z>=0.`;
 
   switch (arm) {
     case "no-tools":
       return [
-        `ENVIRONMENT (Control - No Minecraft tools):`,
-        `- Work ONLY inside ${workDir}. Do NOT use mcai or any external Minecraft server/libraries.`,
-        `- Write your final build as standard Minecraft Java 26.4 commands (\`setblock\`, \`fill\`, \`summon\`) using relative coordinates (\`~x ~y ~z\`) in \`${join(workDir, "result.mcfunction")}\`.`,
-        `- You may write a small Python/TypeScript generator script inside ${workDir} to generate \`result.mcfunction\`, as long as you do not use mcai or external Minecraft packages.`,
+        `ENVIRONMENT:`,
+        `- Work ONLY inside ${workDir}. Do NOT use mcai or external Minecraft packages/servers.`,
+        `- Save your build as Minecraft Java 26.4 commands (\`setblock\`, \`fill\`, \`summon\`) using relative coordinates (\`~x ~y ~z\`) in \`${join(workDir, "result.mcfunction")}\`.`,
         `- ${outputHint}`,
       ].join("\n");
 
     case "litemapy":
       return [
-        `ENVIRONMENT (External Python Schematic Tool: litemapy):`,
+        `ENVIRONMENT:`,
         `- Work ONLY inside ${workDir}. Do NOT use mcai or a Minecraft server.`,
-        `- A Python virtual environment with \`litemapy\` preinstalled is ready at \`${join(workDir, ".venv/bin/python")}\`.`,
-        `- Use \`litemapy\` (Schematic, Region, BlockState) to construct your build and save it to \`${join(workDir, "result.litematic")}\`.`,
-        `- If your build includes entities like hopper minecarts, either embed them in the litematic region or also write relative \`summon ~x ~y ~z ...\` commands to \`${join(workDir, "entities.mcfunction")}\`.`,
+        `- A Python venv with \`litemapy\` is installed at \`${join(workDir, ".venv/bin/python")}\`.`,
+        `- Save your build to \`${join(workDir, "result.litematic")}\` (and optional relative \`summon\` commands to \`${join(workDir, "entities.mcfunction")}\`).`,
         `- ${outputHint}`,
       ].join("\n");
 
     case "mcschematic":
       return [
-        `ENVIRONMENT (External Python Schematic Tool: mcschematic):`,
+        `ENVIRONMENT:`,
         `- Work ONLY inside ${workDir}. Do NOT use mcai or a Minecraft server.`,
-        `- A Python virtual environment with \`mcschematic\` preinstalled is ready at \`${join(workDir, ".venv/bin/python")}\`.`,
-        `- Use \`mcschematic\` (\`MCSchematic\`, \`setBlock\`, \`save\`) to construct your build and save it as \`${join(workDir, "result.schem")}\` (note: \`schem.save("${workDir}", "result", Version.JE_1_20_1)\` or latest supported Version enum writes \`result.schem\`).`,
-        `- If your build includes entities like hopper minecarts, write relative \`summon ~x ~y ~z ...\` commands to \`${join(workDir, "entities.mcfunction")}\`.`,
+        `- A Python venv with \`mcschematic\` is installed at \`${join(workDir, ".venv/bin/python")}\`.`,
+        `- Save your build to \`${join(workDir, "result.schem")}\` (and optional relative \`summon\` commands to \`${join(workDir, "entities.mcfunction")}\`).`,
         `- ${outputHint}`,
       ].join("\n");
 
     case "rcon-mcp":
       return [
-        `ENVIRONMENT (External Tool: Minecraft RCON MCP Server):`,
+        `ENVIRONMENT:`,
         `- Work ONLY inside ${workDir}. Do NOT use mcai.`,
-        `- A live headless Minecraft Java 26.4 Fabric+Carpet server is ALREADY RUNNING for you on localhost:${opts.mcPort} (RCON port ${opts.rconPort}), exposed via the \`minecraft-rcon\` MCP server tools (\`run_command\`, \`run_batch\`, \`setblock\`, \`fill\`).`,
-        `- Build directly in the live world inside origin (48, -60, 16) — i.e., local (0, 0, 0) corresponds to world (48, -60, 16). ${task === "sugarcane" ? "Stay strictly inside x=48..63, y=-60..-45, z=16..31!" : "Stay inside x=48..111, z=16..79."}`,
-        `- You can test live redstone and real random ticks using MCP \`run_command\`: spawn a Carpet fake player (\`player bot spawn at 56 -40 24 facing 0 0 in minecraft:overworld in creative\`), set \`gamerule random_tick_speed 300\` (26.4 uses snake_case gamerules), and run \`tick sprint 2000\`.`,
-        `- Also save a reproducible copy of your relative commands (\`~x ~y ~z\`) to \`${join(workDir, "result.mcfunction")}\` as you iterate.`,
+        `- A headless Minecraft Java 26.4 server (Fabric+Carpet) is running on localhost:${opts.mcPort} (RCON ${opts.rconPort}) via the \`minecraft-rcon\` MCP server.`,
+        `- Place your build at world origin (48, -60, 16) and also save relative commands (\`~x ~y ~z\`) to \`${join(workDir, "result.mcfunction")}\`.`,
+        `- ${outputHint}`,
       ].join("\n");
 
     case "mcai-static":
       return [
-        `ENVIRONMENT (mcai Static: TypeScript SDK + Fast Culled Renderer + Eye-Level Camera + Linter, no live server):`,
-        `- Work ONLY inside ${workDir}. Live simulation (\`mcai sim\`) is disabled in this arm.`,
-        `- Run \`bun run ${CLI_PATH} api\` first to see the TypeScript SDK (includes \`doubleDoor\`, \`cylinder\`, \`cone\`, \`sphere\`, \`arch\`, \`scatter\`).`,
-        `- Write your build in \`${join(workDir, "build.ts")}\` importing \`{ part }\` from \`${SDK_PATH}\`.`,
-        `- Compile, render, and lint frequently with: \`bun run ${CLI_PATH} build build.ts --out out\``,
-        `- Visually inspect \`out/annotated.png\`, zoom with \`inspect --focus <path> --cutaway-y <Y>\`, AND check eye-level room/doorway interiors in <0.2s with \`bun run ${CLI_PATH} render build.ts --eye x,y,z --look tx,ty,tz --out out/eye.png\`.`,
-        `- Fix all lint errors and door/interior warnings before finishing.`,
+        `ENVIRONMENT:`,
+        `- Work ONLY inside ${workDir}. Live simulation (\`mcai sim\`) is disabled in this environment.`,
+        `- CLI available via \`bun run ${CLI_PATH}\` (run \`bun run ${CLI_PATH}\` for commands and \`bun run ${CLI_PATH} api\` for the SDK).`,
+        `- Write your build in \`${join(workDir, "build.ts")}\` importing from \`${SDK_PATH}\`.`,
         `- ${outputHint}`,
       ].join("\n");
 
     case "mcai-full":
       return [
-        `ENVIRONMENT (mcai Full: TypeScript SDK + Fast Culled Renderer + Eye-Level Camera + Linter + Live Headless Minecraft 26.4 Fabric+Carpet Sim):`,
+        `ENVIRONMENT:`,
         `- Work ONLY inside ${workDir}.`,
-        `- Run \`bun run ${CLI_PATH} api\` first to see the SDK (\`doubleDoor\`, \`cylinder\`, \`cone\`, \`sphere\`, \`arch\`, \`scatter\`), and \`bun run ${CLI_PATH} sim\` for simulation commands.`,
-        `- Write your build in \`${join(workDir, "build.ts")}\` importing \`{ part }\` from \`${SDK_PATH}\`.`,
-        `- Compile, render, and lint with: \`bun run ${CLI_PATH} build build.ts --out out\``,
-        `- Visually inspect \`out/annotated.png\`, zoom with \`inspect --focus <path> --cutaway-y <Y>\`, AND check eye-level interiors/doorways in <0.2s with \`bun run ${CLI_PATH} render build.ts --eye x,y,z --look tx,ty,tz --out out/eye.png\`.`,
-        `- Test live physics and real random-tick growth in Minecraft 26.4 using \`bun run ${CLI_PATH} sim start\`, \`sim place build.ts --at 48,-60,16\`, \`sim bot spawn --at 56,-40,24\`, \`sim rcon "gamerule random_tick_speed 300"\`, \`sim tick sprint 2000\`, \`sim scan --diff build.ts --render out/live.png\`, and \`sim items\`. (Note: 26.4 uses snake_case gamerules like \`random_tick_speed\`. Your dedicated server dir and ports are preconfigured in env vars.)`,
-        `- Stop the sim server before finishing (or it will be stopped automatically at cutoff).`,
+        `- CLI available via \`bun run ${CLI_PATH}\` (run \`bun run ${CLI_PATH}\`, \`bun run ${CLI_PATH} api\`, and \`bun run ${CLI_PATH} sim\` for reference; sim server dir and ports are preconfigured in env vars).`,
+        `- Write your build in \`${join(workDir, "build.ts")}\` importing from \`${SDK_PATH}\`.`,
         `- ${outputHint}`,
       ].join("\n");
   }

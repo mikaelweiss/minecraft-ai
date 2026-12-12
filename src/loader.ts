@@ -6,7 +6,7 @@ import { type LintReport, lintGrid } from "./linter";
 import { readLitematic } from "./litematic";
 import { readStructureNbt } from "./nbt";
 import { readSpongeSchematic } from "./schematic";
-import { type InteriorZone, type PartDef, type SymmetryDecl, compilePart, isPartDef } from "./sdk";
+import { type PartDef, type SymmetryDecl, compilePart, isPartDef } from "./sdk";
 import type { VoxelGrid } from "./voxel";
 
 export interface LoadedBuild {
@@ -16,7 +16,6 @@ export interface LoadedBuild {
   exportName?: string;
   availableExports: string[];
   grid: VoxelGrid;
-  interiors: InteriorZone[];
   symmetry?: SymmetryDecl;
   lint: LintReport;
   errors: string[];
@@ -65,7 +64,6 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
 
     const compiled = compilePart(chosen);
     const fullLint = lintGrid(compiled.grid, {
-      interiors: compiled.interiors,
       symmetry: compiled.symmetry,
     });
 
@@ -87,7 +85,6 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
       exportName,
       availableExports,
       grid,
-      interiors: compiled.interiors,
       symmetry: compiled.symmetry,
       lint: fullLint,
       errors: compiled.errors,
@@ -104,7 +101,6 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
       mode: "litematic",
       availableExports: [],
       grid,
-      interiors: [],
       lint,
       errors: [],
     };
@@ -120,7 +116,6 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
       mode: "schem",
       availableExports: [],
       grid,
-      interiors: [],
       lint,
       errors: [],
     };
@@ -137,7 +132,6 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
       mode: "nbt",
       availableExports: [],
       grid,
-      interiors: [],
       lint,
       errors: [],
     };
@@ -154,7 +148,6 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
     mode: "baseline",
     availableExports: [],
     grid,
-    interiors: [],
     lint,
     errors: parsed.errors,
   };

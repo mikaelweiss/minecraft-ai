@@ -14,7 +14,6 @@ export {
   type FacadeOptions,
   type FillOptions,
   type GeometryOptions,
-  type InteriorZone,
   type LayerOptions,
   type MirrorPivot,
   type PartDef,
