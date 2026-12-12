@@ -1,39 +1,16 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { parseMcfunction } from "./baseline";
-import {
-  ALL_ARMS,
-  ALL_TASKS,
-  type ArmId,
-  type RunnerId,
-  type TaskId,
-  parseDurationSeconds,
-  runBenchmark,
-} from "./bench";
+import { ALL_ARMS, ALL_TASKS, type ArmId, type RunnerId, type TaskId, parseDurationSeconds, runBenchmark } from "./bench";
 import { formatLintReport } from "./linter";
 import { writeLitematic } from "./litematic";
 import { loadBuild } from "./loader";
 import { writeStructureNbt } from "./nbt";
 import { renderBuildSheet, renderComparisonImage, renderPerspectiveView } from "./renderer";
-import {
-  DEFAULT_SIM_DIR,
-  diffGrids,
-  simBot,
-  simItems,
-  simPlace,
-  simRcon,
-  simScan,
-  simStart,
-  simStatus,
-  simStop,
-} from "./sim";
-import {
-  renderHorizontalSlice,
-  renderKeySlices,
-  renderVerticalSliceX,
-  renderVerticalSliceZ,
-} from "./slices";
+import { diffGrids, simBot, simItems, simPlace, simRcon, simScan, simStart, simStatus, simStop } from "./sim";
+import { renderHorizontalSlice, renderKeySlices, renderVerticalSliceX, renderVerticalSliceZ } from "./slices";
 import { startViewer } from "./viewer";
 
 const SDK_PATH = resolve(join(import.meta.dir, "index.ts"));
@@ -85,127 +62,155 @@ Directions: north=-Z, south=+Z, east=+X, west=-X, up=+Y.
 Note: repeater/comparator facing points to input; slices and top-plan arrows show signal flow (opposite of facing).
 Exports: mcai build writes build.mcfunction (2-pass rails + entities), build.nbt (vanilla structure), and build.litematic (Litematica).
 `;
+type Pos3 = [number, number, number];
 
-function usage(): void {
-  console.log(`mcai - Composable TypeScript Minecraft builder, renderer, and live simulation CLI
+class UsageError extends Error {}
 
-Commands:
-  mcai init <dir> --mode ts|baseline                               Create an agent workspace
-  mcai compile <build.ts> [--export name]                          Compile TS build and check syntax only (no render or lint)
-  mcai build <file> [--export name] [--focus path] [--cutaway-y N] [--out dir]
-                                                                   Build (.ts|.litematic|.schem|.nbt|.mcfunction), render annotated.png, print slices & lint
-  mcai build-raw <file.mcfunction> [--out dir]                     Compile raw baseline commands + plain unannotated PNG
-  mcai inspect <file> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]
-                                                                   Zoom into a specific layer, cross-section, or component path
-  mcai render <build.ts|.nbt|.litematic|.schem> --eye x,y,z --look tx,ty,tz [--fov 72] [--out view.png]
-                                                                   First-person / eye-level perspective PNG render inside rooms or close-ups
-  mcai lint <build.ts|file.mcfunction> [--export name]             Run Minecraft block physics linter
-  mcai compare <fileA> <fileB> [--out comparison.png]              Side-by-side comparison PNG + scorecard
-  mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]
-                                                                   Interactive 3D browser viewer
-  mcai sim <start|stop|status|rcon|place|tick|scan|items> ...      Headless Minecraft test server & live physics verification
-  mcai bench [--out dir] [--arms list] [--tasks list] [--runner agy|claude] [--model id] [--timeout 15m]
-                                                                   Run parallel multi-arm benchmark & objective 26.4 scorer
-  mcai api                                                         Print the TypeScript SDK reference
-`);
-}
+class Input {
+  constructor(
+    readonly args: string[],
+    private readonly values: Record<string, unknown>,
+  ) {}
 
-function simUsage(): void {
-  console.log(`mcai sim - Headless Minecraft server & live physics verification
+  str(name: string): string | undefined {
+    return this.values[name] as string | undefined;
+  }
 
-Subcommands:
-  mcai sim start [--jar server.jar] [--port 25566] [--rcon-port 25575] [--vanilla] [--dir ~/.mcai/sim]
-  mcai sim stop [--dir ~/.mcai/sim]
-  mcai sim status [--dir ~/.mcai/sim]
-  mcai sim bot <spawn|kill> [--name mcai_bot] [--at x,y,z] [--gamemode creative] [--dir ~/.mcai/sim]
-  mcai sim rcon "<cmd1>" ["<cmd2>" ...] [--dir ~/.mcai/sim]
-  mcai sim place <build.ts|file.mcfunction> --at x,y,z [--export name] [--clear-pad 2] [--dir ~/.mcai/sim]
-  mcai sim tick <step N | rate R | sprint N | freeze | unfreeze | query> [--dir ~/.mcai/sim]
-  mcai sim scan --at x,y,z --size sx,sy,sz [--slices] [--render out.png] [--diff build.ts] [--dir ~/.mcai/sim]
-  mcai sim items --at x,y,z --size sx,sy,sz [--pad 4] [--dir ~/.mcai/sim]
-`);
-}
+  bool(name: string): boolean {
+    return this.values[name] === true;
+  }
 
-function getFlag(args: string[], name: string): string | undefined {
-  const idx = args.indexOf(name);
-  if (idx === -1 || idx + 1 >= args.length) return undefined;
-  return args[idx + 1];
-}
+  num(name: string): number | undefined {
+    const raw = this.str(name);
+    if (raw === undefined) return undefined;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) throw new UsageError(`Invalid --${name} "${raw}" (expected a number)`);
+    return n;
+  }
 
-function hasFlag(args: string[], name: string): boolean {
-  return args.includes(name);
-}
-
-const VALUE_FLAGS = new Set([
-  "--mode",
-  "--export",
-  "--focus",
-  "--cutaway-y",
-  "--out",
-  "--y",
-  "--slice-x",
-  "--slice-z",
-  "--port",
-  "--rcon-port",
-  "--jar",
-  "--dir",
-  "--at",
-  "--size",
-  "--clear-pad",
-  "--pad",
-  "--render",
-  "--diff",
-  "--arms",
-  "--tasks",
-  "--runner",
-  "--model",
-  "--timeout",
-  "--assets",
-  "--sprint-ticks",
-  "--random-tick-speed",
-  "--eye",
-  "--look",
-  "--fov",
-  "--width",
-  "--height",
-  "--name",
-  "--gamemode",
-  "--prompt",
-]);
-
-function positionalArgs(args: string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i].startsWith("--")) {
-      if (VALUE_FLAGS.has(args[i])) i++;
-      continue;
+  tuple(name: string): Pos3 | undefined {
+    const raw = this.str(name);
+    if (raw === undefined) return undefined;
+    const parts = raw.split(",").map((s) => Number(s.trim()));
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+      throw new UsageError(`Invalid --${name} "${raw}" (expected x,y,z)`);
     }
-    out.push(args[i]);
+    return [parts[0], parts[1], parts[2]];
+  }
+
+  requiredTuple(name: string): Pos3 {
+    const t = this.tuple(name);
+    if (!t) throw new UsageError(`Missing required --${name}`);
+    return t;
+  }
+}
+
+interface Command {
+  args?: string;
+  // Flag name to value hint. A null hint marks a boolean flag.
+  flags?: Record<string, string | null>;
+  required?: string[];
+  summary: string;
+  // Benchmark arms set these env vars to "1" to take tools away from the agent
+  disabledBy?: string[];
+  run?: (input: Input) => void | Promise<void>;
+  subcommands?: Record<string, Command>;
+}
+
+const BLIND = ["MCAI_BLIND"];
+
+function usageLine(prefix: string, cmd: Command): string {
+  const flags = Object.entries(cmd.flags ?? {}).map(([name, hint]) => {
+    const text = hint === null ? `--${name}` : `--${name} ${hint}`;
+    return cmd.required?.includes(name) ? text : `[${text}]`;
+  });
+  return [prefix, cmd.args, ...flags].filter(Boolean).join(" ");
+}
+
+function printHelp(prefix: string, cmd: Command): void {
+  console.log(`${prefix} - ${cmd.summary}\n`);
+  for (const [name, sub] of Object.entries(cmd.subcommands ?? {})) {
+    console.log(`  ${usageLine(`${prefix} ${name}`, sub)}`);
+    console.log(`      ${sub.summary}\n`);
+  }
+}
+
+function isHelp(arg: string): boolean {
+  return arg === "help" || arg === "--help" || arg === "-h";
+}
+
+// parseArgs rejects "--y -5" as ambiguous, so negative values are rewritten to "--y=-5"
+function joinNegativeValues(argv: string[], flags: Record<string, string | null>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const name = argv[i].startsWith("--") ? argv[i].slice(2) : "";
+    if (flags[name] && /^-\d/.test(argv[i + 1] ?? "")) {
+      out.push(`${argv[i]}=${argv[++i]}`);
+    } else {
+      out.push(argv[i]);
+    }
   }
   return out;
 }
 
-function parseTuple3(raw: string | undefined, flagName: string): [number, number, number] {
-  if (!raw) {
-    console.error(`Missing required flag ${flagName} x,y,z`);
+async function dispatch(prefix: string, cmd: Command, argv: string[]): Promise<void> {
+  const disabled = cmd.disabledBy?.find((name) => process.env[name] === "1");
+  if (disabled) {
+    console.error(`${prefix} is disabled in this environment (${disabled}=1).`);
     process.exit(1);
   }
-  const parts = raw.split(",").map((s) => Number(s.trim()));
-  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
-    console.error(`Invalid ${flagName} "${raw}" (expected x,y,z)`);
+
+  if (cmd.subcommands) {
+    const [subName, ...rest] = argv;
+    const sub = subName ? cmd.subcommands[subName] : undefined;
+    if (!sub) {
+      printHelp(prefix, cmd);
+      process.exit(subName && !isHelp(subName) ? 1 : 0);
+    }
+    return dispatch(`${prefix} ${subName}`, sub, rest);
+  }
+
+  const flags = cmd.flags ?? {};
+  const options: Record<string, { type: "string" | "boolean"; short?: string }> = {
+    help: { type: "boolean", short: "h" },
+  };
+  for (const [name, hint] of Object.entries(flags)) options[name] = { type: hint === null ? "boolean" : "string" };
+  const usage = usageLine(prefix, cmd);
+  try {
+    const { values, positionals } = parseArgs({
+      args: joinNegativeValues(argv, flags),
+      options,
+      allowPositionals: true,
+    });
+    if (values.help) {
+      console.log(`${usage}\n    ${cmd.summary}`);
+      return;
+    }
+    const requiredArgs = (cmd.args ?? "").replace(/\[[^\]]*\]/g, "").split("<").length - 1;
+    if (positionals.length < requiredArgs) throw new UsageError(`Missing ${cmd.args}`);
+    for (const name of cmd.required ?? []) {
+      if (values[name] === undefined) throw new UsageError(`Missing required --${name}`);
+    }
+    await cmd.run?.(new Input(positionals, values));
+  } catch (err) {
+    const isUsageError = err instanceof UsageError || String((err as { code?: unknown }).code).startsWith("ERR_PARSE_ARGS");
+    if (!isUsageError) throw err;
+    console.error(`${(err as Error).message}\nUsage: ${usage}`);
     process.exit(1);
   }
-  return [parts[0], parts[1], parts[2]];
 }
 
-function runInit(args: string[]): void {
-  const pos = positionalArgs(args);
-  const targetDir = pos[0];
-  const mode = (getFlag(args, "--mode") ?? "ts") as "ts" | "baseline";
-  if (!targetDir || (mode !== "ts" && mode !== "baseline")) {
-    console.error("Usage: mcai init <dir> --mode ts|baseline");
-    process.exit(1);
-  }
+const EXPORT = { export: "name" };
+const SIM_DIR = { dir: "~/.mcai/sim" };
+
+function outDirFor(input: Input, file: string): string {
+  const outDir = resolve(input.str("out") ?? join(dirname(file), "out"));
+  mkdirSync(outDir, { recursive: true });
+  return outDir;
+}
+
+function initWorkspace(targetDir: string, mode: string): void {
+  if (mode !== "ts" && mode !== "baseline") throw new UsageError(`Invalid --mode "${mode}" (expected ts or baseline)`);
   const absDir = resolve(targetDir);
   mkdirSync(absDir, { recursive: true });
 
@@ -285,22 +290,8 @@ Inspect \`out/plain.png\` after each render.
   }
 }
 
-function requireNotBlind(cmdName: string): void {
-  if (process.env.MCAI_BLIND === "1") {
-    console.error(`mcai ${cmdName} is disabled in blind mode (MCAI_BLIND=1).`);
-    process.exit(1);
-  }
-}
-
-async function runCompileOnly(args: string[]): Promise<void> {
-  const pos = positionalArgs(args);
-  const inputPath = pos[0];
-  if (!inputPath) {
-    console.error("Usage: mcai compile <build.ts> [--export name]");
-    process.exit(1);
-  }
-  const absIn = resolve(inputPath);
-  const loaded = await loadBuild(absIn, { exportName: getFlag(args, "--export") });
+async function compile(input: Input): Promise<void> {
+  const loaded = await loadBuild(resolve(input.args[0]), { exportName: input.str("export") });
   const bounds = loaded.grid.bounds();
   const sz = bounds
     ? `${bounds.maxX - bounds.minX + 1}x${bounds.maxY - bounds.minY + 1}x${bounds.maxZ - bounds.minZ + 1}`
@@ -313,23 +304,12 @@ async function runCompileOnly(args: string[]): Promise<void> {
   }
 }
 
-async function runBuild(args: string[]): Promise<void> {
-  requireNotBlind("build");
-  const pos = positionalArgs(args);
-  const inputPath = pos[0];
-  if (!inputPath) {
-    console.error("Usage: mcai build <build.ts> [--export name] [--focus path] [--cutaway-y N] [--out dir]");
-    process.exit(1);
-  }
-  const absIn = resolve(inputPath);
-  const exportName = getFlag(args, "--export");
-  const focus = getFlag(args, "--focus");
-  const cutawayStr = getFlag(args, "--cutaway-y");
-  const maxY = cutawayStr !== undefined ? Number(cutawayStr) : undefined;
-  const outDir = resolve(getFlag(args, "--out") ?? join(dirname(absIn), "out"));
-  mkdirSync(outDir, { recursive: true });
+async function build(input: Input): Promise<void> {
+  const absIn = resolve(input.args[0]);
+  const focus = input.str("focus");
+  const outDir = outDirFor(input, absIn);
 
-  const loaded = await loadBuild(absIn, { exportName, focus, maxY });
+  const loaded = await loadBuild(absIn, { exportName: input.str("export"), focus, maxY: input.num("cutaway-y") });
   const rendered = renderBuildSheet(loaded.grid, {
     annotated: true,
     title: loaded.label,
@@ -344,11 +324,8 @@ async function runBuild(args: string[]): Promise<void> {
   }
   const mcfuncPath = join(outDir, "build.mcfunction");
   writeFileSync(mcfuncPath, loaded.grid.toMcfunction());
-
   const nbtPath = join(outDir, "build.nbt");
-  const nbtOut = writeStructureNbt(loaded.grid);
-  writeFileSync(nbtPath, nbtOut.buffer);
-
+  writeFileSync(nbtPath, writeStructureNbt(loaded.grid).buffer);
   const litematicPath = join(outDir, "build.litematic");
   writeFileSync(litematicPath, writeLitematic(loaded.grid, { name: loaded.label }));
 
@@ -414,17 +391,9 @@ async function runBuild(args: string[]): Promise<void> {
   console.log(`Minecraft Exports: ${mcfuncPath} | ${nbtPath} | ${litematicPath}`);
 }
 
-function runBuildRaw(args: string[]): void {
-  requireNotBlind("build-raw");
-  const pos = positionalArgs(args);
-  const inputPath = pos[0];
-  if (!inputPath) {
-    console.error("Usage: mcai build-raw <file.mcfunction> [--out dir]");
-    process.exit(1);
-  }
-  const absIn = resolve(inputPath);
-  const outDir = resolve(getFlag(args, "--out") ?? join(dirname(absIn), "out"));
-  mkdirSync(outDir, { recursive: true });
+function buildRaw(input: Input): void {
+  const absIn = resolve(input.args[0]);
+  const outDir = outDirFor(input, absIn);
 
   const parsed = parseMcfunction(readFileSync(absIn, "utf8"));
   const rendered = renderBuildSheet(parsed.grid, { annotated: false });
@@ -444,49 +413,34 @@ function runBuildRaw(args: string[]): void {
   console.log(`Render: ${plainPath}`);
 }
 
-async function runInspect(args: string[]): Promise<void> {
-  requireNotBlind("inspect");
-  const pos = positionalArgs(args);
-  const inputPath = pos[0];
-  if (!inputPath) {
-    console.error(
-      "Usage: mcai inspect <build.ts> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]",
-    );
-    process.exit(1);
-  }
-  const absIn = resolve(inputPath);
-  const exportName = getFlag(args, "--export");
-  const focus = getFlag(args, "--focus");
-  const cutawayStr = getFlag(args, "--cutaway-y");
-  const maxY = cutawayStr !== undefined ? Number(cutawayStr) : undefined;
-  const loaded = await loadBuild(absIn, { exportName, focus, maxY });
+async function inspect(input: Input): Promise<void> {
+  const absIn = resolve(input.args[0]);
+  const focus = input.str("focus");
+  const loaded = await loadBuild(absIn, { exportName: input.str("export"), focus, maxY: input.num("cutaway-y") });
 
-  const yFlag = getFlag(args, "--y");
-  const xFlag = getFlag(args, "--slice-x");
-  const zFlag = getFlag(args, "--slice-z");
-
-  if (yFlag !== undefined) {
-    console.log(renderHorizontalSlice(loaded.grid, Number(yFlag)));
+  const y = input.num("y");
+  const sliceX = input.num("slice-x");
+  const sliceZ = input.num("slice-z");
+  if (y !== undefined) {
+    console.log(renderHorizontalSlice(loaded.grid, y));
     return;
   }
-  if (xFlag !== undefined) {
-    console.log(renderVerticalSliceX(loaded.grid, Number(xFlag)));
+  if (sliceX !== undefined) {
+    console.log(renderVerticalSliceX(loaded.grid, sliceX));
     return;
   }
-  if (zFlag !== undefined) {
-    console.log(renderVerticalSliceZ(loaded.grid, Number(zFlag)));
+  if (sliceZ !== undefined) {
+    console.log(renderVerticalSliceZ(loaded.grid, sliceZ));
     return;
   }
 
-  const outDir = resolve(getFlag(args, "--out") ?? join(dirname(absIn), "out"));
-  mkdirSync(outDir, { recursive: true });
   const rendered = renderBuildSheet(loaded.grid, {
     annotated: true,
     title: loaded.label,
     focusPrefix: focus,
     lint: loaded.lint,
   });
-  const focusImg = join(outDir, "focus.png");
+  const focusImg = join(outDirFor(input, absIn), "focus.png");
   writeFileSync(focusImg, rendered.sheetPng);
 
   console.log(`Inspect: ${loaded.label} (${loaded.grid.size} blocks)`);
@@ -494,15 +448,29 @@ async function runInspect(args: string[]): Promise<void> {
   console.log(`\nFocused Render: ${focusImg}`);
 }
 
-async function runLint(args: string[]): Promise<void> {
-  requireNotBlind("lint");
-  const pos = positionalArgs(args);
-  const inputPath = pos[0];
-  if (!inputPath) {
-    console.error("Usage: mcai lint <build.ts|file.mcfunction> [--export name]");
-    process.exit(1);
-  }
-  const loaded = await loadBuild(inputPath, { exportName: getFlag(args, "--export") });
+async function renderPerspective(input: Input): Promise<void> {
+  const fov = input.num("fov") ?? 72;
+  const width = input.num("width") ?? 960;
+  const height = input.num("height") ?? 600;
+  const outPath = resolve(input.str("out") ?? "view.png");
+
+  const loaded = await loadBuild(input.args[0], { exportName: input.str("export"), focus: input.str("focus") });
+  mkdirSync(dirname(outPath), { recursive: true });
+  const png = renderPerspectiveView(loaded.grid, {
+    eye: input.requiredTuple("eye"),
+    look: input.requiredTuple("look"),
+    fov,
+    width,
+    height,
+    title: loaded.label,
+    assetsDir: input.str("assets"),
+  });
+  writeFileSync(outPath, png);
+  console.log(`Rendered perspective view: ${outPath} (${width}x${height}, fov=${fov})`);
+}
+
+async function lint(input: Input): Promise<void> {
+  const loaded = await loadBuild(input.args[0], { exportName: input.str("export") });
   console.log(`Target: ${loaded.label} (${loaded.mode}, ${loaded.grid.size} blocks)`);
   if (loaded.errors.length > 0) {
     console.log("Errors:");
@@ -512,15 +480,10 @@ async function runLint(args: string[]): Promise<void> {
   process.exit(loaded.lint.ok ? 0 : 2);
 }
 
-async function runCompare(args: string[]): Promise<void> {
-  const pos = positionalArgs(args);
-  if (pos.length < 2) {
-    console.error("Usage: mcai compare <fileA> <fileB> [--out comparison.png]");
-    process.exit(1);
-  }
-  const a = await loadBuild(pos[0]);
-  const b = await loadBuild(pos[1]);
-  const outPath = resolve(getFlag(args, "--out") ?? "comparison.png");
+async function compare(input: Input): Promise<void> {
+  const a = await loadBuild(input.args[0]);
+  const b = await loadBuild(input.args[1]);
+  const outPath = resolve(input.str("out") ?? "comparison.png");
   mkdirSync(dirname(outPath), { recursive: true });
 
   const png = renderComparisonImage(
@@ -548,154 +511,104 @@ async function runCompare(args: string[]): Promise<void> {
   console.log(`\nComparison image: ${outPath}`);
 }
 
-async function runRenderPerspective(args: string[]): Promise<void> {
-  requireNotBlind("render");
-  const pos = positionalArgs(args);
-  const inputPath = pos[0];
-  if (!inputPath) {
-    console.error("Usage: mcai render <build.ts|.nbt|.litematic|.schem> --eye x,y,z --look tx,ty,tz [--fov 72] [--out view.png]");
-    process.exit(1);
-  }
-  const eye = parseTuple3(getFlag(args, "--eye"), "--eye");
-  const look = parseTuple3(getFlag(args, "--look"), "--look");
-  const fov = getFlag(args, "--fov") ? Number(getFlag(args, "--fov")) : 72;
-  const width = getFlag(args, "--width") ? Number(getFlag(args, "--width")) : 960;
-  const height = getFlag(args, "--height") ? Number(getFlag(args, "--height")) : 600;
-  const outPath = resolve(getFlag(args, "--out") ?? "view.png");
-
-  const loaded = await loadBuild(inputPath, {
-    exportName: getFlag(args, "--export"),
-    focus: getFlag(args, "--focus"),
-  });
-  mkdirSync(dirname(outPath), { recursive: true });
-  const png = renderPerspectiveView(loaded.grid, {
-    eye,
-    look,
-    fov,
-    width,
-    height,
-    title: loaded.label,
-    assetsDir: getFlag(args, "--assets"),
-  });
-  writeFileSync(outPath, png);
-  console.log(`Rendered perspective view: ${outPath} (${width}x${height}, fov=${fov})`);
-}
-
-function runView(args: string[]): void {
-  const pos = positionalArgs(args);
-  if (pos.length === 0) {
-    console.error("Usage: mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]");
-    process.exit(1);
-  }
-  const port = Number(getFlag(args, "--port") ?? "3456");
-  startViewer(pos.slice(0, 2), {
-    port,
-    exportName: getFlag(args, "--export"),
-    focus: getFlag(args, "--focus"),
-  });
-}
-
-async function runSim(args: string[]): Promise<void> {
-  requireNotBlind("sim");
-  if (process.env.MCAI_DISABLE_SIM === "1") {
-    console.error("mcai sim is disabled in this environment (MCAI_DISABLE_SIM=1).");
-    process.exit(1);
-  }
-  const sub = args[0];
-  const rest = args.slice(1);
-  const dir = getFlag(rest, "--dir") ?? DEFAULT_SIM_DIR;
-
-  switch (sub) {
-    case "start": {
-      const port = getFlag(rest, "--port") ? Number(getFlag(rest, "--port")) : undefined;
-      const rconPort = getFlag(rest, "--rcon-port") ? Number(getFlag(rest, "--rcon-port")) : undefined;
-      const jar = getFlag(rest, "--jar");
-      const carpet = hasFlag(rest, "--vanilla") ? false : hasFlag(rest, "--carpet") ? true : undefined;
-      const state = await simStart({ dir, jar, port, rconPort, carpet });
+const SIM_COMMANDS: Record<string, Command> = {
+  start: {
+    flags: { jar: "server.jar", port: "25566", "rcon-port": "25575", vanilla: null, carpet: null, ...SIM_DIR },
+    summary: "Start the headless server. Uses Fabric+Carpet when it is installed, unless --vanilla",
+    async run(input) {
+      const carpet = input.bool("vanilla") ? false : input.bool("carpet") ? true : undefined;
+      const state = await simStart({
+        dir: input.str("dir"),
+        jar: input.str("jar"),
+        port: input.num("port"),
+        rconPort: input.num("rcon-port"),
+        carpet,
+      });
       console.log(`Server running (pid ${state.pid}, ${state.carpet ? "Fabric+Carpet" : "Vanilla"})`);
       console.log(`  Minecraft: localhost:${state.port}`);
       console.log(`  RCON:      localhost:${state.rconPort}`);
       console.log(`  Dir:       ${state.dir}`);
-      break;
-    }
-    case "bot": {
-      const action = positionalArgs(rest)[0] as "spawn" | "kill" | undefined;
-      if (action !== "spawn" && action !== "kill") {
-        console.error("Usage: mcai sim bot <spawn|kill> [--name mcai_bot] [--at x,y,z] [--gamemode creative]");
-        process.exit(1);
-      }
-      const name = getFlag(rest, "--name") ?? "mcai_bot";
-      const at = getFlag(rest, "--at") ? parseTuple3(getFlag(rest, "--at"), "--at") : undefined;
-      const gamemode = (getFlag(rest, "--gamemode") ?? "creative") as "creative" | "survival" | "spectator";
-      const out = await simBot(action, { name, at, gamemode, dir });
-      console.log(out || `Bot ${name}: ${action} done.`);
-      break;
-    }
-    case "stop": {
-      const stopped = await simStop(dir);
+    },
+  },
+  stop: {
+    flags: SIM_DIR,
+    summary: "Stop the server",
+    async run(input) {
+      const stopped = await simStop(input.str("dir"));
       console.log(stopped ? "Server stopped." : "No running server found.");
-      break;
-    }
-    case "status": {
-      const st = await simStatus(dir);
+    },
+  },
+  status: {
+    flags: SIM_DIR,
+    summary: "Show whether the server is running, its players, and tick state",
+    async run(input) {
+      const st = await simStatus(input.str("dir"));
       if (!st.running || !st.state) {
         console.log("Server: STOPPED");
-      } else {
-        console.log(`Server: RUNNING (pid ${st.state.pid}, localhost:${st.state.port}, RCON ${st.state.rconPort})`);
-        if (st.list) console.log(`  ${st.list}`);
-        if (st.tick) console.log(`  ${st.tick}`);
+        return;
       }
-      break;
-    }
-    case "rcon": {
-      const cmds = positionalArgs(rest);
-      if (cmds.length === 0) {
-        console.error('Usage: mcai sim rcon "<cmd1>" ["<cmd2>" ...]');
-        process.exit(1);
-      }
-      const outs = await simRcon(cmds, dir);
-      for (const o of outs) {
+      console.log(`Server: RUNNING (pid ${st.state.pid}, localhost:${st.state.port}, RCON ${st.state.rconPort})`);
+      if (st.list) console.log(`  ${st.list}`);
+      if (st.tick) console.log(`  ${st.tick}`);
+    },
+  },
+  bot: {
+    args: "<spawn|kill>",
+    flags: { name: "mcai_bot", at: "x,y,z", gamemode: "creative", ...SIM_DIR },
+    summary: "Spawn or remove a Carpet fake player",
+    async run(input) {
+      const action = input.args[0];
+      if (action !== "spawn" && action !== "kill") throw new UsageError(`Invalid action "${action}"`);
+      const name = input.str("name") ?? "mcai_bot";
+      const gamemode = (input.str("gamemode") ?? "creative") as "creative" | "survival" | "spectator";
+      const out = await simBot(action, { name, at: input.tuple("at"), gamemode, dir: input.str("dir") });
+      console.log(out || `Bot ${name}: ${action} done.`);
+    },
+  },
+  rcon: {
+    args: '"<command>" ["<command>" ...]',
+    flags: SIM_DIR,
+    summary: "Run server commands over RCON",
+    async run(input) {
+      for (const o of await simRcon(input.args, input.str("dir"))) {
         if (o.trim()) console.log(o.trim());
       }
-      break;
-    }
-    case "place": {
-      const pos = positionalArgs(rest);
-      const file = pos[0];
-      if (!file) {
-        console.error("Usage: mcai sim place <build.ts|file.mcfunction> --at x,y,z [--export name]");
-        process.exit(1);
-      }
-      const at = parseTuple3(getFlag(rest, "--at"), "--at");
-      const clearPad = getFlag(rest, "--clear-pad") ? Number(getFlag(rest, "--clear-pad")) : 2;
-      const res = await simPlace(file, {
-        at,
-        exportName: getFlag(rest, "--export"),
-        clearPad,
-        dir,
+    },
+  },
+  place: {
+    args: "<file>",
+    flags: { at: "x,y,z", ...EXPORT, "clear-pad": "2", ...SIM_DIR },
+    required: ["at"],
+    summary: "Place a build in the world as an .nbt structure",
+    async run(input) {
+      const res = await simPlace(input.args[0], {
+        at: input.requiredTuple("at"),
+        exportName: input.str("export"),
+        clearPad: input.num("clear-pad") ?? 2,
+        dir: input.str("dir"),
       });
-      console.log(
-        `Placed ${res.label} via ${res.method}: ${res.blockCount} blocks, ${res.entityCount} entities`,
-      );
-      console.log(
-        `  World origin: (${res.worldOrigin.join(", ")})  Size: ${res.size.join("x")}`,
-      );
-      break;
-    }
-    case "tick": {
-      const parts = positionalArgs(rest);
-      if (parts.length === 0) {
-        console.error("Usage: mcai sim tick <step N | rate R | sprint N | freeze | unfreeze | query>");
-        process.exit(1);
+      console.log(`Placed ${res.label} via ${res.method}: ${res.blockCount} blocks, ${res.entityCount} entities`);
+      console.log(`  World origin: (${res.worldOrigin.join(", ")})  Size: ${res.size.join("x")}`);
+    },
+  },
+  tick: {
+    args: "<step N | rate R | sprint N | freeze | unfreeze | query>",
+    flags: SIM_DIR,
+    summary: "Control the game tick",
+    async run(input) {
+      for (const o of await simRcon([`tick ${input.args.join(" ")}`], input.str("dir"))) {
+        if (o.trim()) console.log(o.trim());
       }
-      const outs = await simRcon([`tick ${parts.join(" ")}`], dir);
-      for (const o of outs) if (o.trim()) console.log(o.trim());
-      break;
-    }
-    case "scan": {
-      const at = parseTuple3(getFlag(rest, "--at"), "--at");
-      const size = parseTuple3(getFlag(rest, "--size"), "--size");
-      const scanned = await simScan({ at, size, dir });
+    },
+  },
+  scan: {
+    flags: { at: "x,y,z", size: "sx,sy,sz", slices: null, render: "out.png", diff: "file", ...EXPORT, ...SIM_DIR },
+    required: ["at", "size"],
+    summary: "Read live blocks and entities back from the world, then optionally slice, render, or diff them",
+    async run(input) {
+      const at = input.requiredTuple("at");
+      const size = input.requiredTuple("size");
+      const scanned = await simScan({ at, size, dir: input.str("dir") });
       console.log(
         `Scanned (${at.join(",")}) size ${size.join("x")}: ${scanned.grid.size} non-air blocks, ${scanned.rawEntities.length} entities`,
       );
@@ -708,23 +621,20 @@ async function runSim(args: string[]): Promise<void> {
           console.log(`  ... +${scanned.rawEntities.length - 30} more`);
         }
       }
-      if (hasFlag(rest, "--slices")) {
+      if (input.bool("slices")) {
         console.log("\n" + renderKeySlices(scanned.grid));
       }
-      const renderOut = getFlag(rest, "--render");
+      const renderOut = input.str("render");
       if (renderOut) {
         const absOut = resolve(renderOut);
         mkdirSync(dirname(absOut), { recursive: true });
-        const rendered = renderBuildSheet(scanned.grid, {
-          annotated: true,
-          title: `LIVE SCAN (${at.join(",")})`,
-        });
+        const rendered = renderBuildSheet(scanned.grid, { annotated: true, title: `LIVE SCAN (${at.join(",")})` });
         writeFileSync(absOut, rendered.sheetPng);
         console.log(`Live Render: ${absOut}`);
       }
-      const diffFile = getFlag(rest, "--diff");
+      const diffFile = input.str("diff");
       if (diffFile) {
-        const expected = await loadBuild(diffFile, { exportName: getFlag(rest, "--export") });
+        const expected = await loadBuild(diffFile, { exportName: input.str("export") });
         const diffs = diffGrids(expected.grid, scanned.grid);
         if (diffs.length === 0) {
           console.log("Diff vs design: EXACT MATCH (0 differences)");
@@ -736,14 +646,19 @@ async function runSim(args: string[]): Promise<void> {
           if (diffs.length > 25) console.log(`  ... +${diffs.length - 25} more`);
         }
       }
-      break;
-    }
-    case "items": {
-      const at = parseTuple3(getFlag(rest, "--at"), "--at");
-      const size = parseTuple3(getFlag(rest, "--size"), "--size");
-      const pad = getFlag(rest, "--pad") ? Number(getFlag(rest, "--pad")) : 4;
-      const audit = await simItems({ at, size, pad, dir });
-
+    },
+  },
+  items: {
+    flags: { at: "x,y,z", size: "sx,sy,sz", pad: "4", ...SIM_DIR },
+    required: ["at", "size"],
+    summary: "Count items in containers, in entities, and loose inside or outside the build",
+    async run(input) {
+      const audit = await simItems({
+        at: input.requiredTuple("at"),
+        size: input.requiredTuple("size"),
+        pad: input.num("pad") ?? 4,
+        dir: input.str("dir"),
+      });
       const fmtCounts = (m: Record<string, number>) => {
         const entries = Object.entries(m);
         return entries.length === 0 ? "(none)" : entries.map(([k, v]) => `${k}=${v}`).join(", ");
@@ -761,101 +676,150 @@ async function runSim(args: string[]): Promise<void> {
           console.log(`  ${item.item} x${item.count} @ (${item.pos.join(", ")})`);
         }
       }
-      break;
-    }
-    default:
-      simUsage();
-      process.exit(sub ? 1 : 0);
-  }
-}
+    },
+  },
+};
 
-async function runBenchCmd(args: string[]): Promise<void> {
-  const outDir = resolve(getFlag(args, "--out") ?? join(process.cwd(), "bench_runs", `run_${Date.now()}`));
-  const armsRaw = getFlag(args, "--arms");
-  const tasksRaw = getFlag(args, "--tasks");
-  const arms = (armsRaw ? armsRaw.split(",").map((s) => s.trim()) : ALL_ARMS) as ArmId[];
-  const tasks = (tasksRaw ? tasksRaw.split(",").map((s) => s.trim()) : ALL_TASKS) as TaskId[];
-  const runner = (getFlag(args, "--runner") ?? "agy") as RunnerId;
-  const model =
-    getFlag(args, "--model") ?? (runner === "agy" ? "gemini-4-neon-high" : "claude-opus-5-5");
-  const noTimeLimit = hasFlag(args, "--no-time-limit");
-  const timeoutSec = parseDurationSeconds(getFlag(args, "--timeout") ?? (noTimeLimit ? "60m" : "15m"));
-  const customPrompt = getFlag(args, "--prompt");
-  const jar = getFlag(args, "--jar");
-  const assetsDir = getFlag(args, "--assets");
-  const sprintTicks = getFlag(args, "--sprint-ticks") ? Number(getFlag(args, "--sprint-ticks")) : undefined;
-  const randomTickSpeed = getFlag(args, "--random-tick-speed")
-    ? Number(getFlag(args, "--random-tick-speed"))
-    : undefined;
-
+async function bench(input: Input): Promise<void> {
+  const list = (raw: string | undefined) => raw?.split(",").map((s) => s.trim());
+  const arms = (list(input.str("arms")) ?? ALL_ARMS) as ArmId[];
+  const tasks = (list(input.str("tasks")) ?? ALL_TASKS) as TaskId[];
   for (const a of arms) {
-    if (!ALL_ARMS.includes(a)) {
-      console.error(`Unknown arm "${a}". Valid arms: ${ALL_ARMS.join(", ")}`);
-      process.exit(1);
-    }
+    if (!ALL_ARMS.includes(a)) throw new UsageError(`Unknown arm "${a}". Valid arms: ${ALL_ARMS.join(", ")}`);
   }
   for (const t of tasks) {
-    if (!ALL_TASKS.includes(t)) {
-      console.error(`Unknown task "${t}". Valid tasks: ${ALL_TASKS.join(", ")}`);
-      process.exit(1);
-    }
+    if (!ALL_TASKS.includes(t)) throw new UsageError(`Unknown task "${t}". Valid tasks: ${ALL_TASKS.join(", ")}`);
   }
+  const runner = (input.str("runner") ?? "agy") as RunnerId;
+  if (runner !== "agy" && runner !== "claude") throw new UsageError(`Unknown runner "${runner}"`);
+  const noTimeLimit = input.bool("no-time-limit");
 
   await runBenchmark({
-    outDir,
+    outDir: resolve(input.str("out") ?? join(process.cwd(), "bench_runs", `run_${Date.now()}`)),
     arms,
     tasks,
     runner,
-    model,
-    timeoutSec,
+    model: input.str("model") ?? (runner === "agy" ? "gemini-4-neon-high" : "claude-opus-5-5"),
+    timeoutSec: parseDurationSeconds(input.str("timeout") ?? (noTimeLimit ? "60m" : "15m")),
     noTimeLimit,
-    customPrompt,
-    jar,
-    assetsDir,
-    sprintTicks,
-    randomTickSpeed,
+    customPrompt: input.str("prompt"),
+    jar: input.str("jar"),
+    assetsDir: input.str("assets"),
+    sprintTicks: input.num("sprint-ticks"),
+    randomTickSpeed: input.num("random-tick-speed"),
   });
 }
 
-const [, , cmd, ...rest] = process.argv;
-switch (cmd) {
-  case "init":
-    runInit(rest);
-    break;
-  case "compile":
-    await runCompileOnly(rest);
-    break;
-  case "build":
-    await runBuild(rest);
-    break;
-  case "build-raw":
-    runBuildRaw(rest);
-    break;
-  case "inspect":
-    await runInspect(rest);
-    break;
-  case "render":
-    await runRenderPerspective(rest);
-    break;
-  case "lint":
-    await runLint(rest);
-    break;
-  case "compare":
-    await runCompare(rest);
-    break;
-  case "view":
-    runView(rest);
-    break;
-  case "sim":
-    await runSim(rest);
-    break;
-  case "bench":
-    await runBenchCmd(rest);
-    break;
-  case "api":
-    console.log(API_HELP);
-    break;
-  default:
-    usage();
-    process.exit(cmd ? 1 : 0);
-}
+const COMMANDS: Record<string, Command> = {
+  init: {
+    args: "<dir>",
+    flags: { mode: "ts|baseline" },
+    summary: "Create an agent workspace",
+    run: (input) => initWorkspace(input.args[0], input.str("mode") ?? "ts"),
+  },
+  compile: {
+    args: "<build.ts>",
+    flags: EXPORT,
+    summary: "Compile a TS build and report errors, without rendering or linting",
+    run: compile,
+  },
+  build: {
+    args: "<file>",
+    flags: { ...EXPORT, focus: "path", "cutaway-y": "N", out: "dir" },
+    summary:
+      "Render annotated.png, print the hierarchy, slices, and lint report, and export .mcfunction, .nbt, and .litematic. Accepts .ts, .litematic, .schem, .nbt, and .mcfunction",
+    disabledBy: BLIND,
+    run: build,
+  },
+  "build-raw": {
+    args: "<file.mcfunction>",
+    flags: { out: "dir" },
+    summary: "Render raw setblock and fill commands to an unannotated plain.png",
+    disabledBy: BLIND,
+    run: buildRaw,
+  },
+  inspect: {
+    args: "<file>",
+    flags: { ...EXPORT, focus: "path", y: "N", "slice-x": "N", "slice-z": "N", "cutaway-y": "N", out: "dir" },
+    summary: "Print one layer or cross-section, or render a single component",
+    disabledBy: BLIND,
+    run: inspect,
+  },
+  render: {
+    args: "<file>",
+    flags: {
+      eye: "x,y,z",
+      look: "x,y,z",
+      fov: "72",
+      width: "960",
+      height: "600",
+      ...EXPORT,
+      focus: "path",
+      assets: "dir",
+      out: "view.png",
+    },
+    required: ["eye", "look"],
+    summary: "Render a first-person perspective PNG from inside or near the build",
+    disabledBy: BLIND,
+    run: renderPerspective,
+  },
+  lint: {
+    args: "<file>",
+    flags: EXPORT,
+    summary: "Run the block physics and redstone linter",
+    disabledBy: BLIND,
+    run: lint,
+  },
+  compare: {
+    args: "<fileA> <fileB>",
+    flags: { out: "comparison.png" },
+    summary: "Render a side-by-side comparison PNG and print a scorecard",
+    run: compare,
+  },
+  view: {
+    args: "<fileA> [fileB]",
+    flags: { ...EXPORT, focus: "path", port: "3456" },
+    summary: "Open the interactive 3D browser viewer",
+    run: (input) => {
+      startViewer(input.args.slice(0, 2), {
+        port: input.num("port") ?? 3456,
+        exportName: input.str("export"),
+        focus: input.str("focus"),
+      });
+    },
+  },
+  sim: {
+    args: "<subcommand>",
+    summary: "Run and verify builds on a headless Minecraft server",
+    disabledBy: ["MCAI_BLIND", "MCAI_DISABLE_SIM"],
+    subcommands: SIM_COMMANDS,
+  },
+  bench: {
+    flags: {
+      out: "dir",
+      arms: "list",
+      tasks: "list",
+      runner: "agy|claude",
+      model: "id",
+      timeout: "15m",
+      "no-time-limit": null,
+      prompt: "text",
+      jar: "server.jar",
+      assets: "dir",
+      "sprint-ticks": "6000",
+      "random-tick-speed": "300",
+    },
+    summary: `Run every task and arm in parallel, then score each build on a clean server. Arms: ${ALL_ARMS.join(", ")}. Tasks: ${ALL_TASKS.join(", ")}`,
+    run: bench,
+  },
+  api: {
+    summary: "Print the TypeScript SDK reference",
+    run: () => console.log(API_HELP),
+  },
+};
+
+await dispatch(
+  "mcai",
+  { summary: "Composable TypeScript Minecraft builder, renderer, and live simulation CLI", subcommands: COMMANDS },
+  process.argv.slice(2),
+);
