@@ -14,7 +14,9 @@ import { DEFAULT_ASSETS_DIR } from "./mcmodels";
 import { writeStructureNbt } from "./nbt";
 import { renderBuildSheet } from "./renderer";
 import {
+  ensureFabricCarpet,
   resolveServerJar,
+  simBot,
   simItems,
   simPlace,
   simRcon,
@@ -25,11 +27,11 @@ import {
 } from "./sim";
 import { VoxelGrid, formatSnbt } from "./voxel";
 
-export type ArmId = "no-tools" | "litemapy" | "rcon-mcp" | "mcai-static" | "mcai-full";
+export type ArmId = "no-tools" | "litemapy" | "mcschematic" | "rcon-mcp" | "mcai-static" | "mcai-full";
 export type TaskId = "sugarcane" | "castle";
 export type RunnerId = "agy" | "claude";
 
-export const ALL_ARMS: ArmId[] = ["no-tools", "litemapy", "rcon-mcp", "mcai-static", "mcai-full"];
+export const ALL_ARMS: ArmId[] = ["no-tools", "litemapy", "mcschematic", "rcon-mcp", "mcai-static", "mcai-full"];
 export const ALL_TASKS: TaskId[] = ["sugarcane", "castle"];
 
 export interface BenchOptions {
@@ -64,10 +66,11 @@ export interface SugarcaneScore {
   blockCount: number;
   entityCount: number;
   size: [number, number, number];
-  fitsChunk16x16: boolean;
+  fits16x16x16: boolean;
   lintErrors: number;
   lintWarnings: number;
   harvestedTotal: number;
+  initialStored: number;
   inContainers: number;
   inEntities: number;
   looseInside: number;
@@ -127,20 +130,20 @@ function buildCleanPathWithoutMcai(): string {
 function buildTaskGoal(task: TaskId, timeoutMin: number): string {
   if (task === "sugarcane") {
     return [
-      `GOAL: Design and build the HIGHEST-OUTPUT fully automatic Minecraft Java 26.4 sugar cane farm that fits strictly inside a SINGLE 16x16 chunk (x: 0..15, z: 0..15, any height y >= 0).`,
+      `GOAL: Design and build the HIGHEST-OUTPUT fully automatic Minecraft Java 26.4 sugar cane farm that fits strictly inside a 16x16x16 cube (x: 0..15, y: 0..15, z: 0..15).`,
       `REQUIREMENTS:`,
-      `- Must fit strictly within 16x16 horizontally (width <= 16, depth <= 16).`,
-      `- Must be 100% self-running upon placement (auto-harvesting AND auto-collecting into chests/hoppers/hopper-minecarts, with no human button press required to start).`,
-      `- Maximize real sugar cane harvested into chests/hoppers/hopper-minecarts while minimizing lost/escaped items.`,
+      `- Must fit strictly within 16x16x16 in ALL THREE dimensions (width <= 16, height <= 16, depth <= 16). Anything exceeding 16 blocks tall fails the bounds check.`,
+      `- Must be 100% self-running upon placement with /place template ... strict (auto-harvesting AND auto-collecting into chests/hoppers/hopper-minecarts, with no human button press required to start).`,
+      `- Maximize sustained real-growth sugar cane harvested into chests/hoppers/hopper-minecarts while minimizing lost/escaped items.`,
       `- You have a HARD ${timeoutMin}-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at ${timeoutMin} minutes.`,
     ].join("\n");
   }
   return [
     `GOAL: Design and build a LARGE, INTRICATE Minecraft Java 26.4 castle with authentic, richly furnished rooms inside AND impressive fortifications outside.`,
     `REQUIREMENTS:`,
-    `- Exterior: curtain walls, crenellated battlements, corner towers, gatehouse with archway/portcullis or doors, courtyard, banners/lanterns.`,
+    `- Exterior: curtain walls, crenellated battlements, corner towers (round or polygonal towers welcome), gatehouse with archway/portcullis or double doors, courtyard, banners/lanterns.`,
     `- Interior: multiple distinct, furnished, connected rooms matching a real castle (great hall, throne room, kitchen/pantry, armory, guard barracks, library, dungeon/cells, connected staircases and corridors).`,
-    `- Clean geometry: no floating blocks, valid door halves and walkable doorways, properly oriented stairs and furnishings.`,
+    `- Clean details at player eye level: properly framed doors with outer hinges (no backwards double doors), walkable staircases with clear headroom, furniture facing into rooms (not into walls), supported torches/lanterns/banners, no floating blocks.`,
     `- You have a HARD ${timeoutMin}-minute time limit. Keep your best working build written to the required output file as you iterate so you are scored cleanly if cut off at ${timeoutMin} minutes.`,
   ].join("\n");
 }
@@ -153,7 +156,7 @@ function buildArmInstructions(
 ): string {
   const outputHint =
     task === "sugarcane"
-      ? `Coordinates should start at x=0..15, z=0..15, y>=0.`
+      ? `Coordinates must stay strictly inside x=0..15, y=0..15, z=0..15.`
       : `Coordinates should start at x>=0, y>=0, z>=0.`;
 
   switch (arm) {
@@ -176,36 +179,47 @@ function buildArmInstructions(
         `- ${outputHint}`,
       ].join("\n");
 
+    case "mcschematic":
+      return [
+        `ENVIRONMENT (External Python Schematic Tool: mcschematic):`,
+        `- Work ONLY inside ${workDir}. Do NOT use mcai or a Minecraft server.`,
+        `- A Python virtual environment with \`mcschematic\` preinstalled is ready at \`${join(workDir, ".venv/bin/python")}\`.`,
+        `- Use \`mcschematic\` (\`MCSchematic\`, \`setBlock\`, \`save\`) to construct your build and save it as \`${join(workDir, "result.schem")}\` (note: \`schem.save("${workDir}", "result", Version.JE_1_20_1)\` or latest supported Version enum writes \`result.schem\`).`,
+        `- If your build includes entities like hopper minecarts, write relative \`summon ~x ~y ~z ...\` commands to \`${join(workDir, "entities.mcfunction")}\`.`,
+        `- ${outputHint}`,
+      ].join("\n");
+
     case "rcon-mcp":
       return [
         `ENVIRONMENT (External Tool: Minecraft RCON MCP Server):`,
         `- Work ONLY inside ${workDir}. Do NOT use mcai.`,
-        `- A live headless Minecraft Java 26.4 server is ALREADY RUNNING for you on localhost:${opts.mcPort} (RCON port ${opts.rconPort}), exposed via the \`minecraft-rcon\` MCP server tools (\`run_command\`, \`run_batch\`, \`setblock\`, \`fill\`).`,
-        `- Build directly in the live world inside origin (48, -60, 16) — i.e., local (0, 0, 0) corresponds to world (48, -60, 16). ${task === "sugarcane" ? "Stay strictly inside x=48..63, z=16..31!" : "Stay inside x=48..111, z=16..79."}`,
-        `- You can test live redstone/ticks using MCP \`run_command\` (e.g., \`tick sprint\`, \`tick step\`, \`gamerule randomTickSpeed 300\`).`,
+        `- A live headless Minecraft Java 26.4 Fabric+Carpet server is ALREADY RUNNING for you on localhost:${opts.mcPort} (RCON port ${opts.rconPort}), exposed via the \`minecraft-rcon\` MCP server tools (\`run_command\`, \`run_batch\`, \`setblock\`, \`fill\`).`,
+        `- Build directly in the live world inside origin (48, -60, 16) — i.e., local (0, 0, 0) corresponds to world (48, -60, 16). ${task === "sugarcane" ? "Stay strictly inside x=48..63, y=-60..-45, z=16..31!" : "Stay inside x=48..111, z=16..79."}`,
+        `- You can test live redstone and real random ticks using MCP \`run_command\`: spawn a Carpet fake player (\`player bot spawn at 56 -40 24 facing 0 0 in minecraft:overworld in creative\`), set \`gamerule random_tick_speed 300\` (26.4 uses snake_case gamerules), and run \`tick sprint 2000\`.`,
         `- Also save a reproducible copy of your relative commands (\`~x ~y ~z\`) to \`${join(workDir, "result.mcfunction")}\` as you iterate.`,
       ].join("\n");
 
     case "mcai-static":
       return [
-        `ENVIRONMENT (mcai Static: TypeScript SDK + Real-Model Renderer + Linter, no live server):`,
+        `ENVIRONMENT (mcai Static: TypeScript SDK + Fast Culled Renderer + Eye-Level Camera + Linter, no live server):`,
         `- Work ONLY inside ${workDir}. Live simulation (\`mcai sim\`) is disabled in this arm.`,
-        `- Run \`bun run ${CLI_PATH} api\` first to see the TypeScript SDK.`,
+        `- Run \`bun run ${CLI_PATH} api\` first to see the TypeScript SDK (includes \`doubleDoor\`, \`cylinder\`, \`cone\`, \`sphere\`, \`arch\`, \`scatter\`).`,
         `- Write your build in \`${join(workDir, "build.ts")}\` importing \`{ part }\` from \`${SDK_PATH}\`.`,
         `- Compile, render, and lint frequently with: \`bun run ${CLI_PATH} build build.ts --out out\``,
-        `- Visually inspect \`out/annotated.png\` (and use \`inspect --focus <path> --cutaway-y <Y>\` for interior rooms or sub-circuits), check 2D slices and lint errors, and iterate until clean.`,
+        `- Visually inspect \`out/annotated.png\`, zoom with \`inspect --focus <path> --cutaway-y <Y>\`, AND check eye-level room/doorway interiors in <0.2s with \`bun run ${CLI_PATH} render build.ts --eye x,y,z --look tx,ty,tz --out out/eye.png\`.`,
+        `- Fix all lint errors and door/interior warnings before finishing.`,
         `- ${outputHint}`,
       ].join("\n");
 
     case "mcai-full":
       return [
-        `ENVIRONMENT (mcai Full: TypeScript SDK + Real-Model Renderer + Linter + Live Headless Minecraft 26.4 Sim):`,
+        `ENVIRONMENT (mcai Full: TypeScript SDK + Fast Culled Renderer + Eye-Level Camera + Linter + Live Headless Minecraft 26.4 Fabric+Carpet Sim):`,
         `- Work ONLY inside ${workDir}.`,
-        `- Run \`bun run ${CLI_PATH} api\` first to see the SDK, and \`bun run ${CLI_PATH} sim\` to see simulation commands.`,
+        `- Run \`bun run ${CLI_PATH} api\` first to see the SDK (\`doubleDoor\`, \`cylinder\`, \`cone\`, \`sphere\`, \`arch\`, \`scatter\`), and \`bun run ${CLI_PATH} sim\` for simulation commands.`,
         `- Write your build in \`${join(workDir, "build.ts")}\` importing \`{ part }\` from \`${SDK_PATH}\`.`,
         `- Compile, render, and lint with: \`bun run ${CLI_PATH} build build.ts --out out\``,
-        `- Visually inspect \`out/annotated.png\` and zoom with \`inspect --focus <path> --cutaway-y <Y>\`.`,
-        `- Test live physics in Minecraft 26.4 using \`bun run ${CLI_PATH} sim start\`, \`sim place build.ts --at 48,-60,16\`, \`sim tick\`, \`sim scan --diff build.ts --render out/live.png\`, and \`sim items\`. (Your dedicated server dir and ports are preconfigured in env vars — no need to pass --port or --dir.)`,
+        `- Visually inspect \`out/annotated.png\`, zoom with \`inspect --focus <path> --cutaway-y <Y>\`, AND check eye-level interiors/doorways in <0.2s with \`bun run ${CLI_PATH} render build.ts --eye x,y,z --look tx,ty,tz --out out/eye.png\`.`,
+        `- Test live physics and real random-tick growth in Minecraft 26.4 using \`bun run ${CLI_PATH} sim start\`, \`sim place build.ts --at 48,-60,16\`, \`sim bot spawn --at 56,-40,24\`, \`sim rcon "gamerule random_tick_speed 300"\`, \`sim tick sprint 2000\`, \`sim scan --diff build.ts --render out/live.png\`, and \`sim items\`. (Note: 26.4 uses snake_case gamerules like \`random_tick_speed\`. Your dedicated server dir and ports are preconfigured in env vars.)`,
         `- Stop the sim server before finishing (or it will be stopped automatically at cutoff).`,
         `- ${outputHint}`,
       ].join("\n");
@@ -330,19 +344,19 @@ export function parseStreamTranscript(ndjsonPath: string, timedOut: boolean, wal
   };
 }
 
-async function setupLitemapyVenv(workDir: string): Promise<void> {
+async function setupPythonVenv(workDir: string, pkg: string): Promise<void> {
   const venvDir = join(workDir, ".venv");
   if (existsSync(join(venvDir, "bin", "python"))) return;
   const p1 = Bun.spawn(["uv", "venv", venvDir], { stdout: "pipe", stderr: "pipe" });
   if ((await p1.exited) !== 0) {
     throw new Error(`uv venv failed: ${await new Response(p1.stderr).text()}`);
   }
-  const p2 = Bun.spawn(["uv", "pip", "install", "--python", join(venvDir, "bin", "python"), "litemapy"], {
+  const p2 = Bun.spawn(["uv", "pip", "install", "--python", join(venvDir, "bin", "python"), pkg], {
     stdout: "pipe",
     stderr: "pipe",
   });
   if ((await p2.exited) !== 0) {
-    throw new Error(`uv pip install litemapy failed: ${await new Response(p2.stderr).text()}`);
+    throw new Error(`uv pip install ${pkg} failed: ${await new Response(p2.stderr).text()}`);
   }
 }
 
@@ -400,13 +414,15 @@ async function runSingleArm(
 
   // Pre-arm setup (outside the agent's 15-minute clock)
   if (arm === "litemapy") {
-    await setupLitemapyVenv(workDir);
+    await setupPythonVenv(workDir, "litemapy");
+  } else if (arm === "mcschematic") {
+    await setupPythonVenv(workDir, "mcschematic");
   }
 
   let claudeMcpPath = "";
   if (arm === "rcon-mcp") {
-    await simStart({ dir: simDir, jar: jarPath, port: mcPort, rconPort, password });
-    await simRcon(["forceload add 32 0 111 79"], simDir);
+    await simStart({ dir: simDir, jar: jarPath, port: mcPort, rconPort, password, carpet: true });
+    await simRcon(["forceload add 32 0 111 79", "gamerule advance_time true"], simDir);
     claudeMcpPath = setupRconMcpWorkspace(workDir, rconPort, password, opts.runner);
   }
 
@@ -522,7 +538,7 @@ async function runSingleArm(
   let capturedRconGrid: VoxelGrid | undefined;
   if (arm === "rcon-mcp") {
     try {
-      const scanSize: [number, number, number] = task === "sugarcane" ? [16, 48, 16] : [48, 48, 48];
+      const scanSize: [number, number, number] = task === "sugarcane" ? [16, 16, 16] : [64, 64, 64];
       const scanned = await simScan({ at: [48, -60, 16], size: scanSize, dir: simDir });
       if (scanned.grid.size > 0) {
         capturedRconGrid = scanned.grid;
@@ -560,18 +576,20 @@ function findArmArtifact(workDir: string, arm: ArmId): string | null {
       ? ["build.ts", "out/build.nbt", "out/build.mcfunction", "result.nbt", "result.mcfunction"]
       : arm === "litemapy"
         ? ["result.litematic", "result.nbt", "result.mcfunction"]
-        : arm === "rcon-mcp"
-          ? ["result.mcfunction", "result.nbt", "rcon_snapshot.nbt"]
-          : ["result.mcfunction", "result.nbt", "result.litematic"];
+        : arm === "mcschematic"
+          ? ["result.schem", "result.nbt", "result.mcfunction"]
+          : arm === "rcon-mcp"
+            ? ["result.mcfunction", "result.nbt", "rcon_snapshot.nbt"]
+            : ["result.mcfunction", "result.nbt", "result.litematic", "result.schem"];
 
   for (const rel of candidates) {
     const p = join(workDir, rel);
     if (existsSync(p)) return p;
   }
-  // Fallback: scan top-level files for any .ts / .litematic / .nbt / .mcfunction
+  // Fallback: scan top-level files for any .litematic / .schem / .nbt / .mcfunction
   if (existsSync(workDir)) {
     for (const f of readdirSync(workDir)) {
-      if (/\.(litematic|nbt|mcfunction)$/.test(f) && !f.startsWith("entities.")) {
+      if (/\.(litematic|schem|nbt|mcfunction)$/.test(f) && !f.startsWith("entities.")) {
         return join(workDir, f);
       }
     }
@@ -591,10 +609,11 @@ async function scoreSugarcaneArm(
       blockCount: 0,
       entityCount: 0,
       size: [0, 0, 0],
-      fitsChunk16x16: false,
+      fits16x16x16: false,
       lintErrors: 0,
       lintWarnings: 0,
       harvestedTotal: 0,
+      initialStored: 0,
       inContainers: 0,
       inEntities: 0,
       looseInside: 0,
@@ -611,12 +630,14 @@ async function scoreSugarcaneArm(
     const sx = b.maxX - b.minX + 1;
     const sy = b.maxY - b.minY + 1;
     const sz = b.maxZ - b.minZ + 1;
-    const fits = sx <= 16 && sz <= 16;
+    const fits = sx <= 16 && sy <= 16 && sz <= 16;
 
-    // Clear full world column height before placing so tall towers from previous arms never remain
+    // Clear scoring volume before placing so previous arms never contaminate
     await simRcon(
       [
         "forceload add 32 0 79 47",
+        "gamerule random_tick_speed 3",
+        "gamerule advance_time true",
         "fill 42 -60 10 69 40 37 minecraft:air",
         "fill 42 41 10 69 140 37 minecraft:air",
         "fill 42 141 10 69 240 37 minecraft:air",
@@ -628,7 +649,7 @@ async function scoreSugarcaneArm(
     // Place onto clean scoring chunk (48, -60, 16)
     await simPlace(artifact, { at: [48, -60, 16], clearPad: 4, dir: scoreSimDir });
 
-    // Optional separate entities.mcfunction (e.g. from litemapy arm)
+    // Optional separate entities.mcfunction (e.g. from litemapy / mcschematic arm)
     const entFile = join(res.workDir, "entities.mcfunction");
     if (existsSync(entFile)) {
       const lines = readFileSync(entFile, "utf8")
@@ -643,28 +664,42 @@ async function scoreSugarcaneArm(
       }
     }
 
+    // Spawn Carpet fake player in Creative mode within random-tick range (<128 blocks)
+    await simBot("spawn", { name: "mcai_bot", at: [56.5, -36, 24.5], gamemode: "creative", dir: scoreSimDir });
+
+    // Brief settle so any initial placement quirks drain before measuring sustained growth
+    await simRcon(["tick step 40", "kill @e[type=item]"], scoreSimDir);
+    await Bun.sleep(400);
+    const beforeAudit = await simItems({
+      at: [48, -60, 16],
+      size: [sx, Math.min(375, sy), sz],
+      pad: 4,
+      dir: scoreSimDir,
+    });
+    const initialStored = (beforeAudit.inContainers.sugar_cane ?? 0) + (beforeAudit.inEntities.sugar_cane ?? 0);
+
     const rts = opts.randomTickSpeed ?? 300;
-    const sprintTicks = opts.sprintTicks ?? 12000;
+    const sprintTicks = opts.sprintTicks ?? 6000;
     await simRcon(
       [
         "forceload add 32 0 79 47",
         "kill @e[type=item]",
-        `gamerule randomTickSpeed ${rts}`,
+        `gamerule random_tick_speed ${rts}`,
         `tick sprint ${sprintTicks}`,
       ],
       scoreSimDir,
     );
 
     // Wait for /tick sprint to complete
-    const sprintDeadline = Date.now() + 90000;
+    const sprintDeadline = Date.now() + 120000;
     while (Date.now() < sprintDeadline) {
       await Bun.sleep(600);
       const st = await simStatus(scoreSimDir);
       if (st.tick && !st.tick.toLowerCase().includes("sprinting")) break;
     }
 
-    await simRcon(["gamerule randomTickSpeed 3"], scoreSimDir);
-    await Bun.sleep(400);
+    await simRcon(["tick sprint stop", "gamerule random_tick_speed 3"], scoreSimDir);
+    await Bun.sleep(600);
 
     const audit = await simItems({
       at: [48, -60, 16],
@@ -675,7 +710,8 @@ async function scoreSugarcaneArm(
 
     const inContainers = audit.inContainers.sugar_cane ?? 0;
     const inEntities = audit.inEntities.sugar_cane ?? 0;
-    const harvestedTotal = inContainers + inEntities;
+    const totalStored = inContainers + inEntities;
+    const harvestedTotal = Math.max(0, totalStored - initialStored);
     const looseInside = audit.looseInside
       .filter((x) => x.item === "sugar_cane")
       .reduce((s, x) => s + x.count, 0);
@@ -694,7 +730,7 @@ async function scoreSugarcaneArm(
     const renderPath = join(res.workDir, "scored_live.png");
     const rendered = renderBuildSheet(liveScan.grid, {
       annotated: true,
-      title: `SUGARCANE: ${res.arm.toUpperCase()} (${harvestedTotal} CANE)`,
+      title: `SUGARCANE: ${res.arm.toUpperCase()} (+${harvestedTotal} CANE)`,
       lint: loaded.lint,
       assetsDir: opts.assetsDir,
     });
@@ -705,10 +741,11 @@ async function scoreSugarcaneArm(
       blockCount: loaded.grid.size,
       entityCount: loaded.grid.entities.length,
       size: [sx, sy, sz],
-      fitsChunk16x16: fits,
+      fits16x16x16: fits,
       lintErrors: loaded.lint.errorCount,
       lintWarnings: loaded.lint.warningCount,
       harvestedTotal,
+      initialStored,
       inContainers,
       inEntities,
       looseInside,
@@ -722,10 +759,11 @@ async function scoreSugarcaneArm(
       blockCount: 0,
       entityCount: 0,
       size: [0, 0, 0],
-      fitsChunk16x16: false,
+      fits16x16x16: false,
       lintErrors: 0,
       lintWarnings: 0,
       harvestedTotal: 0,
+      initialStored: 0,
       inContainers: 0,
       inEntities: 0,
       looseInside: 0,
@@ -823,16 +861,16 @@ function formatReportMarkdown(results: ArmResult[], opts: BenchOptions): string 
 
   const sugarResults = results.filter((r) => r.task === "sugarcane");
   if (sugarResults.length > 0) {
-    lines.push(`## Task 1: Single-Chunk Auto Sugar Cane Farm`);
+    lines.push(`## Task 1: 16x16x16 Auto Sugar Cane Farm (Real-Growth Random Ticks)`);
     lines.push(``);
     lines.push(
-      `| Arm | Harvested | Eff % | 16x16 | Blocks | Lint Err | Time (s) | Turns | Tokens | Status |`,
+      `| Arm | Harvested | Eff % | 16x16x16 | Size | Blocks | Lint Err | Time (s) | Turns | Tokens | Status |`,
     );
-    lines.push(`| --- | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | --- |`);
+    lines.push(`| --- | ---: | ---: | :---: | --- | ---: | ---: | ---: | ---: | ---: | --- |`);
     for (const r of sugarResults) {
       const s = r.sugarcane;
       lines.push(
-        `| ${r.arm} | ${s?.harvestedTotal ?? 0} | ${s?.efficiencyPct ?? 0}% | ${s?.fitsChunk16x16 ? "YES" : "NO"} | ${s?.blockCount ?? 0} | ${s?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.numTurns} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${s?.error ? ` (${s.error})` : ""} |`,
+        `| ${r.arm} | ${s?.harvestedTotal ?? 0} | ${s?.efficiencyPct ?? 0}% | ${s?.fits16x16x16 ? "YES" : "NO"} | ${s ? s.size.join("x") : "-"} | ${s?.blockCount ?? 0} | ${s?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.numTurns} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${s?.error ? ` (${s.error})` : ""} |`,
       );
     }
     lines.push(``);
@@ -878,6 +916,8 @@ export async function runBenchmark(opts: BenchOptions): Promise<{
   const outDir = resolve(opts.outDir);
   mkdirSync(outDir, { recursive: true });
   const jarPath = resolveServerJar(opts.jar);
+  // Pre-warm Fabric 26.4 + Carpet cache once before parallel arms launch
+  await ensureFabricCarpet();
 
   const jobs: { task: TaskId; arm: ArmId; slotIdx: number }[] = [];
   let slot = 0;
@@ -897,18 +937,18 @@ export async function runBenchmark(opts: BenchOptions): Promise<{
   );
   const results = finished.map((f) => f.result);
 
-  // Score sugarcane arms sequentially on one fresh 26.4 scoring server for identical CPU/tick speed
+  // Score sugarcane arms sequentially on one fresh 26.4 Fabric+Carpet scoring server
   const sugarArms = results.filter((r) => r.task === "sugarcane");
   if (sugarArms.length > 0) {
     const scoreSimDir = join(outDir, "_scorer_server");
-    console.log(`\nScoring ${sugarArms.length} sugar cane farm(s) on fresh Minecraft 26.4 server...`);
-    await simStart({ dir: scoreSimDir, jar: jarPath, port: 25690, rconPort: 25790, password: "mcai" });
+    console.log(`\nScoring ${sugarArms.length} sugar cane farm(s) on fresh Minecraft 26.4 Fabric+Carpet server...`);
+    await simStart({ dir: scoreSimDir, jar: jarPath, port: 25690, rconPort: 25790, password: "mcai", carpet: true });
     try {
       for (const r of sugarArms) {
         console.log(`  Scoring sugarcane/${r.arm}...`);
         r.sugarcane = await scoreSugarcaneArm(r, scoreSimDir, opts);
         console.log(
-          `    -> harvested=${r.sugarcane.harvestedTotal}, eff=${r.sugarcane.efficiencyPct}%, 16x16=${r.sugarcane.fitsChunk16x16}`,
+          `    -> harvested=+${r.sugarcane.harvestedTotal}, eff=${r.sugarcane.efficiencyPct}%, 16x16x16=${r.sugarcane.fits16x16x16} (${r.sugarcane.size.join("x")})`,
         );
       }
     } finally {

@@ -4,6 +4,7 @@ import type { LintReport } from "./linter";
 import {
   DEFAULT_ASSETS_DIR,
   MinecraftModelResolver,
+  type ResolvedModel,
   type ResolvedQuad,
   type Vec3Tuple,
 } from "./mcmodels";
@@ -25,9 +26,124 @@ export interface RenderOptions {
   assetsDir?: string;
 }
 
+export interface PerspectiveRenderOptions {
+  eye: [number, number, number];
+  look: [number, number, number];
+  fov?: number;
+  width?: number;
+  height?: number;
+  title?: string;
+  assetsDir?: string;
+}
+
 export interface RenderedPack {
   sheetPng: Buffer;
   views: Record<string, Buffer>;
+}
+
+interface SurfaceEntry {
+  x: number;
+  y: number;
+  z: number;
+  block: BlockSpec;
+  model: ResolvedModel;
+  cullMask: number;
+  hasAbove: boolean;
+}
+
+interface RenderScene {
+  bounds: BoundingBox;
+  surface: SurfaceEntry[];
+}
+
+const CULL_OFFSETS: ReadonlyArray<[number, number, number]> = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+];
+
+function buildRenderScene(grid: VoxelGrid, resolver: MinecraftModelResolver): RenderScene {
+  const bounds = grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  const sx = bounds.maxX - bounds.minX + 1;
+  const sy = bounds.maxY - bounds.minY + 1;
+  const sz = bounds.maxZ - bounds.minZ + 1;
+  const totalVol = sx * sy * sz;
+
+  const useDense = totalVol <= 16_000_000;
+  const opaque = useDense ? new Uint8Array(totalVol) : null;
+  const present = useDense ? new Uint8Array(totalVol) : null;
+  const opaqueSet = useDense ? null : new Set<string>();
+  const translucentIds = new Map<string, string>();
+
+  const raw: Array<{ x: number; y: number; z: number; block: BlockSpec; model: ResolvedModel }> = [];
+  for (const item of grid.entries()) {
+    const model = resolver.resolve(item.block);
+    raw.push({ x: item.x, y: item.y, z: item.z, block: item.block, model });
+    if (useDense && opaque && present) {
+      const idx = (item.y - bounds.minY) * sx * sz + (item.z - bounds.minZ) * sx + (item.x - bounds.minX);
+      present[idx] = 1;
+      if (model.fullOpaque) opaque[idx] = 1;
+    } else if (opaqueSet && model.fullOpaque) {
+      opaqueSet.add(`${item.x},${item.y},${item.z}`);
+    }
+    if (item.block.id === "water" || item.block.id.includes("glass")) {
+      translucentIds.set(`${item.x},${item.y},${item.z}`, item.block.id);
+    }
+  }
+
+  const isOpaqueAt = (x: number, y: number, z: number): boolean => {
+    if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY || z < bounds.minZ || z > bounds.maxZ) {
+      return false;
+    }
+    if (useDense && opaque) {
+      return opaque[(y - bounds.minY) * sx * sz + (z - bounds.minZ) * sx + (x - bounds.minX)] === 1;
+    }
+    return opaqueSet!.has(`${x},${y},${z}`);
+  };
+
+  const hasAt = (x: number, y: number, z: number): boolean => {
+    if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY || z < bounds.minZ || z > bounds.maxZ) {
+      return false;
+    }
+    if (useDense && present) {
+      return present[(y - bounds.minY) * sx * sz + (z - bounds.minZ) * sx + (x - bounds.minX)] === 1;
+    }
+    return grid.has(x, y, z);
+  };
+
+  const surface: SurfaceEntry[] = [];
+  for (const item of raw) {
+    const isSameCullable = item.block.id === "water" || item.block.id.includes("glass");
+    let cullMask = 0;
+    for (let d = 0; d < 6; d++) {
+      const [dx, dy, dz] = CULL_OFFSETS[d];
+      const nx = item.x + dx;
+      const ny = item.y + dy;
+      const nz = item.z + dz;
+      if (isOpaqueAt(nx, ny, nz)) {
+        cullMask |= 1 << d;
+      } else if (isSameCullable && translucentIds.get(`${nx},${ny},${nz}`) === item.block.id) {
+        cullMask |= 1 << d;
+      }
+    }
+    if (cullMask === 0b111111 && (item.model.fullOpaque || isSameCullable)) {
+      continue;
+    }
+    surface.push({
+      x: item.x,
+      y: item.y,
+      z: item.z,
+      block: item.block,
+      model: item.model,
+      cullMask,
+      hasAbove: hasAt(item.x, item.y + 1, item.z),
+    });
+  }
+
+  return { bounds, surface };
 }
 
 interface ScreenAnchor {
@@ -241,8 +357,7 @@ function drawDirectionGlyphOnTopCell(
 }
 
 function collectQuads(
-  grid: VoxelGrid,
-  resolver: MinecraftModelResolver,
+  scene: RenderScene,
   atlas: TextureAtlas,
   project: (wx: number, wy: number, wz: number) => [number, number, number],
   viewDir: Vec3Tuple,
@@ -252,12 +367,13 @@ function collectQuads(
   const opaque: PreparedQuad[] = [];
   const translucent: PreparedQuad[] = [];
 
-  for (const item of grid.entries()) {
-    const model = resolver.resolve(item.block);
+  for (const item of scene.surface) {
     const label = topSegment(item.block.path, focusPrefix);
-    const hasAbove = grid.has(item.x, item.y + 1, item.z);
+    const cullMask = item.cullMask;
 
-    for (const q of model.quads) {
+    for (const q of item.model.quads) {
+      if (q.cullDir !== undefined && (cullMask & (1 << q.cullDir)) !== 0) continue;
+
       const dot =
         q.normal[0] * viewDir[0] + q.normal[1] * viewDir[1] + q.normal[2] * viewDir[2];
       if (!q.doubleSided && dot <= 0.001) continue;
@@ -268,7 +384,7 @@ function collectQuads(
       const p3 = project(item.x + q.v[3][0], item.y + q.v[3][1], item.z + q.v[3][2]);
 
       const avgZ = (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25;
-      const ao = hasAbove && Math.abs(q.normal[1]) < 0.5 ? 0.93 : 1.0;
+      const ao = item.hasAbove && Math.abs(q.normal[1]) < 0.5 ? 0.93 : 1.0;
       const baseShade = shadeForNormal(q.normal, q.shade !== false) * ao;
       const shade = depthShadeFn ? baseShade * depthShadeFn(avgZ) : baseShade;
 
@@ -296,9 +412,7 @@ function collectQuads(
 }
 
 function renderIsometricPanel(
-  grid: VoxelGrid,
-  bounds: BoundingBox,
-  resolver: MinecraftModelResolver,
+  scene: RenderScene,
   atlas: TextureAtlas,
   flipUV: boolean,
   width: number,
@@ -308,6 +422,7 @@ function renderIsometricPanel(
   labelColorIndex: Map<string, number>,
   focusPrefix?: string,
 ): Canvas {
+  const bounds = scene.bounds;
   const canvas = new Canvas(width, height, [22, 27, 36, 255]);
   for (let y = 0; y < height; y++) {
     const t = y / height;
@@ -395,8 +510,7 @@ function renderIsometricPanel(
     : undefined;
 
   const { opaque, translucent } = collectQuads(
-    grid,
-    resolver,
+    scene,
     atlas,
     project,
     viewDir,
@@ -439,8 +553,7 @@ type OrthoMode = "front" | "right" | "top";
 
 function renderOrthoPanel(
   grid: VoxelGrid,
-  bounds: BoundingBox,
-  resolver: MinecraftModelResolver,
+  scene: RenderScene,
   atlas: TextureAtlas,
   mode: OrthoMode,
   width: number,
@@ -450,6 +563,7 @@ function renderOrthoPanel(
   labelColorIndex: Map<string, number>,
   focusPrefix?: string,
 ): Canvas {
+  const bounds = scene.bounds;
   const canvas = new Canvas(width, height, [20, 25, 34, 255]);
 
   const spanX = bounds.maxX - bounds.minX + 1;
@@ -509,8 +623,7 @@ function renderOrthoPanel(
     : undefined;
 
   const { opaque, translucent } = collectQuads(
-    grid,
-    resolver,
+    scene,
     atlas,
     project,
     viewDir,
@@ -596,7 +709,8 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   const assetsDir = options.assetsDir ?? DEFAULT_ASSETS_DIR;
   const resolver = new MinecraftModelResolver(assetsDir);
   const atlas = new TextureAtlas(assetsDir);
-  const bounds = grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  const scene = buildRenderScene(grid, resolver);
+  const bounds = scene.bounds;
   const labelColorIndex = new Map<string, number>();
 
   const isoW = 600;
@@ -611,9 +725,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   const sheet = new Canvas(sheetW, sheetH, [12, 16, 24, 255]);
 
   const isoSE = renderIsometricPanel(
-    grid,
-    bounds,
-    resolver,
+    scene,
     atlas,
     false,
     isoW,
@@ -624,9 +736,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     options.focusPrefix,
   );
   const isoNW = renderIsometricPanel(
-    grid,
-    bounds,
-    resolver,
+    scene,
     atlas,
     true,
     isoW,
@@ -638,8 +748,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   );
   const front = renderOrthoPanel(
     grid,
-    bounds,
-    resolver,
+    scene,
     atlas,
     "front",
     orthoW,
@@ -651,8 +760,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   );
   const right = renderOrthoPanel(
     grid,
-    bounds,
-    resolver,
+    scene,
     atlas,
     "right",
     orthoW,
@@ -664,8 +772,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   );
   const top = renderOrthoPanel(
     grid,
-    bounds,
-    resolver,
+    scene,
     atlas,
     "top",
     orthoW,
@@ -747,18 +854,282 @@ export function renderComparisonImage(
   canvas.drawText(leftSummary, 16, 36, leftMeta.lint.ok ? [74, 222, 128, 255] : [248, 113, 113, 255], 1);
   canvas.drawText(rightSummary, w + gap * 2, 36, rightMeta.lint.ok ? [74, 222, 128, 255] : [248, 113, 113, 255], 1);
 
-  const lb = leftGrid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
-  const rb = rightGrid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  const leftScene = buildRenderScene(leftGrid, resolver);
+  const rightScene = buildRenderScene(rightGrid, resolver);
 
-  const leftSE = renderIsometricPanel(leftGrid, lb, resolver, atlas, false, w, h, false, `${leftMeta.title} (FRONT-RIGHT)`, new Map());
-  const rightSE = renderIsometricPanel(rightGrid, rb, resolver, atlas, false, w, h, false, `${rightMeta.title} (FRONT-RIGHT)`, new Map());
-  const leftNW = renderIsometricPanel(leftGrid, lb, resolver, atlas, true, w, h, false, `${leftMeta.title} (BACK-LEFT)`, new Map());
-  const rightNW = renderIsometricPanel(rightGrid, rb, resolver, atlas, true, w, h, false, `${rightMeta.title} (BACK-LEFT)`, new Map());
+  const leftSE = renderIsometricPanel(leftScene, atlas, false, w, h, false, `${leftMeta.title} (FRONT-RIGHT)`, new Map());
+  const rightSE = renderIsometricPanel(rightScene, atlas, false, w, h, false, `${rightMeta.title} (FRONT-RIGHT)`, new Map());
+  const leftNW = renderIsometricPanel(leftScene, atlas, true, w, h, false, `${leftMeta.title} (BACK-LEFT)`, new Map());
+  const rightNW = renderIsometricPanel(rightScene, atlas, true, w, h, false, `${rightMeta.title} (BACK-LEFT)`, new Map());
 
   canvas.blit(leftSE, gap, headerH + gap);
   canvas.blit(rightSE, gap * 2 + w, headerH + gap);
   canvas.blit(leftNW, gap, headerH + gap * 2 + h);
   canvas.blit(rightNW, gap * 2 + w, headerH + gap * 2 + h);
+
+  return encodePng(canvas);
+}
+
+interface CamVert {
+  cx: number;
+  cy: number;
+  cz: number;
+  u: number;
+  v: number;
+}
+
+interface PerspVert {
+  sx: number;
+  sy: number;
+  invZ: number;
+  uOverZ: number;
+  vOverZ: number;
+}
+
+function clipPolygonNear(poly: CamVert[], near: number): CamVert[] {
+  if (poly.length === 0) return [];
+  const out: CamVert[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const aIn = a.cz >= near;
+    const bIn = b.cz >= near;
+    if (aIn) out.push(a);
+    if (aIn !== bIn) {
+      const t = (near - a.cz) / (b.cz - a.cz);
+      out.push({
+        cx: a.cx + (b.cx - a.cx) * t,
+        cy: a.cy + (b.cy - a.cy) * t,
+        cz: near,
+        u: a.u + (b.u - a.u) * t,
+        v: a.v + (b.v - a.v) * t,
+      });
+    }
+  }
+  return out;
+}
+
+function drawPerspTriangle(
+  canvas: Canvas,
+  zbuf: Float32Array,
+  a: PerspVert,
+  b: PerspVert,
+  c: PerspVert,
+  tex: Texture16,
+  shade: number,
+  tint: [number, number, number],
+  translucent: boolean,
+): void {
+  const minX = Math.max(0, Math.floor(Math.min(a.sx, b.sx, c.sx)));
+  const maxX = Math.min(canvas.width - 1, Math.ceil(Math.max(a.sx, b.sx, c.sx)));
+  const minY = Math.max(0, Math.floor(Math.min(a.sy, b.sy, c.sy)));
+  const maxY = Math.min(canvas.height - 1, Math.ceil(Math.max(a.sy, b.sy, c.sy)));
+  if (minX > maxX || minY > maxY) return;
+
+  const denom = (b.sy - c.sy) * (a.sx - c.sx) + (c.sx - b.sx) * (a.sy - c.sy);
+  if (Math.abs(denom) < 1e-4) return;
+  const invDenom = 1 / denom;
+
+  const rMul = shade * tint[0];
+  const gMul = shade * tint[1];
+  const bMul = shade * tint[2];
+
+  for (let py = minY; py <= maxY; py++) {
+    const sy = py + 0.5;
+    for (let px = minX; px <= maxX; px++) {
+      const sx = px + 0.5;
+      const w0 = ((b.sy - c.sy) * (sx - c.sx) + (c.sx - b.sx) * (sy - c.sy)) * invDenom;
+      const w1 = ((c.sy - a.sy) * (sx - c.sx) + (a.sx - c.sx) * (sy - c.sy)) * invDenom;
+      const w2 = 1 - w0 - w1;
+      if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
+
+      const invZ = w0 * a.invZ + w1 * b.invZ + w2 * c.invZ;
+      const idx = py * canvas.width + px;
+      if (invZ <= zbuf[idx] - 1e-6) continue;
+
+      const z = 1 / invZ;
+      const tu = (w0 * a.uOverZ + w1 * b.uOverZ + w2 * c.uOverZ) * z;
+      const tv = (w0 * a.vOverZ + w1 * b.vOverZ + w2 * c.vOverZ) * z;
+      const tx = Math.max(0, Math.min(15, Math.floor((((tu % 1) + 1) % 1) * 16)));
+      const ty = Math.max(0, Math.min(15, Math.floor((((tv % 1) + 1) % 1) * 16)));
+      const ti = (ty * 16 + tx) * 4;
+      const alpha = tex.data[ti + 3];
+      if (alpha < 18) continue;
+
+      const fog = Math.max(0.65, 1 - Math.max(0, z - 16) * 0.008);
+      const r = Math.min(255, Math.round(tex.data[ti] * rMul * fog));
+      const g = Math.min(255, Math.round(tex.data[ti + 1] * gMul * fog));
+      const bl = Math.min(255, Math.round(tex.data[ti + 2] * bMul * fog));
+
+      if (translucent) {
+        canvas.blendPixel(px, py, r, g, bl, Math.min(alpha, 165));
+      } else {
+        zbuf[idx] = invZ;
+        canvas.blendPixel(px, py, r, g, bl, alpha);
+      }
+    }
+  }
+}
+
+export function renderPerspectiveView(grid: VoxelGrid, options: PerspectiveRenderOptions): Buffer {
+  const assetsDir = options.assetsDir ?? DEFAULT_ASSETS_DIR;
+  const resolver = new MinecraftModelResolver(assetsDir);
+  const atlas = new TextureAtlas(assetsDir);
+  const scene = buildRenderScene(grid, resolver);
+
+  const width = options.width ?? 960;
+  const height = options.height ?? 600;
+  const fovDeg = Math.max(30, Math.min(115, options.fov ?? 72));
+  const focal = (height * 0.5) / Math.tan((fovDeg * Math.PI) / 360);
+  const cxMid = width * 0.5;
+  const cyMid = height * 0.5;
+  const near = 0.15;
+
+  const [ex, ey, ez] = options.eye;
+  const [lx, ly, lz] = options.look;
+  let fx = lx - ex;
+  let fy = ly - ey;
+  let fz = lz - ez;
+  const flen = Math.hypot(fx, fy, fz) || 1;
+  fx /= flen;
+  fy /= flen;
+  fz /= flen;
+
+  // right = normalize(cross(forward, worldUp))
+  let rx = -fz;
+  let ry = 0;
+  let rz = fx;
+  const rlen = Math.hypot(rx, ry, rz);
+  if (rlen < 1e-4) {
+    rx = 1;
+    ry = 0;
+    rz = 0;
+  } else {
+    rx /= rlen;
+    rz /= rlen;
+  }
+  // up = cross(right, forward)
+  const ux = ry * fz - rz * fy;
+  const uy = rz * fx - rx * fz;
+  const uz = rx * fy - ry * fx;
+
+  const canvas = new Canvas(width, height, [22, 28, 40, 255]);
+  for (let y = 0; y < height; y++) {
+    const t = y / height;
+    canvas.fillRect(0, y, width, 1, [
+      Math.round(30 + (1 - t) * 40),
+      Math.round(42 + (1 - t) * 52),
+      Math.round(62 + (1 - t) * 68),
+      255,
+    ]);
+  }
+
+  const zbuf = new Float32Array(width * height).fill(0);
+
+  interface PerspPoly {
+    verts: PerspVert[];
+    avgDist: number;
+    tex: Texture16;
+    shade: number;
+    tint: [number, number, number];
+    translucent: boolean;
+  }
+
+  const opaquePolys: PerspPoly[] = [];
+  const translucentPolys: PerspPoly[] = [];
+
+  for (const item of scene.surface) {
+    const cullMask = item.cullMask;
+    // Quick behind-camera reject on block center
+    const bcx = item.x + 0.5 - ex;
+    const bcy = item.y + 0.5 - ey;
+    const bcz = item.z + 0.5 - ez;
+    const centerDepth = bcx * fx + bcy * fy + bcz * fz;
+    if (centerDepth < -1.5) continue;
+
+    for (const q of item.model.quads) {
+      if (q.cullDir !== undefined && (cullMask & (1 << q.cullDir)) !== 0) continue;
+
+      if (!q.doubleSided) {
+        const qx = item.x + (q.v[0][0] + q.v[2][0]) * 0.5;
+        const qy = item.y + (q.v[0][1] + q.v[2][1]) * 0.5;
+        const qz = item.z + (q.v[0][2] + q.v[2][2]) * 0.5;
+        const viewDot = q.normal[0] * (ex - qx) + q.normal[1] * (ey - qy) + q.normal[2] * (ez - qz);
+        if (viewDot <= 0.001) continue;
+      }
+
+      const camVerts: CamVert[] = new Array(4);
+      let anyInFront = false;
+      for (let i = 0; i < 4; i++) {
+        const wx = item.x + q.v[i][0] - ex;
+        const wy = item.y + q.v[i][1] - ey;
+        const wz = item.z + q.v[i][2] - ez;
+        const cz = wx * fx + wy * fy + wz * fz;
+        if (cz >= near) anyInFront = true;
+        camVerts[i] = {
+          cx: wx * rx + wy * ry + wz * rz,
+          cy: wx * ux + wy * uy + wz * uz,
+          cz,
+          u: q.uv[i][0],
+          v: q.uv[i][1],
+        };
+      }
+      if (!anyInFront) continue;
+
+      const clipped = clipPolygonNear(camVerts, near);
+      if (clipped.length < 3) continue;
+
+      let minSX = Infinity, maxSX = -Infinity, minSY = Infinity, maxSY = -Infinity, sumZ = 0;
+      const pverts: PerspVert[] = new Array(clipped.length);
+      for (let i = 0; i < clipped.length; i++) {
+        const cv = clipped[i];
+        const invZ = 1 / cv.cz;
+        const sx = cxMid + cv.cx * focal * invZ;
+        const sy = cyMid - cv.cy * focal * invZ;
+        if (sx < minSX) minSX = sx;
+        if (sx > maxSX) maxSX = sx;
+        if (sy < minSY) minSY = sy;
+        if (sy > maxSY) maxSY = sy;
+        sumZ += cv.cz;
+        pverts[i] = { sx, sy, invZ, uOverZ: cv.u * invZ, vOverZ: cv.v * invZ };
+      }
+      if (maxSX < 0 || minSX >= width || maxSY < 0 || minSY >= height) continue;
+
+      const ao = item.hasAbove && Math.abs(q.normal[1]) < 0.5 ? 0.93 : 1.0;
+      const shade = shadeForNormal(q.normal, q.shade !== false) * ao;
+      const poly: PerspPoly = {
+        verts: pverts,
+        avgDist: sumZ / clipped.length,
+        tex: atlas.getSprite(q.texture),
+        shade,
+        tint: q.tint ?? [1, 1, 1],
+        translucent: Boolean(q.translucent),
+      };
+      if (poly.translucent) translucentPolys.push(poly);
+      else opaquePolys.push(poly);
+    }
+  }
+
+  for (const p of opaquePolys) {
+    const v0 = p.verts[0];
+    for (let i = 1; i < p.verts.length - 1; i++) {
+      drawPerspTriangle(canvas, zbuf, v0, p.verts[i], p.verts[i + 1], p.tex, p.shade, p.tint, false);
+    }
+  }
+  translucentPolys.sort((a, b) => b.avgDist - a.avgDist);
+  for (const p of translucentPolys) {
+    const v0 = p.verts[0];
+    for (let i = 1; i < p.verts.length - 1; i++) {
+      drawPerspTriangle(canvas, zbuf, v0, p.verts[i], p.verts[i + 1], p.tex, p.shade, p.tint, true);
+    }
+  }
+
+  const compass =
+    Math.abs(fx) > Math.abs(fz)
+      ? fx > 0 ? "EAST (+X)" : "WEST (-X)"
+      : fz > 0 ? "SOUTH (+Z)" : "NORTH (-Z)";
+  const hud = `${options.title ? `${options.title}  |  ` : ""}EYE (${ex.toFixed(1)},${ey.toFixed(1)},${ez.toFixed(1)}) -> (${lx.toFixed(1)},${ly.toFixed(1)},${lz.toFixed(1)})  |  ${compass}`;
+  canvas.drawBadge(hud, 10, 10, [15, 20, 28, 220], [241, 245, 249, 255], [71, 85, 105, 255], 1);
 
   return encodePng(canvas);
 }

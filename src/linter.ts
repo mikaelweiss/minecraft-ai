@@ -22,6 +22,8 @@ export type LintCategory =
   | "roof_leak"
   | "door_malformed"
   | "door_blocked"
+  | "attachment"
+  | "interior"
   | "part_overlap"
   | "symmetry"
   | "orientation";
@@ -65,6 +67,8 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
     roof_leak: 0,
     door_malformed: 0,
     door_blocked: 0,
+    attachment: 0,
+    interior: 0,
     part_overlap: 0,
     symmetry: 0,
     orientation: 0,
@@ -220,6 +224,19 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
             message: `Top half of door at (${e.x}, ${e.y + 1}, ${e.z}) has half=${above.states.half} instead of upper.`,
           });
         }
+        if (
+          above.id !== e.block.id ||
+          (facing && above.states?.facing && above.states.facing !== facing) ||
+          (e.block.states?.hinge && above.states?.hinge && above.states.hinge !== e.block.states.hinge)
+        ) {
+          issues.push({
+            severity: "error",
+            category: "door_malformed",
+            path: e.block.path,
+            coords: [[e.x, e.y, e.z], [e.x, e.y + 1, e.z]],
+            message: `Door halves mismatch at (${e.x}, ${e.y}, ${e.z}): lower=${e.block.id}[${facing ?? "?"},${e.block.states?.hinge ?? "?"}] vs upper=${above.id}[${above.states?.facing ?? "?"},${above.states?.hinge ?? "?"}].`,
+          });
+        }
       }
 
       if (e.y > bounds.minY && !grid.has(e.x, e.y - 1, e.z)) {
@@ -230,6 +247,69 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
           coords: [[e.x, e.y - 1, e.z]],
           message: `Door at (${e.x}, ${e.y}, ${e.z}) has no supporting block underneath.`,
         });
+      }
+
+      if (facing) {
+        const fv = dirVector(facing);
+        // Looking along facing (dx, dz), left is (dz, -dx) and right is (-dz, dx).
+        const lx = fv.z;
+        const lz = -fv.x;
+        const leftBlk = grid.get(e.x + lx, e.y, e.z + lz);
+        const rightBlk = grid.get(e.x - lx, e.y, e.z - lz);
+        const hinge = (e.block.states?.hinge ?? "left") as "left" | "right";
+        const leftIsDoor = Boolean(leftBlk && isDoorId(leftBlk.id));
+        const rightIsDoor = Boolean(rightBlk && isDoorId(rightBlk.id));
+
+        if ((leftIsDoor && hinge === "left") || (rightIsDoor && hinge === "right")) {
+          issues.push({
+            severity: "error",
+            category: "door_malformed",
+            path: e.block.path,
+            coords: [[e.x, e.y, e.z]],
+            message: `Double door at (${e.x}, ${e.y}, ${e.z}) facing=${facing} has hinge=${hinge} against the adjacent door instead of the outer frame. Use b.doubleDoor() or flip hinge.`,
+          });
+        } else if (!leftIsDoor && !rightIsDoor) {
+          if (!leftBlk && !rightBlk) {
+            issues.push({
+              severity: "warning",
+              category: "door_malformed",
+              path: e.block.path,
+              coords: [[e.x, e.y, e.z]],
+              message: `Door at (${e.x}, ${e.y}, ${e.z}) facing=${facing} has no wall frame on either side.`,
+            });
+          } else if ((hinge === "left" && !leftBlk && rightBlk) || (hinge === "right" && !rightBlk && leftBlk)) {
+            issues.push({
+              severity: "warning",
+              category: "door_malformed",
+              path: e.block.path,
+              coords: [[e.x, e.y, e.z]],
+              message: `Door at (${e.x}, ${e.y}, ${e.z}) facing=${facing} has hinge=${hinge} on open air instead of the adjacent wall.`,
+            });
+          }
+        }
+      }
+
+      if (e.block.id === "iron_door") {
+        let hasTrigger = false;
+        for (let dx = -2; dx <= 2 && !hasTrigger; dx++) {
+          for (let dy = -1; dy <= 2 && !hasTrigger; dy++) {
+            for (let dz = -2; dz <= 2 && !hasTrigger; dz++) {
+              const nb = grid.get(e.x + dx, e.y + dy, e.z + dz);
+              if (nb && (nb.id.includes("button") || nb.id.includes("lever") || nb.id.includes("pressure_plate"))) {
+                hasTrigger = true;
+              }
+            }
+          }
+        }
+        if (!hasTrigger) {
+          issues.push({
+            severity: "warning",
+            category: "door_blocked",
+            path: e.block.path,
+            coords: [[e.x, e.y, e.z]],
+            message: `Iron door at (${e.x}, ${e.y}, ${e.z}) has no button, lever, or pressure plate within 2 blocks.`,
+          });
+        }
       }
 
       const checkAxis = (dir: Direction): boolean => {
@@ -363,6 +443,121 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
         category: "symmetry",
         coords: mismatches.slice(0, 8),
         message: `Symmetry mismatch across ${axis}=${center}: ${mismatches.length} unpaired block(s) (first at ${mismatches[0].join(", ")}).`,
+      });
+    }
+  }
+
+  // 8. Wall/ceiling/floor attachments and two-part beds
+  {
+    const badAttach: [number, number, number][] = [];
+    const badBeds: [number, number, number][] = [];
+    for (const e of grid.entries()) {
+      const id = e.block.id;
+      const st = e.block.states ?? {};
+
+      if (id.includes("wall_torch") || id.includes("wall_banner") || id.includes("wall_sign") || id === "ladder") {
+        const f = st.facing as Direction | undefined;
+        if (f) {
+          const v = dirVector(f);
+          if (!grid.has(e.x - v.x, e.y, e.z - v.z)) {
+            badAttach.push([e.x, e.y, e.z]);
+          }
+        }
+      } else if (id === "lantern" || id === "soul_lantern") {
+        if (st.hanging === "true") {
+          if (!grid.has(e.x, e.y + 1, e.z)) badAttach.push([e.x, e.y, e.z]);
+        } else if (e.y > bounds.minY && !grid.has(e.x, e.y - 1, e.z)) {
+          badAttach.push([e.x, e.y, e.z]);
+        }
+      } else if (
+        id.endsWith("_carpet") ||
+        id === "torch" ||
+        id === "soul_torch" ||
+        id.endsWith("_pressure_plate") ||
+        id === "flower_pot"
+      ) {
+        if (e.y > bounds.minY && !grid.has(e.x, e.y - 1, e.z)) {
+          badAttach.push([e.x, e.y, e.z]);
+        }
+      } else if (id.endsWith("_bed")) {
+        const f = st.facing as Direction | undefined;
+        const part = st.part ?? "foot";
+        if (f) {
+          const v = dirVector(f);
+          const sign = part === "foot" ? 1 : -1;
+          const partner = grid.get(e.x + v.x * sign, e.y, e.z + v.z * sign);
+          const wantPart = part === "foot" ? "head" : "foot";
+          if (!partner || partner.id !== id || (partner.states?.part ?? "foot") !== wantPart) {
+            badBeds.push([e.x, e.y, e.z]);
+          }
+        }
+      }
+    }
+    if (badAttach.length > 0) {
+      issues.push({
+        severity: "error",
+        category: "attachment",
+        coords: badAttach.slice(0, 8),
+        message: `${badAttach.length} mounted/supported block(s) (wall torch/banner/sign, ladder, lantern, carpet, or pressure plate) lack support (first at ${badAttach[0].join(", ")}).`,
+      });
+    }
+    if (badBeds.length > 0) {
+      issues.push({
+        severity: "error",
+        category: "attachment",
+        coords: badBeds.slice(0, 6),
+        message: `${badBeds.length} bed block(s) are missing their matching foot/head half (first at ${badBeds[0].join(", ")}).`,
+      });
+    }
+  }
+
+  // 9. Interior usability: blocked climbable stairs and workstations facing into walls
+  {
+    const blockedStairs: [number, number, number][] = [];
+    const facingWall: [number, number, number][] = [];
+    const interactiveIds = new Set(["chest", "furnace", "smoker", "blast_furnace", "lectern", "barrel"]);
+    for (const e of grid.entries()) {
+      const id = e.block.id;
+      const st = e.block.states ?? {};
+      if (isStairsId(id) && (st.half ?? "bottom") === "bottom") {
+        const a1 = grid.get(e.x, e.y + 1, e.z);
+        if (a1 && !isWalkThroughId(a1.id) && !isStairsId(a1.id) && !a1.id.endsWith("_slab")) {
+          let isStaircase = false;
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const up = grid.get(e.x + dx, e.y + 1, e.z + dz);
+            const dn = grid.get(e.x + dx, e.y - 1, e.z + dz);
+            if ((up && isStairsId(up.id)) || (dn && isStairsId(dn.id))) {
+              isStaircase = true;
+              break;
+            }
+          }
+          if (isStaircase) blockedStairs.push([e.x, e.y, e.z]);
+        }
+      } else if (interactiveIds.has(id) && st.facing) {
+        const f = st.facing as Direction;
+        if (f === "north" || f === "south" || f === "east" || f === "west") {
+          const v = dirVector(f);
+          const front = grid.get(e.x + v.x, e.y, e.z + v.z);
+          if (front && isOpaqueBlockId(front.id)) {
+            facingWall.push([e.x, e.y, e.z]);
+          }
+        }
+      }
+    }
+    if (blockedStairs.length > 0) {
+      issues.push({
+        severity: "warning",
+        category: "interior",
+        coords: blockedStairs.slice(0, 8),
+        message: `${blockedStairs.length} staircase step(s) have a solid block immediately above at y+1, blocking headroom (first at ${blockedStairs[0].join(", ")}).`,
+      });
+    }
+    if (facingWall.length > 0) {
+      issues.push({
+        severity: "warning",
+        category: "interior",
+        coords: facingWall.slice(0, 8),
+        message: `${facingWall.length} chest/furnace/lectern/barrel block(s) face directly into a solid wall (first at ${facingWall[0].join(", ")}).`,
       });
     }
   }

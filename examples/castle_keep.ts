@@ -79,10 +79,14 @@ export const throneRoom = part("throne_room", (b) => {
   b.group("chandelier", (g) => {
     g.set([4, 6, 4], "chain");
     g.set([4, 5, 4], "dark_oak_fence");
-    g.set([3, 5, 4], "lantern");
-    g.set([5, 5, 4], "lantern");
-    g.set([4, 5, 3], "lantern");
-    g.set([4, 5, 5], "lantern");
+    g.set([3, 5, 4], "dark_oak_fence");
+    g.set([5, 5, 4], "dark_oak_fence");
+    g.set([4, 5, 3], "dark_oak_fence");
+    g.set([4, 5, 5], "dark_oak_fence");
+    g.set([3, 4, 4], "lantern", { hanging: "true" });
+    g.set([5, 4, 4], "lantern", { hanging: "true" });
+    g.set([4, 4, 3], "lantern", { hanging: "true" });
+    g.set([4, 4, 5], "lantern", { hanging: "true" });
   });
 });
 
@@ -94,21 +98,23 @@ export const guardBarracks = part("guard_barracks", (b) => {
   b.layer(
     1,
     {
-      B: ["red_bed", { facing: "east" }],
-      b: ["blue_bed", { facing: "west" }],
+      F: ["red_bed", { facing: "west", part: "foot" }],
+      H: ["red_bed", { facing: "west", part: "head" }],
+      f: ["blue_bed", { facing: "east", part: "foot" }],
+      h: ["blue_bed", { facing: "east", part: "head" }],
       C: ["chest", { facing: "south" }],
       W: "crafting_table",
-      F: ["furnace", { facing: "south" }],
+      U: ["furnace", { facing: "south" }],
       T: "lantern",
     },
     [
-      ".C.W.F.C.",
+      ".C.W.U.C.",
       ".........",
-      "B.......b",
+      "HF.....fh",
       ".........",
-      "B...T...b",
+      "HF..T..fh",
       ".........",
-      "B.......b",
+      "HF.....fh",
       ".........",
       ".........",
     ],
@@ -152,8 +158,10 @@ export default part("castle_keep", (b) => {
     g.set([9, 2, 14], "deepslate_bricks", undefined, { overwrite: true });
     g.set([7, 4, 14], "stone_brick_stairs", { facing: "west", half: "top" }, { overwrite: true });
     g.set([9, 4, 14], "stone_brick_stairs", { facing: "east", half: "top" }, { overwrite: true });
-    g.set([6, 3, 15], "lantern");
-    g.set([10, 3, 15], "lantern");
+    g.set([6, 4, 15], "dark_oak_fence");
+    g.set([10, 4, 15], "dark_oak_fence");
+    g.set([6, 3, 15], "lantern", { hanging: "true" });
+    g.set([10, 3, 15], "lantern", { hanging: "true" });
   });
 
   // Exterior wall sconces

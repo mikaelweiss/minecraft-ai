@@ -69,6 +69,36 @@ export interface FillOptions {
   overwrite?: boolean;
 }
 
+export type WeightedPalette = Array<[BlockInput, number]> | Record<string, number>;
+
+export interface GeometryOptions {
+  hollow?: boolean;
+  wallThickness?: number;
+  states?: BlockStates;
+  overwrite?: boolean;
+  palette?: WeightedPalette;
+  seed?: number;
+}
+
+export interface ConeOptions extends GeometryOptions {
+  topRadius?: number;
+}
+
+export interface SphereOptions extends GeometryOptions {
+  dome?: "upper" | "lower";
+}
+
+export interface ArchOptions extends GeometryOptions {
+  carveOpening?: boolean;
+  legHeight?: number;
+}
+
+export interface ScatterOptions {
+  mode?: "solid" | "hollow" | "walls" | "outline";
+  seed?: number;
+  overwrite?: boolean;
+}
+
 export interface LayerOptions {
   origin?: [number, number];
   overwrite?: boolean;
@@ -197,6 +227,35 @@ function parseBlockInput(input: BlockInput, extraStates?: BlockStates, nbt?: Nbt
     states: Object.keys(states).length > 0 ? states : undefined,
     nbt: nbt ? structuredClone(nbt) : undefined,
   };
+}
+
+function normalizePalette(palette: WeightedPalette): Array<{ input: BlockInput; weight: number }> {
+  if (Array.isArray(palette)) {
+    return palette.filter(([, w]) => w > 0).map(([input, weight]) => ({ input, weight }));
+  }
+  return Object.entries(palette)
+    .filter(([, w]) => w > 0)
+    .map(([input, weight]) => ({ input, weight }));
+}
+
+function pickPaletteBlock(
+  entries: Array<{ input: BlockInput; weight: number }>,
+  totalWeight: number,
+  x: number,
+  y: number,
+  z: number,
+  seed: number,
+): BlockInput {
+  let h = (Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647) ^ Math.imul(seed, 1274126177)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  const r = (h / 0x100000000) * totalWeight;
+  let acc = 0;
+  for (const e of entries) {
+    acc += e.weight;
+    if (r < acc) return e.input;
+  }
+  return entries[entries.length - 1].input;
 }
 
 function align1D(refMin: number, refMax: number, size: number, mode: AlignMode): number {
@@ -485,6 +544,261 @@ export class PartBuilder {
     const open = options?.open ? "true" : "false";
     this.set([x, y, z], block, { facing, half: "lower", hinge, open }, { overwrite: true });
     this.set([x, y + 1, z], block, { facing, half: "upper", hinge, open }, { overwrite: true });
+    return this;
+  }
+
+  /**
+   * Places a 2-wide double door with hinges guaranteed on the outer doorframe.
+   * `pos` is the lower-coordinate corner: (x,y,z)+(x+1,y,z) for north/south,
+   * or (x,y,z)+(x,y,z+1) for east/west.
+   */
+  doubleDoor(
+    pos: Pos3,
+    block: string,
+    facing: Direction,
+    options?: { open?: boolean; carvePassage?: boolean },
+  ): this {
+    const [x, y, z] = pos.map((n) => Math.round(n)) as Pos3;
+    const open = options?.open ?? false;
+    const isNS = facing === "north" || facing === "south";
+    const p1: Pos3 = [x, y, z];
+    const p2: Pos3 = isNS ? [x + 1, y, z] : [x, y, z + 1];
+
+    // Outer hinges depend on facing: looking along facing, north/east put p1 on the left; south/west put p1 on the right.
+    const h1: "left" | "right" = facing === "north" || facing === "east" ? "left" : "right";
+    const h2: "left" | "right" = h1 === "left" ? "right" : "left";
+
+    this.door(p1, block, facing, { hinge: h1, open });
+    this.door(p2, block, facing, { hinge: h2, open });
+
+    if (options?.carvePassage) {
+      const [dx, dz] =
+        facing === "north" ? [0, -1]
+        : facing === "south" ? [0, 1]
+        : facing === "east" ? [1, 0]
+        : [-1, 0];
+      for (const p of [p1, p2]) {
+        for (const dy of [0, 1]) {
+          this.carve([p[0] + dx, p[1] + dy, p[2] + dz]);
+          this.carve([p[0] - dx, p[1] + dy, p[2] - dz]);
+        }
+      }
+    }
+    return this;
+  }
+
+  scatter(from: Pos3, to: Pos3, palette: WeightedPalette, options?: ScatterOptions): this {
+    const entries = normalizePalette(palette);
+    if (entries.length === 0) return this;
+    const totalWeight = entries.reduce((s, e) => s + e.weight, 0);
+    const mode = options?.mode ?? "solid";
+    const seed = options?.seed ?? 1337;
+    const minX = Math.min(Math.round(from[0]), Math.round(to[0]));
+    const maxX = Math.max(Math.round(from[0]), Math.round(to[0]));
+    const minY = Math.min(Math.round(from[1]), Math.round(to[1]));
+    const maxY = Math.max(Math.round(from[1]), Math.round(to[1]));
+    const minZ = Math.min(Math.round(from[2]), Math.round(to[2]));
+    const maxZ = Math.max(Math.round(from[2]), Math.round(to[2]));
+
+    for (let y = minY; y <= maxY; y++) {
+      for (let z = minZ; z <= maxZ; z++) {
+        for (let x = minX; x <= maxX; x++) {
+          const onX = x === minX || x === maxX;
+          const onY = y === minY || y === maxY;
+          const onZ = z === minZ || z === maxZ;
+          if (mode === "walls" && !onX && !onZ) continue;
+          if (mode === "hollow" && !onX && !onY && !onZ) {
+            this.carve([x, y, z]);
+            continue;
+          }
+          if (mode === "outline") {
+            const edges = (onX ? 1 : 0) + (onY ? 1 : 0) + (onZ ? 1 : 0);
+            if (edges < 2) continue;
+          }
+          const picked = pickPaletteBlock(entries, totalWeight, x, y, z, seed);
+          this.set([x, y, z], picked, undefined, { overwrite: options?.overwrite });
+        }
+      }
+    }
+    return this;
+  }
+
+  cylinder(
+    center: Pos3,
+    radius: number,
+    height: number,
+    block: BlockInput,
+    options?: GeometryOptions,
+  ): this {
+    const [cx, baseY, cz] = center;
+    const iy0 = Math.round(baseY);
+    const h = Math.max(1, Math.round(height));
+    const hollow = options?.hollow ?? false;
+    const thickness = Math.max(1, options?.wallThickness ?? 1);
+    const outerR = radius + 0.35;
+    const innerR = Math.max(0, radius - thickness + 0.35);
+    const pal = options?.palette ? normalizePalette(options.palette) : null;
+    const totalW = pal ? pal.reduce((s, e) => s + e.weight, 0) : 0;
+    const seed = options?.seed ?? 1337;
+
+    const minX = Math.floor(cx - radius - 1);
+    const maxX = Math.ceil(cx + radius + 1);
+    const minZ = Math.floor(cz - radius - 1);
+    const maxZ = Math.ceil(cz + radius + 1);
+
+    for (let dy = 0; dy < h; dy++) {
+      const y = iy0 + dy;
+      for (let z = minZ; z <= maxZ; z++) {
+        for (let x = minX; x <= maxX; x++) {
+          const dist = Math.hypot(x - cx, z - cz);
+          if (dist > outerR) continue;
+          if (hollow && dist < innerR) {
+            this.carve([x, y, z]);
+            continue;
+          }
+          const chosen = pal && pal.length > 0 ? pickPaletteBlock(pal, totalW, x, y, z, seed) : block;
+          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite });
+        }
+      }
+    }
+    return this;
+  }
+
+  cone(
+    center: Pos3,
+    baseRadius: number,
+    height: number,
+    block: BlockInput,
+    options?: ConeOptions,
+  ): this {
+    const [cx, baseY, cz] = center;
+    const iy0 = Math.round(baseY);
+    const h = Math.max(1, Math.round(height));
+    const topR = options?.topRadius ?? 0;
+    const hollow = options?.hollow ?? false;
+    const thickness = Math.max(1, options?.wallThickness ?? 1.15);
+    const pal = options?.palette ? normalizePalette(options.palette) : null;
+    const totalW = pal ? pal.reduce((s, e) => s + e.weight, 0) : 0;
+    const seed = options?.seed ?? 1337;
+
+    for (let dy = 0; dy < h; dy++) {
+      const t = h === 1 ? 0 : dy / (h - 1);
+      const r = baseRadius + (topR - baseRadius) * t;
+      const outerR = r + 0.35;
+      const innerR = Math.max(0, r - thickness + 0.35);
+      const y = iy0 + dy;
+      const minX = Math.floor(cx - r - 1);
+      const maxX = Math.ceil(cx + r + 1);
+      const minZ = Math.floor(cz - r - 1);
+      const maxZ = Math.ceil(cz + r + 1);
+
+      for (let z = minZ; z <= maxZ; z++) {
+        for (let x = minX; x <= maxX; x++) {
+          const dist = Math.hypot(x - cx, z - cz);
+          if (dist > outerR) continue;
+          if (hollow && dist < innerR && dy < h - 1) continue;
+          const chosen = pal && pal.length > 0 ? pickPaletteBlock(pal, totalW, x, y, z, seed) : block;
+          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite });
+        }
+      }
+    }
+    return this;
+  }
+
+  sphere(
+    center: Pos3,
+    radius: number,
+    block: BlockInput,
+    options?: SphereOptions,
+  ): this {
+    const [cx, cy, cz] = center;
+    const hollow = options?.hollow ?? false;
+    const thickness = Math.max(1, options?.wallThickness ?? 1.15);
+    const outerR = radius + 0.35;
+    const innerR = Math.max(0, radius - thickness + 0.35);
+    const pal = options?.palette ? normalizePalette(options.palette) : null;
+    const totalW = pal ? pal.reduce((s, e) => s + e.weight, 0) : 0;
+    const seed = options?.seed ?? 1337;
+
+    const minX = Math.floor(cx - radius - 1);
+    const maxX = Math.ceil(cx + radius + 1);
+    const minY = options?.dome === "upper" ? Math.floor(cy) : Math.floor(cy - radius - 1);
+    const maxY = options?.dome === "lower" ? Math.ceil(cy) : Math.ceil(cy + radius + 1);
+    const minZ = Math.floor(cz - radius - 1);
+    const maxZ = Math.ceil(cz + radius + 1);
+
+    for (let y = minY; y <= maxY; y++) {
+      for (let z = minZ; z <= maxZ; z++) {
+        for (let x = minX; x <= maxX; x++) {
+          const dist = Math.hypot(x - cx, y - cy, z - cz);
+          if (dist > outerR) continue;
+          if (hollow && dist < innerR) continue;
+          const chosen = pal && pal.length > 0 ? pickPaletteBlock(pal, totalW, x, y, z, seed) : block;
+          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite });
+        }
+      }
+    }
+    return this;
+  }
+
+  arch(
+    center: Pos3,
+    radius: number,
+    depth: number,
+    axis: "x" | "z",
+    block: BlockInput,
+    options?: ArchOptions,
+  ): this {
+    const [cx, baseY, cz] = center;
+    const legH = Math.max(0, Math.round(options?.legHeight ?? 0));
+    const springY = Math.round(baseY) + legH;
+    const dCount = Math.max(1, Math.round(depth));
+    const thickness = Math.max(1, options?.wallThickness ?? 1);
+    const carveOpening = options?.carveOpening ?? true;
+    const outerR = radius + 0.35;
+    const innerR = Math.max(0, radius - thickness + 0.35);
+    const pal = options?.palette ? normalizePalette(options.palette) : null;
+    const totalW = pal ? pal.reduce((s, e) => s + e.weight, 0) : 0;
+    const seed = options?.seed ?? 1337;
+
+    const spanMin = Math.floor(-radius - 1);
+    const spanMax = Math.ceil(radius + 1);
+
+    for (let d = 0; d < dCount; d++) {
+      // Straight vertical legs under the arch curve
+      for (let dy = 0; dy < legH; dy++) {
+        const y = Math.round(baseY) + dy;
+        for (let s = spanMin; s <= spanMax; s++) {
+          const dist = Math.abs(s);
+          if (dist > outerR) continue;
+          const x = axis === "x" ? Math.round(cx + s) : Math.round(cx) + d;
+          const z = axis === "x" ? Math.round(cz) + d : Math.round(cz + s);
+          if (dist < innerR) {
+            if (carveOpening) this.carve([x, y, z]);
+            continue;
+          }
+          const chosen = pal && pal.length > 0 ? pickPaletteBlock(pal, totalW, x, y, z, seed) : block;
+          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite ?? true });
+        }
+      }
+
+      // Semicircular arch ring
+      for (let dy = 0; dy <= Math.ceil(radius + 1); dy++) {
+        const y = springY + dy;
+        for (let s = spanMin; s <= spanMax; s++) {
+          const dist = Math.hypot(s, dy);
+          if (dist > outerR) continue;
+          const x = axis === "x" ? Math.round(cx + s) : Math.round(cx) + d;
+          const z = axis === "x" ? Math.round(cz) + d : Math.round(cz + s);
+          if (dist < innerR) {
+            if (carveOpening) this.carve([x, y, z]);
+            continue;
+          }
+          const chosen = pal && pal.length > 0 ? pickPaletteBlock(pal, totalW, x, y, z, seed) : block;
+          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite ?? true });
+        }
+      }
+    }
     return this;
   }
 

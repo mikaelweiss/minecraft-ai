@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadBuild } from "./loader";
@@ -16,6 +16,9 @@ import {
 export const DEFAULT_SIM_DIR =
   process.env.MCAI_SIM_DIR ?? join(homedir(), ".mcai", "sim");
 
+export const DEFAULT_FABRIC_DIR =
+  process.env.MCAI_FABRIC_DIR ?? join(homedir(), ".mcai", "fabric-26.4");
+
 export interface SimState {
   pid: number;
   host: string;
@@ -24,6 +27,7 @@ export interface SimState {
   password: string;
   dir: string;
   jar: string;
+  carpet?: boolean;
 }
 
 export interface SimStartOptions {
@@ -33,6 +37,8 @@ export interface SimStartOptions {
   rconPort?: number;
   password?: string;
   memory?: string;
+  carpet?: boolean;
+  fabricDir?: string;
 }
 
 function stateFilePath(dir: string): string {
@@ -76,6 +82,58 @@ export function resolveServerJar(explicit?: string): string {
   );
 }
 
+export async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{
+  launcherJar: string;
+  modsDir: string;
+}> {
+  const absCache = resolve(cacheDir);
+  const launcherJar = join(absCache, "fabric-server-launch.jar");
+  const modsDir = join(absCache, "mods");
+  const fabricApiJar = join(modsDir, "fabric-api.jar");
+  const carpetJar = join(modsDir, "carpet.jar");
+  mkdirSync(modsDir, { recursive: true });
+
+  const downloadIfMissing = async (url: string, dest: string): Promise<void> => {
+    if (existsSync(dest)) return;
+    const res = await fetch(url, { headers: { "User-Agent": "mcai/1.0" } });
+    if (!res.ok) throw new Error(`Download failed (${res.status}) for ${url}`);
+    writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+  };
+
+  if (!existsSync(launcherJar)) {
+    const installers = (await (await fetch("https://meta.fabricmc.net/v2/versions/installer")).json()) as Array<{ version: string }>;
+    const loaders = (await (await fetch("https://meta.fabricmc.net/v2/versions/loader/26.4")).json()) as Array<{ loader: { version: string } }>;
+    const instVer = installers[0]?.version ?? "1.1.2";
+    const loaderVer = loaders[0]?.loader?.version ?? "0.20.1";
+    await downloadIfMissing(
+      `https://meta.fabricmc.net/v2/versions/loader/26.4/${loaderVer}/${instVer}/server/jar`,
+      launcherJar,
+    );
+  }
+
+  for (const [slug, dest] of [
+    ["fabric-api", fabricApiJar],
+    ["carpet", carpetJar],
+  ] as const) {
+    if (existsSync(dest)) continue;
+    const vers = (await (
+      await fetch(`https://api.modrinth.com/v2/project/${slug}/version`, {
+        headers: { "User-Agent": "mcai/1.0" },
+      })
+    ).json()) as Array<{
+      game_versions?: string[];
+      loaders?: string[];
+      files?: Array<{ primary?: boolean; url: string }>;
+    }>;
+    const v = vers.find((x) => x.game_versions?.includes("26.4") && x.loaders?.includes("fabric"));
+    const file = v?.files?.find((f) => f.primary) ?? v?.files?.[0];
+    if (!file) throw new Error(`No Minecraft 26.4 Fabric jar found on Modrinth for "${slug}".`);
+    await downloadIfMissing(file.url, dest);
+  }
+
+  return { launcherJar, modsDir };
+}
+
 export async function simStart(options?: SimStartOptions): Promise<SimState> {
   const dir = resolve(options?.dir ?? DEFAULT_SIM_DIR);
   mkdirSync(dir, { recursive: true });
@@ -92,7 +150,26 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
     }
   }
 
-  const jar = resolveServerJar(options?.jar);
+  const vanillaJar = resolveServerJar(options?.jar);
+  const fabricDir = resolve(options?.fabricDir ?? DEFAULT_FABRIC_DIR);
+  const wantCarpet = options?.carpet ?? existsSync(join(fabricDir, "fabric-server-launch.jar"));
+
+  let launchJar = vanillaJar;
+  let carpetActive = false;
+  if (wantCarpet) {
+    const fc = await ensureFabricCarpet(fabricDir);
+    launchJar = fc.launcherJar;
+    carpetActive = true;
+    const dstMods = join(dir, "mods");
+    mkdirSync(dstMods, { recursive: true });
+    for (const f of readdirSync(fc.modsDir)) {
+      if (f.endsWith(".jar")) {
+        copyFileSync(join(fc.modsDir, f), join(dstMods, f));
+      }
+    }
+    writeFileSync(join(dir, "fabric-server-launcher.properties"), `serverJar=${vanillaJar}\n`);
+  }
+
   const port = options?.port ?? Number(process.env.MCAI_SIM_PORT ?? "25566");
   const rconPort = options?.rconPort ?? Number(process.env.MCAI_SIM_RCON_PORT ?? "25575");
   const password = options?.password ?? process.env.MCAI_SIM_PASSWORD ?? "mcai";
@@ -123,7 +200,7 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
 
   const logPath = join(dir, "server.log");
   const logFd = openSync(logPath, "a");
-  const child = spawn("java", [`-Xmx${memory}`, "-jar", jar, "nogui"], {
+  const child = spawn("java", [`-Xmx${memory}`, "-jar", launchJar, "nogui"], {
     cwd: dir,
     detached: true,
     stdio: ["ignore", logFd, logFd],
@@ -141,12 +218,13 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
     rconPort,
     password,
     dir,
-    jar,
+    jar: launchJar,
+    carpet: carpetActive,
   };
   writeFileSync(stateFilePath(dir), JSON.stringify(state, null, 2) + "\n");
 
-  // Wait for RCON to come online
-  const deadline = Date.now() + 45000;
+  // Wait for RCON to come online (Fabric first-boot remapping can take up to 60s)
+  const deadline = Date.now() + 75000;
   let ready = false;
   while (Date.now() < deadline) {
     if (!isPidAlive(state.pid)) {
@@ -155,11 +233,14 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
     try {
       await withRcon(state.host, state.rconPort, state.password, async (rcon) => {
         await rcon.send("list");
-        await rcon.send("gamerule doDaylightCycle false");
-        await rcon.send("gamerule doWeatherCycle false");
-        await rcon.send("gamerule doMobSpawning false");
+        await rcon.send("gamerule advance_time false");
+        await rcon.send("gamerule advance_weather false");
+        await rcon.send("gamerule spawn_mobs false");
         await rcon.send("time set noon");
         await rcon.send("weather clear");
+        if (carpetActive) {
+          await rcon.send("carpet commandPlayer true");
+        }
       }, 2500);
       ready = true;
       break;
@@ -240,6 +321,33 @@ export async function simStatus(dir = DEFAULT_SIM_DIR): Promise<{
 export async function simRcon(commands: string[], dir = DEFAULT_SIM_DIR): Promise<string[]> {
   const state = await requireSimState(dir);
   return withRcon(state.host, state.rconPort, state.password, (rcon) => rcon.sendMany(commands));
+}
+
+export async function simBot(
+  action: "spawn" | "kill",
+  options?: {
+    name?: string;
+    at?: [number, number, number];
+    gamemode?: "creative" | "survival" | "spectator";
+    dir?: string;
+  },
+): Promise<string> {
+  const state = await requireSimState(options?.dir);
+  const name = options?.name ?? "mcai_bot";
+  const gm = options?.gamemode ?? "creative";
+  return withRcon(state.host, state.rconPort, state.password, async (rcon) => {
+    if (action === "kill") {
+      return (await rcon.send(`player ${name} kill`)).trim();
+    }
+    const [x, y, z] = options?.at ?? [56, -50, 24];
+    await rcon.send("carpet commandPlayer true");
+    await rcon.send(`player ${name} kill`);
+    await rcon.send(
+      `player ${name} spawn at ${x} ${y} ${z} facing 0 0 in minecraft:overworld in ${gm}`,
+    );
+    await Bun.sleep(400);
+    return (await rcon.send("list")).trim();
+  });
 }
 
 export interface SimPlaceOptions {

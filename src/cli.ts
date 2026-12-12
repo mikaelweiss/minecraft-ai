@@ -14,10 +14,11 @@ import {
 import { formatLintReport } from "./linter";
 import { loadBuild } from "./loader";
 import { writeStructureNbt } from "./nbt";
-import { renderBuildSheet, renderComparisonImage } from "./renderer";
+import { renderBuildSheet, renderComparisonImage, renderPerspectiveView } from "./renderer";
 import {
   DEFAULT_SIM_DIR,
   diffGrids,
+  simBot,
   simItems,
   simPlace,
   simRcon,
@@ -53,6 +54,12 @@ Builder methods on b:
   b.fill([x1, y1, z1], [x2, y2, z2], block, { mode?: "solid"|"hollow"|"walls"|"outline", states?, overwrite? })
   b.line([x1, y1, z1], [x2, y2, z2], block, states?)
   b.door([x, y, z], "oak_door", facing, { hinge?, open? })
+  b.doubleDoor([x, y, z], "dark_oak_door", facing, { open?, carvePassage? }) // 2-wide pair with outer hinges auto-matched to facing
+  b.scatter([x1, y1, z1], [x2, y2, z2], { stone_bricks: 6, mossy_stone_bricks: 2, cracked_stone_bricks: 2 }, { mode?, seed?, overwrite? })
+  b.cylinder([cx, baseY, cz], radius, height, block, { hollow?, wallThickness?, palette?, seed?, overwrite? })
+  b.cone([cx, baseY, cz], baseRadius, height, block, { topRadius?, hollow?, wallThickness?, palette?, seed?, overwrite? })
+  b.sphere([cx, cy, cz], radius, block, { dome?: "upper"|"lower", hollow?, wallThickness?, palette?, seed?, overwrite? })
+  b.arch([cx, baseY, cz], radius, depth, "x"|"z", block, { legHeight?, wallThickness?, carveOpening?, palette?, seed?, overwrite? })
   b.layer(y, legend, rows, { origin?: [ox, oz], overwrite? })     // 2D horizontal ASCII grid (rows N->S, cols W->E; "." skips, "_" carves)
   b.facade("xy"|"zy", fixed, legend, rows, { origin?: [oh, oy] }) // 2D vertical ASCII grid (top row = highest Y)
   b.socket(name, [x, y, z], facing?)                              // named connection point (auto-rotates when placed)
@@ -90,7 +97,9 @@ Commands:
   mcai build-raw <file.mcfunction> [--out dir]                     Compile raw baseline commands + plain unannotated PNG
   mcai inspect <build.ts> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]
                                                                    Zoom into a specific layer, cross-section, or component path
-  mcai lint <build.ts|file.mcfunction> [--export name]             Run spatial & redstone linter
+  mcai render <build.ts|.nbt|.litematic|.schem> --eye x,y,z --look tx,ty,tz [--fov 72] [--out view.png]
+                                                                   First-person / eye-level perspective PNG render inside rooms or close-ups
+  mcai lint <build.ts|file.mcfunction> [--export name]             Run spatial, door, interior, & redstone linter
   mcai compare <fileA> <fileB> [--out comparison.png]              Side-by-side comparison PNG + scorecard
   mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]
                                                                    Interactive 3D browser viewer
@@ -105,9 +114,10 @@ function simUsage(): void {
   console.log(`mcai sim - Headless Minecraft server & live physics verification
 
 Subcommands:
-  mcai sim start [--jar server.jar] [--port 25566] [--rcon-port 25575] [--dir ~/.mcai/sim]
+  mcai sim start [--jar server.jar] [--port 25566] [--rcon-port 25575] [--vanilla] [--dir ~/.mcai/sim]
   mcai sim stop [--dir ~/.mcai/sim]
   mcai sim status [--dir ~/.mcai/sim]
+  mcai sim bot <spawn|kill> [--name mcai_bot] [--at x,y,z] [--gamemode creative] [--dir ~/.mcai/sim]
   mcai sim rcon "<cmd1>" ["<cmd2>" ...] [--dir ~/.mcai/sim]
   mcai sim place <build.ts|file.mcfunction> --at x,y,z [--export name] [--clear-pad 2] [--dir ~/.mcai/sim]
   mcai sim tick <step N | rate R | sprint N | freeze | unfreeze | query> [--dir ~/.mcai/sim]
@@ -153,6 +163,13 @@ const VALUE_FLAGS = new Set([
   "--assets",
   "--sprint-ticks",
   "--random-tick-speed",
+  "--eye",
+  "--look",
+  "--fov",
+  "--width",
+  "--height",
+  "--name",
+  "--gamemode",
 ]);
 
 function positionalArgs(args: string[]): string[] {
@@ -497,6 +514,38 @@ async function runCompare(args: string[]): Promise<void> {
   console.log(`\nComparison image: ${outPath}`);
 }
 
+async function runRenderPerspective(args: string[]): Promise<void> {
+  const pos = positionalArgs(args);
+  const inputPath = pos[0];
+  if (!inputPath) {
+    console.error("Usage: mcai render <build.ts|.nbt|.litematic|.schem> --eye x,y,z --look tx,ty,tz [--fov 72] [--out view.png]");
+    process.exit(1);
+  }
+  const eye = parseTuple3(getFlag(args, "--eye"), "--eye");
+  const look = parseTuple3(getFlag(args, "--look"), "--look");
+  const fov = getFlag(args, "--fov") ? Number(getFlag(args, "--fov")) : 72;
+  const width = getFlag(args, "--width") ? Number(getFlag(args, "--width")) : 960;
+  const height = getFlag(args, "--height") ? Number(getFlag(args, "--height")) : 600;
+  const outPath = resolve(getFlag(args, "--out") ?? "view.png");
+
+  const loaded = await loadBuild(inputPath, {
+    exportName: getFlag(args, "--export"),
+    focus: getFlag(args, "--focus"),
+  });
+  mkdirSync(dirname(outPath), { recursive: true });
+  const png = renderPerspectiveView(loaded.grid, {
+    eye,
+    look,
+    fov,
+    width,
+    height,
+    title: loaded.label,
+    assetsDir: getFlag(args, "--assets"),
+  });
+  writeFileSync(outPath, png);
+  console.log(`Rendered perspective view: ${outPath} (${width}x${height}, fov=${fov})`);
+}
+
 function runView(args: string[]): void {
   const pos = positionalArgs(args);
   if (pos.length === 0) {
@@ -525,11 +574,25 @@ async function runSim(args: string[]): Promise<void> {
       const port = getFlag(rest, "--port") ? Number(getFlag(rest, "--port")) : undefined;
       const rconPort = getFlag(rest, "--rcon-port") ? Number(getFlag(rest, "--rcon-port")) : undefined;
       const jar = getFlag(rest, "--jar");
-      const state = await simStart({ dir, jar, port, rconPort });
-      console.log(`Server running (pid ${state.pid})`);
+      const carpet = hasFlag(rest, "--vanilla") ? false : hasFlag(rest, "--carpet") ? true : undefined;
+      const state = await simStart({ dir, jar, port, rconPort, carpet });
+      console.log(`Server running (pid ${state.pid}, ${state.carpet ? "Fabric+Carpet" : "Vanilla"})`);
       console.log(`  Minecraft: localhost:${state.port}`);
       console.log(`  RCON:      localhost:${state.rconPort}`);
       console.log(`  Dir:       ${state.dir}`);
+      break;
+    }
+    case "bot": {
+      const action = positionalArgs(rest)[0] as "spawn" | "kill" | undefined;
+      if (action !== "spawn" && action !== "kill") {
+        console.error("Usage: mcai sim bot <spawn|kill> [--name mcai_bot] [--at x,y,z] [--gamemode creative]");
+        process.exit(1);
+      }
+      const name = getFlag(rest, "--name") ?? "mcai_bot";
+      const at = getFlag(rest, "--at") ? parseTuple3(getFlag(rest, "--at"), "--at") : undefined;
+      const gamemode = (getFlag(rest, "--gamemode") ?? "creative") as "creative" | "survival" | "spectator";
+      const out = await simBot(action, { name, at, gamemode, dir });
+      console.log(out || `Bot ${name}: ${action} done.`);
       break;
     }
     case "stop": {
@@ -727,6 +790,9 @@ switch (cmd) {
     break;
   case "inspect":
     await runInspect(rest);
+    break;
+  case "render":
+    await runRenderPerspective(rest);
     break;
   case "lint":
     await runLint(rest);

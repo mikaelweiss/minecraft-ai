@@ -5,13 +5,14 @@ import { parseMcfunction } from "./baseline";
 import { type LintReport, lintGrid } from "./linter";
 import { readLitematic } from "./litematic";
 import { readStructureNbt } from "./nbt";
+import { readSpongeSchematic } from "./schematic";
 import { type InteriorZone, type PartDef, type SymmetryDecl, compilePart, isPartDef } from "./sdk";
 import type { VoxelGrid } from "./voxel";
 
 export interface LoadedBuild {
   label: string;
   path: string;
-  mode: "ts" | "baseline" | "litematic" | "nbt";
+  mode: "ts" | "baseline" | "litematic" | "schem" | "nbt";
   exportName?: string;
   availableExports: string[];
   grid: VoxelGrid;
@@ -101,6 +102,22 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
       label: basename(abs),
       path: abs,
       mode: "litematic",
+      availableExports: [],
+      grid,
+      interiors: [],
+      lint,
+      errors: [],
+    };
+  }
+
+  if (abs.endsWith(".schem")) {
+    const rawGrid = readSpongeSchematic(readFileSync(abs));
+    const lint = lintGrid(rawGrid);
+    const grid = options?.maxY !== undefined ? rawGrid.filter({ maxY: options.maxY }) : rawGrid;
+    return {
+      label: basename(abs),
+      path: abs,
+      mode: "schem",
       availableExports: [],
       grid,
       interiors: [],

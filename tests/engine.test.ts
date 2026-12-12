@@ -9,7 +9,8 @@ import { readLitematic } from "../src/litematic";
 import { loadBuild } from "../src/loader";
 import { MinecraftModelResolver } from "../src/mcmodels";
 import { readStructureNbt, writeStructureNbt } from "../src/nbt";
-import { renderBuildSheet, renderComparisonImage } from "../src/renderer";
+import { renderBuildSheet, renderComparisonImage, renderPerspectiveView } from "../src/renderer";
+import { readSpongeSchematic } from "../src/schematic";
 import { compilePart, part } from "../src/sdk";
 import { blockToSymbol, renderHorizontalSlice } from "../src/slices";
 
@@ -317,5 +318,92 @@ describe("benchmark harness utilities", () => {
     expect(lines[0].result.serverInfo.name).toBe("minecraft-rcon-mcp");
     expect(lines[1].result.tools.map((t: { name: string }) => t.name)).toContain("run_command");
     expect(typeof readLitematic).toBe("function");
+    expect(typeof readSpongeSchematic).toBe("function");
+  });
+});
+
+describe("geometry helpers, eye camera, and expanded door/interior linter", () => {
+  test("doubleDoor sets outer hinges across all 4 facings and passes lint cleanly", () => {
+    const wall = part("door_wall", (b) => {
+      b.fill([0, 0, 0], [15, 0, 15], "stone_bricks");
+      // South-facing wall with 2-wide opening at x=2..3, z=2
+      b.fill([1, 1, 2], [4, 3, 2], "stone_bricks");
+      b.doubleDoor([2, 1, 2], "dark_oak_door", "south", { carvePassage: true });
+      // North-facing wall with 2-wide opening at x=8..9, z=2
+      b.fill([7, 1, 2], [10, 3, 2], "stone_bricks");
+      b.doubleDoor([8, 1, 2], "dark_oak_door", "north", { carvePassage: true });
+      // East-facing wall with 2-wide opening at x=2, z=8..9
+      b.fill([2, 1, 7], [2, 3, 10], "stone_bricks");
+      b.doubleDoor([2, 1, 8], "spruce_door", "east", { carvePassage: true });
+      // West-facing wall with 2-wide opening at x=10, z=8..9
+      b.fill([10, 1, 7], [10, 3, 10], "stone_bricks");
+      b.doubleDoor([10, 1, 8], "spruce_door", "west", { carvePassage: true });
+    });
+
+    const compiled = compilePart(wall);
+    const lint = lintGrid(compiled.grid);
+    expect(lint.ok).toBe(true);
+    expect(lint.countsByCategory.door_malformed).toBe(0);
+    expect(lint.countsByCategory.door_blocked).toBe(0);
+
+    // South-facing: (2,1,2) is west (right when facing south), (3,1,2) is east (left)
+    expect(compiled.grid.get(2, 1, 2)?.states?.hinge).toBe("right");
+    expect(compiled.grid.get(3, 1, 2)?.states?.hinge).toBe("left");
+    // North-facing: (8,1,2) is west (left when facing north), (9,1,2) is east (right)
+    expect(compiled.grid.get(8, 1, 2)?.states?.hinge).toBe("left");
+    expect(compiled.grid.get(9, 1, 2)?.states?.hinge).toBe("right");
+  });
+
+  test("linter flags reversed double-door hinges, unsupported attachments, blocked stairs, and backwards chests", () => {
+    const buggy = part("buggy_room", (b) => {
+      b.fill([0, 0, 0], [10, 0, 10], "stone_bricks");
+      // Wall at z=2 with reversed south-facing double doors (hinges in middle)
+      b.fill([1, 1, 2], [4, 3, 2], "stone_bricks");
+      b.door([2, 1, 2], "oak_door", "south", { hinge: "left" });
+      b.door([3, 1, 2], "oak_door", "south", { hinge: "right" });
+      // Unattached hanging lantern and half bed
+      b.set([6, 3, 6], "lantern", { hanging: "true" });
+      b.set([7, 1, 6], "red_bed", { facing: "north", part: "foot" });
+      // Chest facing into solid wall
+      b.set([8, 1, 2], "stone_bricks");
+      b.set([8, 1, 3], "chest", { facing: "north" });
+      // Blocked staircase step
+      b.set([5, 1, 5], "stone_brick_stairs", { facing: "east", half: "bottom" });
+      b.set([6, 2, 5], "stone_brick_stairs", { facing: "east", half: "bottom" });
+      b.set([5, 2, 5], "stone_bricks");
+    });
+
+    const lint = lintGrid(compilePart(buggy).grid);
+    expect(lint.ok).toBe(false);
+    expect(lint.countsByCategory.door_malformed).toBeGreaterThanOrEqual(2);
+    expect(lint.countsByCategory.attachment).toBeGreaterThanOrEqual(2);
+    expect(lint.countsByCategory.interior).toBeGreaterThanOrEqual(2);
+  });
+
+  test("3D geometry helpers (cylinder, cone, sphere, arch, scatter) and perspective renderer work cleanly", () => {
+    const tower = part("round_tower", (b) => {
+      const palette = { stone_bricks: 6, mossy_stone_bricks: 2, cracked_stone_bricks: 2 };
+      b.scatter([0, 0, 0], [12, 0, 12], palette);
+      b.cylinder([6, 1, 6], 4, 8, "stone_bricks", { hollow: true, palette });
+      b.cone([6, 9, 6], 4.5, 6, "deepslate_tiles", { hollow: true });
+      b.arch([6, 1, 2], 2, 1, "x", "chiseled_stone_bricks", { legHeight: 2, carveOpening: true });
+      b.sphere([6, 15, 6], 1, "gold_block");
+    });
+
+    const compiled = compilePart(tower);
+    expect(compiled.errors).toEqual([]);
+    expect(compiled.grid.size).toBeGreaterThan(200);
+    // Hollow cylinder interior at (6, 3, 6) should be air
+    expect(compiled.grid.get(6, 3, 6)).toBeUndefined();
+    // Arch opening at (6, 1, 2) should be carved air
+    expect(compiled.grid.get(6, 1, 2)).toBeUndefined();
+
+    const png = renderPerspectiveView(compiled.grid, {
+      eye: [6.5, 2.6, 0.5],
+      look: [6.5, 3.0, 6.5],
+      width: 320,
+      height: 200,
+    });
+    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
   });
 });

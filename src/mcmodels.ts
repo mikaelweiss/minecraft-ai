@@ -18,11 +18,13 @@ export interface ResolvedQuad {
   translucent?: boolean;
   doubleSided?: boolean;
   shade?: boolean;
+  cullDir?: 0 | 1 | 2 | 3 | 4 | 5;
 }
 
 export interface ResolvedModel {
   key: string;
   quads: ResolvedQuad[];
+  fullOpaque: boolean;
 }
 
 interface VariantApply {
@@ -111,6 +113,93 @@ const DEFAULT_STATES: Record<string, string> = {
 
 function stripNamespace(ref: string): string {
   return ref.replace(/^minecraft:/, "");
+}
+
+const NON_OPAQUE_CUBE_IDS = new Set([
+  "water",
+  "lava",
+  "ice",
+  "frosted_ice",
+  "slime_block",
+  "honey_block",
+  "spawner",
+  "trial_spawner",
+  "mangrove_roots",
+  "barrier",
+  "light",
+  "scaffolding",
+  "mob_spawner",
+  "beacon",
+  "tinted_glass",
+  "powder_snow",
+  "mud",
+  "soul_sand",
+  "farmland",
+  "dirt_path",
+]);
+
+function quadCullDir(corners: [Vec3Tuple, Vec3Tuple, Vec3Tuple, Vec3Tuple], normal: Vec3Tuple): 0 | 1 | 2 | 3 | 4 | 5 | undefined {
+  const eps = 0.002;
+  if (normal[0] > 0.99 && corners.every((c) => c[0] >= 1 - eps)) return 0;
+  if (normal[0] < -0.99 && corners.every((c) => c[0] <= eps)) return 1;
+  if (normal[1] > 0.99 && corners.every((c) => c[1] >= 1 - eps)) return 2;
+  if (normal[1] < -0.99 && corners.every((c) => c[1] <= eps)) return 3;
+  if (normal[2] > 0.99 && corners.every((c) => c[2] >= 1 - eps)) return 4;
+  if (normal[2] < -0.99 && corners.every((c) => c[2] <= eps)) return 5;
+  return undefined;
+}
+
+function isFullFaceQuad(corners: [Vec3Tuple, Vec3Tuple, Vec3Tuple, Vec3Tuple], dir: number): boolean {
+  const axisA = dir < 2 ? 1 : 0;
+  const axisB = dir < 4 ? 2 : 1;
+  let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+  for (const c of corners) {
+    if (c[axisA] < minA) minA = c[axisA];
+    if (c[axisA] > maxA) maxA = c[axisA];
+    if (c[axisB] < minB) minB = c[axisB];
+    if (c[axisB] > maxB) maxB = c[axisB];
+  }
+  return minA <= 0.002 && maxA >= 0.998 && minB <= 0.002 && maxB >= 0.998;
+}
+
+function computeFullOpaque(blockId: string, quads: ResolvedQuad[]): boolean {
+  if (
+    NON_OPAQUE_CUBE_IDS.has(blockId) ||
+    blockId.includes("glass") ||
+    blockId.includes("leaves") ||
+    blockId.includes("grate") ||
+    blockId.includes("bars") ||
+    blockId.includes("pane") ||
+    blockId.includes("fence") ||
+    blockId.includes("wall") ||
+    blockId.includes("door") ||
+    blockId.includes("trapdoor") ||
+    blockId.includes("stairs") ||
+    blockId.includes("slab") ||
+    blockId.includes("carpet") ||
+    blockId.includes("bed") ||
+    blockId.includes("chest") ||
+    blockId.includes("banner") ||
+    blockId.includes("sign") ||
+    blockId.includes("lantern") ||
+    blockId.includes("torch") ||
+    blockId.includes("rail") ||
+    blockId.includes("piston") ||
+    blockId.includes("hopper") ||
+    blockId.includes("cauldron") ||
+    blockId.includes("anvil") ||
+    blockId.includes("chain")
+  ) {
+    return false;
+  }
+  let mask = 0;
+  for (const q of quads) {
+    if (q.translucent) return false;
+    if (q.cullDir !== undefined && isFullFaceQuad(q.v, q.cullDir)) {
+      mask |= 1 << q.cullDir;
+    }
+  }
+  return mask === 0b111111;
 }
 
 function defaultStateFor(blockId: string, prop: string): string | undefined {
@@ -545,7 +634,12 @@ export class MinecraftModelResolver {
 
     const entityFallback = fallbackQuadsForEntityBlock(block);
     if (entityFallback) {
-      const res: ResolvedModel = { key, quads: entityFallback };
+      for (const q of entityFallback) q.cullDir = quadCullDir(q.v, q.normal);
+      const res: ResolvedModel = {
+        key,
+        quads: entityFallback,
+        fullOpaque: computeFullOpaque(block.id, entityFallback),
+      };
       this.resolvedCache.set(key, res);
       return res;
     }
@@ -623,6 +717,7 @@ export class MinecraftModelResolver {
             translucent: isGlassBlock || resolvedTex.forceTranslucent,
             doubleSided: isThin || Boolean(elem.rotation),
             shade: elem.shade !== false,
+            cullDir: quadCullDir(corners, normal),
           });
         }
       }
@@ -630,10 +725,16 @@ export class MinecraftModelResolver {
 
     // Fallback cube if a block had no elements (e.g. unknown or custom block)
     if (quads.length === 0) {
-      quads.push(...makeSimpleBoxQuads([0, 0, 0], [16, 16, 16], `block/${block.id}`));
+      const fallback = makeSimpleBoxQuads([0, 0, 0], [16, 16, 16], `block/${block.id}`);
+      for (const q of fallback) q.cullDir = quadCullDir(q.v, q.normal);
+      quads.push(...fallback);
     }
 
-    const result: ResolvedModel = { key, quads };
+    const result: ResolvedModel = {
+      key,
+      quads,
+      fullOpaque: computeFullOpaque(block.id, quads),
+    };
     this.resolvedCache.set(key, result);
     return result;
   }
