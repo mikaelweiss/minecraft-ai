@@ -1,10 +1,17 @@
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { BlockSpec, BlockStates } from "./voxel";
 
-export const DEFAULT_ASSETS_DIR =
-  process.env.MINECRAFT_ASSETS_DIR ??
-  "/Users/mikaelweiss/code/minecraft/src/assets/minecraft";
+export function resolveAssetsDir(explicit?: string): string {
+  const dir = explicit ?? process.env.MINECRAFT_ASSETS_DIR ?? join(homedir(), ".mcai", "assets", "minecraft");
+  if (!existsSync(join(dir, "blockstates"))) {
+    throw new Error(
+      `Minecraft assets not found at ${dir}. Set MINECRAFT_ASSETS_DIR or extract them from the client jar: unzip client.jar 'assets/minecraft/*' -d ~/.mcai`,
+    );
+  }
+  return dir;
+}
 
 export type Vec3Tuple = [number, number, number];
 export type UVTuple = [number, number];
@@ -526,7 +533,11 @@ export class MinecraftModelResolver {
   private modelCache = new Map<string, ModelFile | null>();
   private resolvedCache = new Map<string, ResolvedModel>();
 
-  constructor(public readonly assetsDir: string = DEFAULT_ASSETS_DIR) {}
+  public readonly assetsDir: string;
+
+  constructor(assetsDir?: string) {
+    this.assetsDir = resolveAssetsDir(assetsDir);
+  }
 
   private readBlockstate(blockId: string): BlockstateFile | null {
     const mapped = blockId === "chain" ? "iron_chain" : blockId;

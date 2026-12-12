@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PNG } from "pngjs";
-import { DEFAULT_ASSETS_DIR } from "./mcmodels";
+import { resolveAssetsDir } from "./mcmodels";
 
 export interface Texture16 {
   width: number;
@@ -47,7 +47,11 @@ export class TextureAtlas {
   private spriteCache = new Map<string, Texture16>();
   private croppedPngCache = new Map<string, Buffer | null>();
 
-  constructor(private assetsDir: string = DEFAULT_ASSETS_DIR) {}
+  private readonly assetsDir: string;
+
+  constructor(assetsDir?: string) {
+    this.assetsDir = resolveAssetsDir(assetsDir);
+  }
 
   private resolveSpriteFile(sprite: string): string | null {
     const clean = sprite.replace(/^minecraft:/, "").replace(/^\/+/, "");

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { type LoadedBuild, loadBuild } from "./loader";
-import { DEFAULT_ASSETS_DIR, MinecraftModelResolver, type ResolvedQuad } from "./mcmodels";
+import { MinecraftModelResolver, type ResolvedQuad } from "./mcmodels";
 import { TextureAtlas } from "./textures";
 
 function serializeBuild(b: LoadedBuild, resolver: MinecraftModelResolver) {
@@ -399,9 +399,8 @@ export interface ViewerOptions {
 
 export function startViewer(targets: string[], options?: ViewerOptions) {
   const port = options?.port ?? 3456;
-  const assetsDir = options?.assetsDir ?? DEFAULT_ASSETS_DIR;
-  const resolver = new MinecraftModelResolver(assetsDir);
-  const atlas = new TextureAtlas(assetsDir);
+  const resolver = new MinecraftModelResolver(options?.assetsDir);
+  const atlas = new TextureAtlas(resolver.assetsDir);
 
   const server = Bun.serve({
     port,

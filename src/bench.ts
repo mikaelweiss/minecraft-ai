@@ -10,7 +10,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { lintGrid } from "./linter";
 import { loadBuild } from "./loader";
-import { DEFAULT_ASSETS_DIR } from "./mcmodels";
+import { resolveAssetsDir } from "./mcmodels";
 import { writeStructureNbt } from "./nbt";
 import { renderBuildSheet } from "./renderer";
 import {
@@ -512,7 +512,7 @@ async function runSingleArm(
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     PATH: buildCleanPathWithoutMcai(),
-    MINECRAFT_ASSETS_DIR: opts.assetsDir ?? DEFAULT_ASSETS_DIR,
+    MINECRAFT_ASSETS_DIR: resolveAssetsDir(opts.assetsDir),
     MINECRAFT_SERVER_JAR: jarPath,
     MCAI_SIM_DIR: simDir,
     MCAI_SIM_PORT: String(mcPort),

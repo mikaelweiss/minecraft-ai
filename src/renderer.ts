@@ -2,7 +2,6 @@ import { PNG } from "pngjs";
 import { Canvas, type RGBA } from "./font";
 import type { LintReport } from "./linter";
 import {
-  DEFAULT_ASSETS_DIR,
   MinecraftModelResolver,
   type ResolvedModel,
   type ResolvedQuad,
@@ -707,9 +706,8 @@ function renderOrthoPanel(
 }
 
 export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): RenderedPack {
-  const assetsDir = options.assetsDir ?? DEFAULT_ASSETS_DIR;
-  const resolver = new MinecraftModelResolver(assetsDir);
-  const atlas = new TextureAtlas(assetsDir);
+  const resolver = new MinecraftModelResolver(options.assetsDir);
+  const atlas = new TextureAtlas(resolver.assetsDir);
   const scene = buildRenderScene(grid, resolver);
   const bounds = scene.bounds;
   const labelColorIndex = new Map<string, number>();
@@ -835,10 +833,10 @@ export function renderComparisonImage(
   rightGrid: VoxelGrid,
   leftMeta: { title: string; lint: LintReport },
   rightMeta: { title: string; lint: LintReport },
-  assetsDir = DEFAULT_ASSETS_DIR,
+  assetsDir?: string,
 ): Buffer {
   const resolver = new MinecraftModelResolver(assetsDir);
-  const atlas = new TextureAtlas(assetsDir);
+  const atlas = new TextureAtlas(resolver.assetsDir);
   const w = 560;
   const h = 400;
   const headerH = 54;
@@ -973,9 +971,8 @@ function drawPerspTriangle(
 }
 
 export function renderPerspectiveView(grid: VoxelGrid, options: PerspectiveRenderOptions): Buffer {
-  const assetsDir = options.assetsDir ?? DEFAULT_ASSETS_DIR;
-  const resolver = new MinecraftModelResolver(assetsDir);
-  const atlas = new TextureAtlas(assetsDir);
+  const resolver = new MinecraftModelResolver(options.assetsDir);
+  const atlas = new TextureAtlas(resolver.assetsDir);
   const scene = buildRenderScene(grid, resolver);
 
   const width = options.width ?? 960;

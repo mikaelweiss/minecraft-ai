@@ -69,8 +69,6 @@ export function resolveServerJar(explicit?: string): string {
     explicit,
     process.env.MINECRAFT_SERVER_JAR,
     join(homedir(), ".mcai", "server.jar"),
-    "/Users/mikaelweiss/code/minecraft/jar/server.jar",
-    "/private/tmp/claude-501/s/637026465814/scratchpad/server/server.jar",
   ].filter(Boolean) as string[];
 
   for (const c of candidates) {
