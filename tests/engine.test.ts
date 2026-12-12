@@ -1,13 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseMcfunction } from "../src/baseline";
 import { lintGrid } from "../src/linter";
 import { readLitematic, writeLitematic } from "../src/litematic";
 import { loadBuild } from "../src/loader";
 import { MinecraftModelResolver } from "../src/mcmodels";
 import { readStructureNbt, writeStructureNbt } from "../src/nbt";
-import { renderBuildSheet, renderComparisonImage, renderPerspectiveView } from "../src/renderer";
+import { renderBuildSheet, renderPerspectiveView } from "../src/renderer";
 import { compilePart, part } from "../src/sdk";
 import { blockToSymbol, renderHorizontalSlice } from "../src/slices";
 
@@ -118,7 +116,6 @@ describe("diverse examples and multi-scale inspection", () => {
     expect(focused.grid.size).toBeLessThan(full.grid.size / 5);
 
     const rendered = renderBuildSheet(focused.grid, {
-      annotated: true,
       title: focused.label,
       focusPrefix: "castle_keep/interior/throne_room",
       lint: focused.lint,
@@ -126,28 +123,16 @@ describe("diverse examples and multi-scale inspection", () => {
     expect(rendered.sheetPng.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
   });
 
-  test("baseline linter catches unsupported redstone, floating blocks, and missing facing", () => {
-    const src = readFileSync(join(ROOT, "examples/baseline_redstone.mcfunction"), "utf8");
-    const parsed = parseMcfunction(src);
-    expect(parsed.errors).toEqual([]);
+  test("loads .mcfunction files and lints unsupported redstone, floating blocks, and missing facing", async () => {
+    const loaded = await loadBuild(join(ROOT, "tests/fixtures/broken_redstone.mcfunction"));
+    expect(loaded.mode).toBe("mcfunction");
+    expect(loaded.errors).toEqual([]);
 
-    const lint = lintGrid(parsed.grid);
+    const lint = loaded.lint;
     expect(lint.ok).toBe(false);
     expect(lint.countsByCategory.floating).toBeGreaterThanOrEqual(1);
     expect(lint.countsByCategory.redstone_support).toBeGreaterThanOrEqual(1);
     expect(lint.countsByCategory.orientation).toBeGreaterThanOrEqual(1);
-  });
-
-  test("renders comparison image between TS redstone and raw baseline", async () => {
-    const tsBuild = await loadBuild(join(ROOT, "examples/redstone_clock_piston.ts"));
-    const baseBuild = await loadBuild(join(ROOT, "examples/baseline_redstone.mcfunction"));
-    const png = renderComparisonImage(
-      tsBuild.grid,
-      baseBuild.grid,
-      { title: tsBuild.label, lint: tsBuild.lint },
-      { title: baseBuild.label, lint: baseBuild.lint },
-    );
-    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
   });
 });
 

@@ -2,12 +2,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { parseMcfunction } from "./baseline";
 import { formatLintReport } from "./linter";
 import { writeLitematic } from "./litematic";
 import { loadBuild } from "./loader";
 import { writeStructureNbt } from "./nbt";
-import { renderBuildSheet, renderComparisonImage, renderPerspectiveView } from "./renderer";
+import { renderBuildSheet, renderPerspectiveView } from "./renderer";
 import { diffGrids, simBot, simItems, simPlace, simRcon, simScan, simStart, simStatus, simStop } from "./sim";
 import { renderHorizontalSlice, renderKeySlices, renderVerticalSliceX, renderVerticalSliceZ } from "./slices";
 import { startViewer } from "./viewer";
@@ -199,15 +198,13 @@ function outDirFor(input: Input, file: string): string {
   return outDir;
 }
 
-function initWorkspace(targetDir: string, mode: string): void {
-  if (mode !== "ts" && mode !== "baseline") throw new UsageError(`Invalid --mode "${mode}" (expected ts or baseline)`);
+function initWorkspace(targetDir: string): void {
   const absDir = resolve(targetDir);
   mkdirSync(absDir, { recursive: true });
 
-  if (mode === "ts") {
-    writeFileSync(
-      join(absDir, "build.ts"),
-      `import { part } from "${SDK_PATH}";
+  writeFileSync(
+    join(absDir, "build.ts"),
+    `import { part } from "${SDK_PATH}";
 
 export const unit = part("unit", (b) => {
   b.fill([0, 0, 0], [4, 0, 4], "stone_bricks");
@@ -219,10 +216,10 @@ export default part("main", (b) => {
   b.place("base", unit, { at: [0, 0, 0] });
 });
 `,
-    );
-    writeFileSync(
-      join(absDir, "INSTRUCTIONS.md"),
-      `# TypeScript SDK Workspace
+  );
+  writeFileSync(
+    join(absDir, "INSTRUCTIONS.md"),
+    `# TypeScript SDK Workspace
 
 Build your structure in \`build.ts\` using \`part()\` components.
 
@@ -255,29 +252,9 @@ Print the SDK reference anytime:
 mcai api
 \`\`\`
 `,
-    );
-    console.log(`Initialized TypeScript workspace at ${absDir}`);
-    console.log(`Starter file: ${join(absDir, "build.ts")}`);
-  } else {
-    writeFileSync(
-      join(absDir, "build.mcfunction"),
-      `# Raw Minecraft commands (setblock and fill)\nfill 0 0 0 4 0 4 minecraft:stone_bricks\n`,
-    );
-    writeFileSync(
-      join(absDir, "INSTRUCTIONS.md"),
-      `# Baseline Mode Workspace
-
-Edit \`build.mcfunction\` with standard \`setblock\` and \`fill\` commands, then render:
-\`\`\`sh
-mcai build-raw build.mcfunction
-\`\`\`
-
-Inspect \`out/plain.png\` after each render.
-`,
-    );
-    console.log(`Initialized baseline workspace at ${absDir}`);
-    console.log(`Starter file: ${join(absDir, "build.mcfunction")}`);
-  }
+  );
+  console.log(`Initialized TypeScript workspace at ${absDir}`);
+  console.log(`Starter file: ${join(absDir, "build.ts")}`);
 }
 
 async function compile(input: Input): Promise<void> {
@@ -301,7 +278,6 @@ async function build(input: Input): Promise<void> {
 
   const loaded = await loadBuild(absIn, { exportName: input.str("export"), focus, maxY: input.num("cutaway-y") });
   const rendered = renderBuildSheet(loaded.grid, {
-    annotated: true,
     title: loaded.label,
     focusPrefix: focus,
     lint: loaded.lint,
@@ -381,28 +357,6 @@ async function build(input: Input): Promise<void> {
   console.log(`Minecraft Exports: ${mcfuncPath} | ${nbtPath} | ${litematicPath}`);
 }
 
-function buildRaw(input: Input): void {
-  const absIn = resolve(input.args[0]);
-  const outDir = outDirFor(input, absIn);
-
-  const parsed = parseMcfunction(readFileSync(absIn, "utf8"));
-  const rendered = renderBuildSheet(parsed.grid, { annotated: false });
-
-  const plainPath = join(outDir, "plain.png");
-  writeFileSync(plainPath, rendered.sheetPng);
-  for (const [viewName, buf] of Object.entries(rendered.views)) {
-    writeFileSync(join(outDir, `${viewName}.png`), buf);
-  }
-
-  console.log(`Parsed ${parsed.commandCount} command(s), placed ${parsed.grid.size} block(s).`);
-  if (parsed.errors.length > 0) {
-    console.log("Parse Errors:");
-    for (const err of parsed.errors.slice(0, 20)) console.log(`  - ${err}`);
-    if (parsed.errors.length > 20) console.log(`  ... and ${parsed.errors.length - 20} more`);
-  }
-  console.log(`Render: ${plainPath}`);
-}
-
 async function inspect(input: Input): Promise<void> {
   const absIn = resolve(input.args[0]);
   const focus = input.str("focus");
@@ -425,7 +379,6 @@ async function inspect(input: Input): Promise<void> {
   }
 
   const rendered = renderBuildSheet(loaded.grid, {
-    annotated: true,
     title: loaded.label,
     focusPrefix: focus,
     lint: loaded.lint,
@@ -467,37 +420,6 @@ async function lint(input: Input): Promise<void> {
   }
   console.log(formatLintReport(loaded.lint));
   process.exit(loaded.lint.ok ? 0 : 2);
-}
-
-async function compare(input: Input): Promise<void> {
-  const a = await loadBuild(input.args[0]);
-  const b = await loadBuild(input.args[1]);
-  const outPath = resolve(input.str("out") ?? "comparison.png");
-  mkdirSync(dirname(outPath), { recursive: true });
-
-  const png = renderComparisonImage(
-    a.grid,
-    b.grid,
-    { title: `${a.label} (${a.mode})`, lint: a.lint },
-    { title: `${b.label} (${b.mode})`, lint: b.lint },
-  );
-  writeFileSync(outPath, png);
-
-  const row = (metric: string, va: string | number, vb: string | number) =>
-    `${metric.padEnd(22)} | ${String(va).padEnd(24)} | ${String(vb)}`;
-
-  console.log(row("Metric", `${a.label} (${a.mode})`, `${b.label} (${b.mode})`));
-  console.log("-".repeat(76));
-  console.log(row("Blocks", a.grid.size, b.grid.size));
-  console.log(row("Lint status", a.lint.ok ? "PASS" : "FAIL", b.lint.ok ? "PASS" : "FAIL"));
-  console.log(row("Total errors", a.lint.errorCount, b.lint.errorCount));
-  console.log(row("Total warnings", a.lint.warningCount, b.lint.warningCount));
-  console.log(row("Disconnected clusters", a.lint.countsByCategory.floating, b.lint.countsByCategory.floating));
-  console.log(row("Redstone support", a.lint.countsByCategory.redstone_support, b.lint.countsByCategory.redstone_support));
-  console.log(row("Attachment / 2-part", a.lint.countsByCategory.attachment, b.lint.countsByCategory.attachment));
-  console.log(row("Orientation issues", a.lint.countsByCategory.orientation, b.lint.countsByCategory.orientation));
-  console.log(row("Part overlaps", a.lint.countsByCategory.part_overlap, b.lint.countsByCategory.part_overlap));
-  console.log(`\nComparison image: ${outPath}`);
 }
 
 const SIM_COMMANDS: Record<string, Command> = {
@@ -617,7 +539,7 @@ const SIM_COMMANDS: Record<string, Command> = {
       if (renderOut) {
         const absOut = resolve(renderOut);
         mkdirSync(dirname(absOut), { recursive: true });
-        const rendered = renderBuildSheet(scanned.grid, { annotated: true, title: `LIVE SCAN (${at.join(",")})` });
+        const rendered = renderBuildSheet(scanned.grid, { title: `LIVE SCAN (${at.join(",")})` });
         writeFileSync(absOut, rendered.sheetPng);
         console.log(`Live Render: ${absOut}`);
       }
@@ -672,9 +594,8 @@ const SIM_COMMANDS: Record<string, Command> = {
 const COMMANDS: Record<string, Command> = {
   init: {
     args: "<dir>",
-    flags: { mode: "ts|baseline" },
-    summary: "Create an agent workspace",
-    run: (input) => initWorkspace(input.args[0], input.str("mode") ?? "ts"),
+    summary: "Create an agent workspace with a starter build.ts",
+    run: (input) => initWorkspace(input.args[0]),
   },
   compile: {
     args: "<build.ts>",
@@ -688,12 +609,6 @@ const COMMANDS: Record<string, Command> = {
     summary:
       "Render annotated.png, print the hierarchy, slices, and lint report, and export .mcfunction, .nbt, and .litematic. Accepts .ts, .litematic, .schem, .nbt, and .mcfunction",
     run: build,
-  },
-  "build-raw": {
-    args: "<file.mcfunction>",
-    flags: { out: "dir" },
-    summary: "Render raw setblock and fill commands to an unannotated plain.png",
-    run: buildRaw,
   },
   inspect: {
     args: "<file>",
@@ -722,12 +637,6 @@ const COMMANDS: Record<string, Command> = {
     flags: EXPORT,
     summary: "Run the block physics and redstone linter",
     run: lint,
-  },
-  compare: {
-    args: "<fileA> <fileB>",
-    flags: { out: "comparison.png" },
-    summary: "Render a side-by-side comparison PNG and print a scorecard",
-    run: compare,
   },
   view: {
     args: "<fileA> [fileB]",

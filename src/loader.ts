@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseMcfunction } from "./baseline";
+import { parseMcfunction } from "./mcfunction";
 import { type LintReport, lintGrid } from "./linter";
 import { readLitematic } from "./litematic";
 import { readStructureNbt } from "./nbt";
@@ -12,7 +12,7 @@ import type { VoxelGrid } from "./voxel";
 export interface LoadedBuild {
   label: string;
   path: string;
-  mode: "ts" | "baseline" | "litematic" | "schem" | "nbt";
+  mode: "ts" | "mcfunction" | "litematic" | "schem" | "nbt";
   exportName?: string;
   availableExports: string[];
   grid: VoxelGrid;
@@ -145,7 +145,7 @@ export async function loadBuild(filePath: string, options?: LoadOptions): Promis
   return {
     label: basename(abs),
     path: abs,
-    mode: "baseline",
+    mode: "mcfunction",
     availableExports: [],
     grid,
     lint,

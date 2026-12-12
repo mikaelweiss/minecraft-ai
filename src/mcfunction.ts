@@ -1,6 +1,6 @@
 import { VoxelGrid, isAirId, parseBlockString } from "./voxel";
 
-export interface BaselineParseResult {
+export interface McfunctionParseResult {
   grid: VoxelGrid;
   commandCount: number;
   errors: string[];
@@ -16,7 +16,7 @@ function parseCoord(token: string): number {
   return Math.round(val);
 }
 
-export function parseMcfunction(source: string): BaselineParseResult {
+export function parseMcfunction(source: string): McfunctionParseResult {
   const grid = new VoxelGrid();
   const errors: string[] = [];
   let commandCount = 0;

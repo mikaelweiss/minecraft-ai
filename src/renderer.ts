@@ -18,7 +18,6 @@ import {
 } from "./voxel";
 
 export interface RenderOptions {
-  annotated: boolean;
   title?: string;
   focusPrefix?: string;
   lint?: LintReport;
@@ -206,7 +205,7 @@ function shadeForNormal(n: Vec3Tuple, useShade: boolean): number {
 function drawTexturedTriangle(
   canvas: Canvas,
   zbuf: Float32Array,
-  ownerBuf: (string | null)[] | undefined,
+  ownerBuf: (string | null)[],
   a: ProjectedVertex,
   b: ProjectedVertex,
   c: ProjectedVertex,
@@ -261,7 +260,7 @@ function drawTexturedTriangle(
       } else {
         zbuf[idx] = z;
         canvas.blendPixel(px, py, r, g, bl, alpha);
-        if (ownerBuf && label) ownerBuf[idx] = label;
+        if (label) ownerBuf[idx] = label;
       }
     }
   }
@@ -270,7 +269,7 @@ function drawTexturedTriangle(
 function rasterizeQuads(
   canvas: Canvas,
   zbuf: Float32Array,
-  ownerBuf: (string | null)[] | undefined,
+  ownerBuf: (string | null)[],
   opaque: PreparedQuad[],
   translucent: PreparedQuad[],
 ): void {
@@ -415,7 +414,6 @@ function renderIsometricPanel(
   flipUV: boolean,
   width: number,
   height: number,
-  annotated: boolean,
   panelTitle: string,
   labelColorIndex: Map<string, number>,
   focusPrefix?: string,
@@ -436,8 +434,8 @@ function renderIsometricPanel(
   const spanY = bounds.maxY - bounds.minY + 1;
   const spanZ = bounds.maxZ - bounds.minZ + 1;
 
-  const padX = annotated ? 112 : 28;
-  const padTop = annotated ? 34 : 24;
+  const padX = 112;
+  const padTop = 34;
   const padBottom = 24;
   const usableW = Math.max(80, width - padX * 2);
   const usableH = Math.max(80, height - padTop - padBottom);
@@ -490,22 +488,18 @@ function renderIsometricPanel(
   canvas.drawLine(gX[0], gX[1], gXZ[0], gXZ[1], gridCol);
   canvas.drawLine(gZ[0], gZ[1], gXZ[0], gXZ[1], gridCol);
 
-  if (annotated) {
-    const leftEdgePos = flipUV
-      ? project(bounds.minX + spanX * 0.5, bounds.minY, bounds.minZ - 1.1)
-      : project(bounds.minX + spanX * 0.5, bounds.minY, bounds.maxZ + 2.1);
-    const rightEdgePos = flipUV
-      ? project(bounds.minX - 1.1, bounds.minY, bounds.minZ + spanZ * 0.5)
-      : project(bounds.maxX + 2.1, bounds.minY, bounds.minZ + spanZ * 0.5);
-    canvas.drawText(flipUV ? "NORTH (-Z)" : "SOUTH (+Z)", leftEdgePos[0] - 28, leftEdgePos[1], [148, 163, 184, 255], 1);
-    canvas.drawText(flipUV ? "WEST (-X)" : "EAST (+X)", rightEdgePos[0] - 22, rightEdgePos[1], [148, 163, 184, 255], 1);
-  }
+  const leftEdgePos = flipUV
+    ? project(bounds.minX + spanX * 0.5, bounds.minY, bounds.minZ - 1.1)
+    : project(bounds.minX + spanX * 0.5, bounds.minY, bounds.maxZ + 2.1);
+  const rightEdgePos = flipUV
+    ? project(bounds.minX - 1.1, bounds.minY, bounds.minZ + spanZ * 0.5)
+    : project(bounds.maxX + 2.1, bounds.minY, bounds.minZ + spanZ * 0.5);
+  canvas.drawText(flipUV ? "NORTH (-Z)" : "SOUTH (+Z)", leftEdgePos[0] - 28, leftEdgePos[1], [148, 163, 184, 255], 1);
+  canvas.drawText(flipUV ? "WEST (-X)" : "EAST (+X)", rightEdgePos[0] - 22, rightEdgePos[1], [148, 163, 184, 255], 1);
 
   const viewDir: Vec3Tuple = flipUV ? [-0.577, 0.577, -0.577] : [0.577, 0.577, 0.577];
   const zbuf = new Float32Array(width * height).fill(-Infinity);
-  const ownerBuf: (string | null)[] | undefined = annotated
-    ? new Array<string | null>(width * height).fill(null)
-    : undefined;
+  const ownerBuf = new Array<string | null>(width * height).fill(null);
 
   const { opaque, translucent } = collectQuads(
     scene,
@@ -517,31 +511,29 @@ function renderIsometricPanel(
   );
   rasterizeQuads(canvas, zbuf, ownerBuf, opaque, translucent);
 
-  if (annotated && ownerBuf) {
-    const visibleSums = new Map<string, { sx: number; sy: number; n: number }>();
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        const lbl = ownerBuf[py * width + px];
-        if (!lbl) continue;
-        const acc = visibleSums.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
-        acc.sx += px;
-        acc.sy += py;
-        acc.n += 1;
-        visibleSums.set(lbl, acc);
-      }
+  const visibleSums = new Map<string, { sx: number; sy: number; n: number }>();
+  for (let py = 0; py < height; py++) {
+    for (let px = 0; px < width; px++) {
+      const lbl = ownerBuf[py * width + px];
+      if (!lbl) continue;
+      const acc = visibleSums.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
+      acc.sx += px;
+      acc.sy += py;
+      acc.n += 1;
+      visibleSums.set(lbl, acc);
     }
-    const anchors: ScreenAnchor[] = [];
-    for (const [label, acc] of visibleSums) {
-      if (acc.n < 20) continue;
-      anchors.push({
-        label,
-        sx: Math.round(acc.sx / acc.n),
-        sy: Math.round(acc.sy / acc.n),
-        color: colorForLabel(label, labelColorIndex),
-      });
-    }
-    drawCallouts(canvas, anchors, 28);
   }
+  const anchors: ScreenAnchor[] = [];
+  for (const [label, acc] of visibleSums) {
+    if (acc.n < 20) continue;
+    anchors.push({
+      label,
+      sx: Math.round(acc.sx / acc.n),
+      sy: Math.round(acc.sy / acc.n),
+      color: colorForLabel(label, labelColorIndex),
+    });
+  }
+  drawCallouts(canvas, anchors, 28);
 
   canvas.drawBadge(panelTitle, 8, 6, [15, 20, 28, 210], [226, 232, 240, 255], [71, 85, 105, 255], 1);
   return canvas;
@@ -556,7 +548,6 @@ function renderOrthoPanel(
   mode: OrthoMode,
   width: number,
   height: number,
-  annotated: boolean,
   panelTitle: string,
   labelColorIndex: Map<string, number>,
   focusPrefix?: string,
@@ -571,10 +562,10 @@ function renderOrthoPanel(
   const cols = mode === "front" || mode === "top" ? spanX : spanZ;
   const rows = mode === "top" ? spanZ : spanY;
 
-  const leftPad = annotated ? 36 : 16;
-  const rightPad = annotated ? 18 : 16;
-  const topPad = annotated ? 34 : 24;
-  const bottomPad = annotated ? 28 : 16;
+  const leftPad = 36;
+  const rightPad = 18;
+  const topPad = 34;
+  const bottomPad = 28;
 
   const cell = Math.max(
     5,
@@ -616,9 +607,7 @@ function renderOrthoPanel(
   };
 
   const zbuf = new Float32Array(width * height).fill(-Infinity);
-  const ownerBuf: (string | null)[] | undefined = annotated
-    ? new Array<string | null>(width * height).fill(null)
-    : undefined;
+  const ownerBuf = new Array<string | null>(width * height).fill(null);
 
   const { opaque, translucent } = collectQuads(
     scene,
@@ -630,7 +619,7 @@ function renderOrthoPanel(
   );
   rasterizeQuads(canvas, zbuf, ownerBuf, opaque, translucent);
 
-  if (mode === "top" && annotated) {
+  if (mode === "top") {
     const topMost = new Map<string, { y: number; px: number; py: number; blk: BlockSpec }>();
     for (const e of grid.entries()) {
       const k = `${e.x},${e.z}`;
@@ -649,54 +638,50 @@ function renderOrthoPanel(
     }
   }
 
-  if (annotated) {
-    const tickCol: RGBA = [148, 163, 184, 255];
-    const lineCol: RGBA = [148, 163, 184, 52];
-    const step = cols > 20 || rows > 20 ? 4 : cols > 10 || rows > 10 ? 2 : 1;
+  const tickCol: RGBA = [148, 163, 184, 255];
+  const lineCol: RGBA = [148, 163, 184, 52];
+  const step = cols > 20 || rows > 20 ? 4 : cols > 10 || rows > 10 ? 2 : 1;
 
-    for (let c = 0; c <= cols; c += step) {
-      const gx = ox + c * cell;
-      canvas.drawLine(gx, oy, gx, oy + gridH, lineCol, true);
-      if (c < cols) {
-        const val = mode === "right" ? bounds.maxZ - c : bounds.minX + c;
-        canvas.drawText(String(val), gx + 1, oy + gridH + 5, tickCol, 1);
-      }
+  for (let c = 0; c <= cols; c += step) {
+    const gx = ox + c * cell;
+    canvas.drawLine(gx, oy, gx, oy + gridH, lineCol, true);
+    if (c < cols) {
+      const val = mode === "right" ? bounds.maxZ - c : bounds.minX + c;
+      canvas.drawText(String(val), gx + 1, oy + gridH + 5, tickCol, 1);
     }
-    for (let r = 0; r <= rows; r += step) {
-      const gy = oy + r * cell;
-      canvas.drawLine(ox, gy, ox + gridW, gy, lineCol, true);
-      if (r < rows) {
-        const val = mode === "top" ? bounds.minZ + r : bounds.maxY - r;
-        canvas.drawText(String(val), Math.max(4, ox - 22), gy + 2, tickCol, 1);
-      }
+  }
+  for (let r = 0; r <= rows; r += step) {
+    const gy = oy + r * cell;
+    canvas.drawLine(ox, gy, ox + gridW, gy, lineCol, true);
+    if (r < rows) {
+      const val = mode === "top" ? bounds.minZ + r : bounds.maxY - r;
+      canvas.drawText(String(val), Math.max(4, ox - 22), gy + 2, tickCol, 1);
     }
+  }
 
-    const hAxis = mode === "right" ? "Z (S->N)" : "X";
-    const vAxis = mode === "top" ? "Z" : "Y";
-    canvas.drawText(hAxis, ox + gridW - 44, oy + gridH + 15, [100, 116, 139, 255], 1);
-    canvas.drawText(vAxis, 6, oy - 10, [100, 116, 139, 255], 1);
+  const hAxis = mode === "right" ? "Z (S->N)" : "X";
+  const vAxis = mode === "top" ? "Z" : "Y";
+  canvas.drawText(hAxis, ox + gridW - 44, oy + gridH + 15, [100, 116, 139, 255], 1);
+  canvas.drawText(vAxis, 6, oy - 10, [100, 116, 139, 255], 1);
 
-    if (ownerBuf) {
-      const hits = new Map<string, { sx: number; sy: number; n: number }>();
-      for (let py = oy; py < oy + gridH; py++) {
-        for (let px = ox; px < ox + gridW; px++) {
-          const lbl = ownerBuf[py * width + px];
-          if (!lbl) continue;
-          const acc = hits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
-          acc.sx += px;
-          acc.sy += py;
-          acc.n++;
-          hits.set(lbl, acc);
-        }
-      }
-      for (const [label, acc] of hits) {
-        const col = colorForLabel(label, labelColorIndex);
-        const sx = Math.round(acc.sx / acc.n);
-        const sy = Math.round(acc.sy / acc.n);
-        canvas.fillRect(sx - 2, sy - 2, 5, 5, col);
-        canvas.strokeRect(sx - 2, sy - 2, 5, 5, [15, 20, 28, 255]);
-      }
+  const hits = new Map<string, { sx: number; sy: number; n: number }>();
+  for (let py = oy; py < oy + gridH; py++) {
+    for (let px = ox; px < ox + gridW; px++) {
+      const lbl = ownerBuf[py * width + px];
+      if (!lbl) continue;
+      const acc = hits.get(lbl) ?? { sx: 0, sy: 0, n: 0 };
+      acc.sx += px;
+      acc.sy += py;
+      acc.n++;
+      hits.set(lbl, acc);
     }
+  }
+  for (const [label, acc] of hits) {
+    const col = colorForLabel(label, labelColorIndex);
+    const sx = Math.round(acc.sx / acc.n);
+    const sy = Math.round(acc.sy / acc.n);
+    canvas.fillRect(sx - 2, sy - 2, 5, 5, col);
+    canvas.strokeRect(sx - 2, sy - 2, 5, 5, [15, 20, 28, 255]);
   }
 
   canvas.drawBadge(panelTitle, 8, 6, [15, 20, 28, 210], [226, 232, 240, 255], [71, 85, 105, 255], 1);
@@ -714,7 +699,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
   const isoH = 420;
   const orthoW = 400;
   const orthoH = 310;
-  const headerH = options.annotated ? 42 : 0;
+  const headerH = 42;
   const gap = 8;
 
   const sheetW = isoW * 2 + gap * 3;
@@ -727,8 +712,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     false,
     isoW,
     isoH,
-    options.annotated,
-    options.annotated ? "ISO SE (FRONT + RIGHT)" : "VIEW 1",
+    "ISO SE (FRONT + RIGHT)",
     labelColorIndex,
     options.focusPrefix,
   );
@@ -738,8 +722,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     true,
     isoW,
     isoH,
-    options.annotated,
-    options.annotated ? "ISO NW (BACK + LEFT)" : "VIEW 2",
+    "ISO NW (BACK + LEFT)",
     labelColorIndex,
     options.focusPrefix,
   );
@@ -750,8 +733,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     "front",
     orthoW,
     orthoH,
-    options.annotated,
-    options.annotated ? "FRONT ELEVATION (SOUTH)" : "VIEW 3",
+    "FRONT ELEVATION (SOUTH)",
     labelColorIndex,
     options.focusPrefix,
   );
@@ -762,8 +744,7 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     "right",
     orthoW,
     orthoH,
-    options.annotated,
-    options.annotated ? "RIGHT ELEVATION (EAST)" : "VIEW 4",
+    "RIGHT ELEVATION (EAST)",
     labelColorIndex,
     options.focusPrefix,
   );
@@ -774,35 +755,32 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
     "top",
     orthoW,
     orthoH,
-    options.annotated,
-    options.annotated ? "TOP PLAN (NORTH UP)" : "VIEW 5",
+    "TOP PLAN (NORTH UP)",
     labelColorIndex,
     options.focusPrefix,
   );
 
-  if (options.annotated) {
-    sheet.fillRect(0, 0, sheetW, headerH, [15, 23, 42, 255]);
-    sheet.fillRect(0, headerH - 1, sheetW, 1, [51, 65, 85, 255]);
-    const w = bounds.maxX - bounds.minX + 1;
-    const h = bounds.maxY - bounds.minY + 1;
-    const d = bounds.maxZ - bounds.minZ + 1;
-    const title = options.title ?? "BUILD";
-    sheet.drawText(
-      `${title}   |   SIZE ${w}X${h}X${d}   |   ${grid.size} BLOCKS`,
-      14,
-      14,
-      [241, 245, 249, 255],
-      2,
-    );
-    if (options.lint) {
-      const lintText = options.lint.ok
-        ? `LINT PASS (${options.lint.warningCount} WARN)`
-        : `LINT FAIL: ${options.lint.errorCount} ERR`;
-      const bg: RGBA = options.lint.ok ? [22, 101, 52, 255] : [153, 27, 27, 255];
-      const border: RGBA = options.lint.ok ? [74, 222, 128, 255] : [248, 113, 113, 255];
-      const badgeW = sheet.measureText(lintText, 1).width + 10;
-      sheet.drawBadge(lintText, sheetW - badgeW - 14, 13, bg, [255, 255, 255, 255], border, 1);
-    }
+  sheet.fillRect(0, 0, sheetW, headerH, [15, 23, 42, 255]);
+  sheet.fillRect(0, headerH - 1, sheetW, 1, [51, 65, 85, 255]);
+  const w = bounds.maxX - bounds.minX + 1;
+  const h = bounds.maxY - bounds.minY + 1;
+  const d = bounds.maxZ - bounds.minZ + 1;
+  const title = options.title ?? "BUILD";
+  sheet.drawText(
+    `${title}   |   SIZE ${w}X${h}X${d}   |   ${grid.size} BLOCKS`,
+    14,
+    14,
+    [241, 245, 249, 255],
+    2,
+  );
+  if (options.lint) {
+    const lintText = options.lint.ok
+      ? `LINT PASS (${options.lint.warningCount} WARN)`
+      : `LINT FAIL: ${options.lint.errorCount} ERR`;
+    const bg: RGBA = options.lint.ok ? [22, 101, 52, 255] : [153, 27, 27, 255];
+    const border: RGBA = options.lint.ok ? [74, 222, 128, 255] : [248, 113, 113, 255];
+    const badgeW = sheet.measureText(lintText, 1).width + 10;
+    sheet.drawBadge(lintText, sheetW - badgeW - 14, 13, bg, [255, 255, 255, 255], border, 1);
   }
 
   sheet.blit(isoSE, gap, headerH + gap);
@@ -824,46 +802,6 @@ export function renderBuildSheet(grid: VoxelGrid, options: RenderOptions): Rende
       top: encodePng(top),
     },
   };
-}
-
-export function renderComparisonImage(
-  leftGrid: VoxelGrid,
-  rightGrid: VoxelGrid,
-  leftMeta: { title: string; lint: LintReport },
-  rightMeta: { title: string; lint: LintReport },
-): Buffer {
-  const resolver = new MinecraftModelResolver();
-  const atlas = new TextureAtlas();
-  const w = 560;
-  const h = 400;
-  const headerH = 54;
-  const gap = 12;
-  const totalW = w * 2 + gap * 3;
-  const totalH = headerH + h * 2 + gap * 3;
-  const canvas = new Canvas(totalW, totalH, [12, 16, 24, 255]);
-
-  canvas.fillRect(0, 0, totalW, headerH, [15, 23, 42, 255]);
-  canvas.drawText("MINECRAFT AI A/B COMPARISON", 16, 10, [248, 250, 252, 255], 2);
-
-  const leftSummary = `${leftMeta.title}: ${leftGrid.size} BLOCKS | ${leftMeta.lint.errorCount} ERR, ${leftMeta.lint.warningCount} WARN`;
-  const rightSummary = `${rightMeta.title}: ${rightGrid.size} BLOCKS | ${rightMeta.lint.errorCount} ERR, ${rightMeta.lint.warningCount} WARN`;
-  canvas.drawText(leftSummary, 16, 36, leftMeta.lint.ok ? [74, 222, 128, 255] : [248, 113, 113, 255], 1);
-  canvas.drawText(rightSummary, w + gap * 2, 36, rightMeta.lint.ok ? [74, 222, 128, 255] : [248, 113, 113, 255], 1);
-
-  const leftScene = buildRenderScene(leftGrid, resolver);
-  const rightScene = buildRenderScene(rightGrid, resolver);
-
-  const leftSE = renderIsometricPanel(leftScene, atlas, false, w, h, false, `${leftMeta.title} (FRONT-RIGHT)`, new Map());
-  const rightSE = renderIsometricPanel(rightScene, atlas, false, w, h, false, `${rightMeta.title} (FRONT-RIGHT)`, new Map());
-  const leftNW = renderIsometricPanel(leftScene, atlas, true, w, h, false, `${leftMeta.title} (BACK-LEFT)`, new Map());
-  const rightNW = renderIsometricPanel(rightScene, atlas, true, w, h, false, `${rightMeta.title} (BACK-LEFT)`, new Map());
-
-  canvas.blit(leftSE, gap, headerH + gap);
-  canvas.blit(rightSE, gap * 2 + w, headerH + gap);
-  canvas.blit(leftNW, gap, headerH + gap * 2 + h);
-  canvas.blit(rightNW, gap * 2 + w, headerH + gap * 2 + h);
-
-  return encodePng(canvas);
 }
 
 interface CamVert {
