@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Lightweight stdio MCP server bridging standard Minecraft RCON commands (for the external rcon-mcp benchmark arm)
-import { withRcon } from "./rcon";
+import { withRcon } from "../rcon";
 
 const HOST = process.env.RCON_HOST ?? "127.0.0.1";
 const PORT = Number(process.env.RCON_PORT ?? "25575");

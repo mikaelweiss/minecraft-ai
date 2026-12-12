@@ -10,7 +10,6 @@ import { loadBuild } from "../src/loader";
 import { MinecraftModelResolver } from "../src/mcmodels";
 import { readStructureNbt, writeStructureNbt } from "../src/nbt";
 import { renderBuildSheet, renderComparisonImage, renderPerspectiveView } from "../src/renderer";
-import { readSpongeSchematic } from "../src/schematic";
 import { compilePart, part } from "../src/sdk";
 import { blockToSymbol, renderHorizontalSlice } from "../src/slices";
 
@@ -299,9 +298,8 @@ describe("benchmark harness utilities", () => {
     }
   });
 
-  test("litematic reader decodes real litemapy output if python litemapy is available", async () => {
-    // Also test stdio MCP initialize + tools/list handshake cleanly
-    const proc = Bun.spawn([process.execPath, "run", join(ROOT, "src/rcon-mcp.ts")], {
+  test("rcon MCP server answers initialize and tools/list over stdio", async () => {
+    const proc = Bun.spawn([process.execPath, "run", join(ROOT, "src/bench/rcon-mcp.ts")], {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
@@ -318,8 +316,6 @@ describe("benchmark harness utilities", () => {
     expect(lines.length).toBe(2);
     expect(lines[0].result.serverInfo.name).toBe("minecraft-rcon-mcp");
     expect(lines[1].result.tools.map((t: { name: string }) => t.name)).toContain("run_command");
-    expect(typeof readLitematic).toBe("function");
-    expect(typeof readSpongeSchematic).toBe("function");
   });
 });
 
