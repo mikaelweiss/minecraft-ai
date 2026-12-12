@@ -3,12 +3,15 @@ import {
   type BlockStates,
   type BoundingBox,
   type Direction,
+  type EntitySpec,
   type Facing6,
   type MirrorAxis,
+  type NbtCompound,
   type Rotation,
   VoxelGrid,
   isAirId,
   mirrorDirection,
+  normalizeBlockId,
   oppositeDir,
   parseBlockString,
   rotateDirection,
@@ -20,6 +23,7 @@ export type Pos3 = [number, number, number];
 export type BlockInput = string | [string, BlockStates];
 export type AlignMode = "start" | "center" | "end";
 export type VerticalAlign = "bottom" | "center" | "top";
+export type MirrorPivot = "origin" | "bounds";
 
 export type AnchorMode =
   | "on_top_of"
@@ -53,6 +57,11 @@ export interface PlacedHandle {
   socket(name: string): SocketInfo;
 }
 
+export interface SetOptions {
+  overwrite?: boolean;
+  nbt?: NbtCompound;
+}
+
 export interface FillOptions {
   mode?: "solid" | "hollow" | "walls" | "outline";
   states?: BlockStates;
@@ -66,7 +75,7 @@ export interface LayerOptions {
 }
 
 export interface FacadeOptions {
-  origin?: [number, number]; // [horizontalStart, bottomY]
+  origin?: [number, number];
   overwrite?: boolean;
 }
 
@@ -98,6 +107,7 @@ export interface PlaceOptions {
   at?: Pos3;
   rotate?: Rotation;
   mirror?: MirrorAxis;
+  mirrorPivot?: MirrorPivot;
   align?: AlignOptions;
   snap?: SnapOptions;
   repeat?: RepeatOptions;
@@ -139,9 +149,17 @@ interface RawOp {
   overwrite: boolean;
 }
 
+interface RawEntityOp {
+  id: string;
+  pos: Pos3;
+  nbt?: NbtCompound;
+  relPath: string;
+}
+
 interface BuiltBlueprint {
   name: string;
   ops: RawOp[];
+  entities: RawEntityOp[];
   sockets: Map<string, SocketInfo>;
   interiors: InteriorZone[];
   symmetry?: SymmetryDecl;
@@ -162,15 +180,23 @@ function makeBoxHandle(b: BoundingBox): BoxHandle {
   };
 }
 
-function parseBlockInput(input: BlockInput, extraStates?: BlockStates): BlockSpec {
+function parseBlockInput(input: BlockInput, extraStates?: BlockStates, nbt?: NbtCompound): BlockSpec {
   if (Array.isArray(input)) {
     const parsed = parseBlockString(input[0]);
     const states = { ...parsed.states, ...input[1], ...(extraStates ?? {}) };
-    return { id: parsed.id, states: Object.keys(states).length > 0 ? states : undefined };
+    return {
+      id: parsed.id,
+      states: Object.keys(states).length > 0 ? states : undefined,
+      nbt: nbt ? structuredClone(nbt) : undefined,
+    };
   }
   const parsed = parseBlockString(input);
   const states = { ...parsed.states, ...(extraStates ?? {}) };
-  return { id: parsed.id, states: Object.keys(states).length > 0 ? states : undefined };
+  return {
+    id: parsed.id,
+    states: Object.keys(states).length > 0 ? states : undefined,
+    nbt: nbt ? structuredClone(nbt) : undefined,
+  };
 }
 
 function align1D(refMin: number, refMax: number, size: number, mode: AlignMode): number {
@@ -192,32 +218,116 @@ function transformPos(
   cb: BoundingBox,
   rotation: Rotation,
   mirror?: MirrorAxis,
+  mirrorPivot: MirrorPivot = "origin",
 ): Pos3 {
   let tx = x;
   let tz = z;
-  if (mirror === "x") tx = cb.minX + cb.maxX - tx;
-  else if (mirror === "z") tz = cb.minZ + cb.maxZ - tz;
+  if (mirror === "x") {
+    tx = mirrorPivot === "bounds" ? cb.minX + cb.maxX - tx : -tx;
+  } else if (mirror === "z") {
+    tz = mirrorPivot === "bounds" ? cb.minZ + cb.maxZ - tz : -tz;
+  }
+
+  // Update effective bounds after origin-mirror before applying CW rotation
+  const effMinX = mirror === "x" && mirrorPivot === "origin" ? -cb.maxX : cb.minX;
+  const effMaxX = mirror === "x" && mirrorPivot === "origin" ? -cb.minX : cb.maxX;
+  const effMinZ = mirror === "z" && mirrorPivot === "origin" ? -cb.maxZ : cb.minZ;
+  const effMaxZ = mirror === "z" && mirrorPivot === "origin" ? -cb.minZ : cb.maxZ;
 
   if (rotation === 90) {
-    const rx = cb.maxZ - tz + cb.minX;
-    const rz = tx - cb.minX + cb.minZ;
+    const rx = effMaxZ - tz + effMinX;
+    const rz = tx - effMinX + effMinZ;
     tx = rx;
     tz = rz;
   } else if (rotation === 180) {
-    tx = cb.minX + cb.maxX - tx;
-    tz = cb.minZ + cb.maxZ - tz;
+    tx = effMinX + effMaxX - tx;
+    tz = effMinZ + effMaxZ - tz;
   } else if (rotation === 270) {
-    const rx = tz - cb.minZ + cb.minX;
-    const rz = cb.maxX - tx + cb.minZ;
+    const rx = tz - effMinZ + effMinX;
+    const rz = effMaxX - tx + effMinZ;
     tx = rx;
     tz = rz;
   }
   return [tx, y, tz];
 }
 
-function transformBox(cb: BoundingBox, rotation: Rotation, mirror?: MirrorAxis): BoundingBox {
-  const c1 = transformPos(cb.minX, cb.minY, cb.minZ, cb, rotation, mirror);
-  const c2 = transformPos(cb.maxX, cb.maxY, cb.maxZ, cb, rotation, mirror);
+function transformFloatPos(
+  x: number,
+  y: number,
+  z: number,
+  cb: BoundingBox,
+  rotation: Rotation,
+  mirror?: MirrorAxis,
+  mirrorPivot: MirrorPivot = "origin",
+): Pos3 {
+  let tx = x;
+  let tz = z;
+  if (mirror === "x") {
+    tx = mirrorPivot === "bounds" ? cb.minX + cb.maxX + 1 - tx : 1 - tx;
+  } else if (mirror === "z") {
+    tz = mirrorPivot === "bounds" ? cb.minZ + cb.maxZ + 1 - tz : 1 - tz;
+  }
+
+  const effMinX = mirror === "x" && mirrorPivot === "origin" ? -cb.maxX : cb.minX;
+  const effMaxX = mirror === "x" && mirrorPivot === "origin" ? -cb.minX : cb.maxX;
+  const effMinZ = mirror === "z" && mirrorPivot === "origin" ? -cb.maxZ : cb.minZ;
+  const effMaxZ = mirror === "z" && mirrorPivot === "origin" ? -cb.minZ : cb.maxZ;
+
+  if (rotation === 90) {
+    const rx = effMaxZ + 1 - tz + effMinX;
+    const rz = tx - effMinX + effMinZ;
+    tx = rx;
+    tz = rz;
+  } else if (rotation === 180) {
+    tx = effMinX + effMaxX + 1 - tx;
+    tz = effMinZ + effMaxZ + 1 - tz;
+  } else if (rotation === 270) {
+    const rx = tz - effMinZ + effMinX;
+    const rz = effMaxX + 1 - tx + effMinZ;
+    tx = rx;
+    tz = rz;
+  }
+  return [tx, y, tz];
+}
+
+function transformEntityNbt(
+  nbt: NbtCompound | undefined,
+  rotation: Rotation,
+  mirror?: MirrorAxis,
+): NbtCompound | undefined {
+  if (!nbt) return undefined;
+  const next = structuredClone(nbt);
+  if (Array.isArray(next.Motion) && next.Motion.length === 3) {
+    let [mx, my, mz] = next.Motion.map(Number);
+    if (mirror === "x") mx = -mx;
+    if (mirror === "z") mz = -mz;
+    if (rotation === 90) {
+      const rx = -mz;
+      const rz = mx;
+      mx = rx;
+      mz = rz;
+    } else if (rotation === 180) {
+      mx = -mx;
+      mz = -mz;
+    } else if (rotation === 270) {
+      const rx = mz;
+      const rz = -mx;
+      mx = rx;
+      mz = rz;
+    }
+    next.Motion = [mx, my, mz];
+  }
+  return next;
+}
+
+function transformBox(
+  cb: BoundingBox,
+  rotation: Rotation,
+  mirror?: MirrorAxis,
+  mirrorPivot: MirrorPivot = "origin",
+): BoundingBox {
+  const c1 = transformPos(cb.minX, cb.minY, cb.minZ, cb, rotation, mirror, mirrorPivot);
+  const c2 = transformPos(cb.maxX, cb.maxY, cb.maxZ, cb, rotation, mirror, mirrorPivot);
   return {
     minX: Math.min(c1[0], c2[0]),
     minY: Math.min(c1[1], c2[1]),
@@ -238,6 +348,7 @@ function transformFacing(f: Facing6 | undefined, rotation: Rotation, mirror?: Mi
 
 export class PartBuilder {
   private ops: RawOp[] = [];
+  private entities: RawEntityOp[] = [];
   private sockets = new Map<string, SocketInfo>();
   private interiors: InteriorZone[] = [];
   private symmetryDecl?: SymmetryDecl;
@@ -257,9 +368,9 @@ export class PartBuilder {
     pos: Pos3,
     block: BlockInput,
     states?: BlockStates,
-    options?: { overwrite?: boolean },
+    options?: SetOptions,
   ): this {
-    const spec = parseBlockInput(block, states);
+    const spec = parseBlockInput(block, states, options?.nbt);
     const [x, y, z] = pos.map((n) => Math.round(n)) as Pos3;
     if (isAirId(spec.id)) {
       this.ops.push({ kind: "carve", x, y, z, relPath: this.scopePath, overwrite: true });
@@ -274,6 +385,16 @@ export class PartBuilder {
         overwrite: options?.overwrite ?? false,
       });
     }
+    return this;
+  }
+
+  entity(id: string, pos: Pos3, nbt?: NbtCompound): this {
+    this.entities.push({
+      id: normalizeBlockId(id),
+      pos: [pos[0], pos[1], pos[2]],
+      nbt: nbt ? structuredClone(nbt) : undefined,
+      relPath: this.scopePath,
+    });
     return this;
   }
 
@@ -377,7 +498,6 @@ export class PartBuilder {
     const iy = Math.round(y);
     for (let r = 0; r < rows.length; r++) {
       const row = rows[r];
-      // Support space-delimited tokens if row contains spaces and multi-char legend keys
       const hasMulti = Object.keys(legend).some((k) => k.length > 1);
       const cells = hasMulti ? row.trim().split(/\s+/) : [...row];
       for (let c = 0; c < cells.length; c++) {
@@ -410,7 +530,7 @@ export class PartBuilder {
     const height = rows.length;
     const hasMulti = Object.keys(legend).some((k) => k.length > 1);
     for (let r = 0; r < height; r++) {
-      const y = oy + (height - 1 - r); // top row in code is highest Y
+      const y = oy + (height - 1 - r);
       const cells = hasMulti ? rows[r].trim().split(/\s+/) : [...rows[r]];
       for (let c = 0; c < cells.length; c++) {
         const ch = cells[c];
@@ -466,6 +586,7 @@ export class PartBuilder {
     fn(sub);
     const bp = sub.finalize(id);
     for (const op of bp.ops) this.ops.push(op);
+    for (const ent of bp.entities) this.entities.push(ent);
     for (const zone of bp.interiors) this.interiors.push(zone);
 
     const socketsObj: Record<string, SocketInfo> = {};
@@ -492,13 +613,13 @@ export class PartBuilder {
     const count = repeat?.count ?? 1;
     const step = repeat?.step ?? [0, 0, 0];
     const rotateStep = repeat?.rotateStep ?? 0;
+    const mirrorPivot: MirrorPivot = options?.mirrorPivot ?? "origin";
 
     const placeOne = (instId: string, iter: number): PlacedHandle => {
       const childPath = this.scopePath ? `${this.scopePath}/${instId}` : instId;
       const mirror = options?.mirror;
       let rotation: Rotation = ((((options?.rotate ?? 0) + iter * rotateStep) % 360) + 360) % 360 as Rotation;
 
-      // Resolve snap auto-rotation before computing translation
       if (options?.snap) {
         const mySock = bp.sockets.get(options.snap.mySocket);
         const targetSock = options.snap.to.sockets[options.snap.socket];
@@ -523,7 +644,7 @@ export class PartBuilder {
         }
       }
 
-      const tBox = transformBox(bp.bounds, rotation, mirror);
+      const tBox = transformBox(bp.bounds, rotation, mirror, mirrorPivot);
       let dx = 0;
       let dy = 0;
       let dz = 0;
@@ -539,6 +660,7 @@ export class PartBuilder {
             bp.bounds,
             rotation,
             mirror,
+            mirrorPivot,
           );
           const [ox, oy, oz] = options.snap.offset ?? [0, 0, 0];
           dx = targetSock.pos[0] - sx + ox;
@@ -600,7 +722,7 @@ export class PartBuilder {
       dz += Math.round(step[2] * iter);
 
       for (const op of bp.ops) {
-        const [tx, ty, tz] = transformPos(op.x, op.y, op.z, bp.bounds, rotation, mirror);
+        const [tx, ty, tz] = transformPos(op.x, op.y, op.z, bp.bounds, rotation, mirror, mirrorPivot);
         const relSuffix = op.relPath ? `/${op.relPath}` : "";
         const fullPath = `${childPath}${relSuffix}`;
         if (op.kind === "carve") {
@@ -620,7 +742,8 @@ export class PartBuilder {
             z: tz + dz,
             block: {
               id: op.block.id,
-              states: transformBlockStates(op.block.states, rotation, mirror),
+              states: transformBlockStates(op.block.states, rotation, mirror, op.block.id),
+              nbt: op.block.nbt ? structuredClone(op.block.nbt) : undefined,
             },
             relPath: fullPath,
             overwrite: options?.overwrite ?? op.overwrite,
@@ -628,8 +751,27 @@ export class PartBuilder {
         }
       }
 
+      for (const ent of bp.entities) {
+        const [tx, ty, tz] = transformFloatPos(
+          ent.pos[0],
+          ent.pos[1],
+          ent.pos[2],
+          bp.bounds,
+          rotation,
+          mirror,
+          mirrorPivot,
+        );
+        const relSuffix = ent.relPath ? `/${ent.relPath}` : "";
+        this.entities.push({
+          id: ent.id,
+          pos: [tx + dx, ty + dy, tz + dz],
+          nbt: transformEntityNbt(ent.nbt, rotation, mirror),
+          relPath: `${childPath}${relSuffix}`,
+        });
+      }
+
       for (const zone of bp.interiors) {
-        const zb = transformBox(zone.box, rotation, mirror);
+        const zb = transformBox(zone.box, rotation, mirror, mirrorPivot);
         this.interiors.push({
           path: zone.path ? `${childPath}/${zone.path}` : childPath,
           box: {
@@ -645,7 +787,15 @@ export class PartBuilder {
 
       const socketsObj: Record<string, SocketInfo> = {};
       for (const [sName, s] of bp.sockets) {
-        const [sx, sy, sz] = transformPos(s.pos[0], s.pos[1], s.pos[2], bp.bounds, rotation, mirror);
+        const [sx, sy, sz] = transformPos(
+          s.pos[0],
+          s.pos[1],
+          s.pos[2],
+          bp.bounds,
+          rotation,
+          mirror,
+          mirrorPivot,
+        );
         socketsObj[sName] = {
           name: sName,
           pos: [sx + dx, sy + dy, sz + dz],
@@ -739,6 +889,7 @@ export class PartBuilder {
     return {
       name,
       ops: this.ops,
+      entities: this.entities,
       sockets: this.sockets,
       interiors: this.interiors,
       symmetry: this.symmetryDecl,
@@ -781,10 +932,24 @@ export function compilePart(def: PartDef): CompiledBuild {
         op.x,
         op.y,
         op.z,
-        { id: op.block.id, states: op.block.states, path: op.relPath || def.name },
+        {
+          id: op.block.id,
+          states: op.block.states,
+          nbt: op.block.nbt,
+          path: op.relPath || def.name,
+        },
         { allowOverwrite: op.overwrite },
       );
     }
+  }
+  for (const ent of bp.entities) {
+    const entitySpec: EntitySpec = {
+      id: ent.id,
+      pos: ent.pos,
+      nbt: ent.nbt,
+      path: ent.relPath || def.name,
+    };
+    grid.addEntity(entitySpec);
   }
   grid.applyAutoConnections();
 

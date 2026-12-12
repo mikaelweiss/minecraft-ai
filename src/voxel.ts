@@ -4,10 +4,25 @@ export type Axis = "x" | "y" | "z";
 export type Rotation = 0 | 90 | 180 | 270;
 export type MirrorAxis = "x" | "z";
 export type BlockStates = Record<string, string>;
+export type NbtValue =
+  | string
+  | number
+  | boolean
+  | NbtValue[]
+  | { [key: string]: NbtValue };
+export type NbtCompound = Record<string, NbtValue>;
 
 export interface BlockSpec {
   id: string;
   states?: BlockStates;
+  nbt?: NbtCompound;
+  path?: string;
+}
+
+export interface EntitySpec {
+  id: string;
+  pos: [number, number, number];
+  nbt?: NbtCompound;
   path?: string;
 }
 
@@ -67,12 +82,25 @@ export function parseBlockString(raw: string): { id: string; states: BlockStates
   return { id, states };
 }
 
+export function formatSnbt(value: NbtValue): string {
+  if (typeof value === "boolean") return value ? "1b" : "0b";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "0";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => formatSnbt(v)).join(",")}]`;
+  const entries = Object.entries(value).map(([k, v]) => {
+    const key = /^[a-zA-Z0-9_+-]+$/.test(k) ? k : JSON.stringify(k);
+    return `${key}:${formatSnbt(v)}`;
+  });
+  return `{${entries.join(",")}}`;
+}
+
 export function formatBlockString(block: BlockSpec): string {
   const id = `minecraft:${normalizeBlockId(block.id)}`;
   const keys = Object.keys(block.states ?? {}).sort();
-  if (keys.length === 0) return id;
-  const pairs = keys.map((k) => `${k}=${block.states![k]}`).join(",");
-  return `${id}[${pairs}]`;
+  const stateStr =
+    keys.length === 0 ? "" : `[${keys.map((k) => `${k}=${block.states![k]}`).join(",")}]`;
+  const nbtStr = block.nbt && Object.keys(block.nbt).length > 0 ? formatSnbt(block.nbt) : "";
+  return `${id}${stateStr}${nbtStr}`;
 }
 
 export function dirVector(dir: Facing6): Vec3 {
@@ -139,6 +167,20 @@ export function rotationBetween(from: Direction, to: Direction): Rotation {
   return ((((b - a) % 4) + 4) % 4) * 90 as Rotation;
 }
 
+// In Minecraft, repeater and comparator `facing` points toward the input side,
+// so the redstone signal travels in the opposite direction.
+export function visualArrowDirection(block: BlockSpec): Facing6 | undefined {
+  const facing = block.states?.facing as Facing6 | undefined;
+  if (!facing) return undefined;
+  if (
+    (block.id === "repeater" || block.id === "comparator") &&
+    (facing === "north" || facing === "south" || facing === "east" || facing === "west")
+  ) {
+    return oppositeDir(facing);
+  }
+  return facing;
+}
+
 function flipLeftRight(val: string): string {
   if (val === "left") return "right";
   if (val === "right") return "left";
@@ -149,21 +191,48 @@ function flipLeftRight(val: string): string {
   return val;
 }
 
+function transformRailShape(shape: string, rotation: Rotation, mirror?: MirrorAxis): string {
+  const mapDir = (d: Direction): Direction => {
+    let next: Facing6 = d;
+    if (mirror) next = mirrorDirection(next, mirror);
+    if (rotation !== 0) next = rotateDirection(next, rotation);
+    return next as Direction;
+  };
+  if (shape.startsWith("ascending_")) {
+    const d = shape.slice("ascending_".length) as Direction;
+    return `ascending_${mapDir(d)}`;
+  }
+  const parts = shape.split("_") as Direction[];
+  if (parts.length === 2 && CLOCKWISE.includes(parts[0]) && CLOCKWISE.includes(parts[1])) {
+    const a = mapDir(parts[0]);
+    const b = mapDir(parts[1]);
+    const pair = [a, b];
+    const order = ["north", "south", "east", "west"];
+    pair.sort((u, v) => order.indexOf(u) - order.indexOf(v));
+    return `${pair[0]}_${pair[1]}`;
+  }
+  return shape;
+}
+
 export function transformBlockStates(
   states: BlockStates | undefined,
   rotation: Rotation,
   mirror?: MirrorAxis,
+  blockId?: string,
 ): BlockStates | undefined {
   if (!states || Object.keys(states).length === 0) return undefined;
   let next: BlockStates = { ...states };
+  const isRail = blockId ? isRailId(blockId) : false;
 
   if (mirror) {
     const m: BlockStates = {};
     for (const [k, v] of Object.entries(next)) {
       if (k === "facing" && (v === "north" || v === "south" || v === "east" || v === "west" || v === "up" || v === "down")) {
         m[k] = mirrorDirection(v, mirror);
-      } else if (k === "hinge" || k === "shape") {
+      } else if (k === "hinge" || (k === "shape" && !isRail) || (k === "type" && (v === "left" || v === "right"))) {
         m[k] = flipLeftRight(v);
+      } else if (k === "shape" && isRail) {
+        m[k] = transformRailShape(v, 0, mirror);
       } else if (k === "north" || k === "south" || k === "east" || k === "west") {
         m[mirrorDirection(k, mirror)] = v;
       } else {
@@ -181,6 +250,8 @@ export function transformBlockStates(
         r[k] = rotateDirection(v, rotation);
       } else if (k === "axis" && (v === "x" || v === "z") && steps % 2 === 1) {
         r[k] = v === "x" ? "z" : "x";
+      } else if (k === "shape" && isRail) {
+        r[k] = transformRailShape(v, rotation);
       } else if (k === "north" || k === "south" || k === "east" || k === "west") {
         r[rotateDirection(k, rotation)] = v;
       } else if (k === "rotation" && /^\d+$/.test(v)) {
@@ -198,6 +269,11 @@ export function transformBlockStates(
 export function isAirId(id: string): boolean {
   const clean = normalizeBlockId(id);
   return clean === "air" || clean === "cave_air" || clean === "void_air";
+}
+
+export function isRailId(id: string): boolean {
+  const clean = normalizeBlockId(id);
+  return clean === "rail" || clean.endsWith("_rail");
 }
 
 export function isStairsId(id: string): boolean {
@@ -263,8 +339,7 @@ export function isFloorSupportedRedstoneId(id: string): boolean {
     clean === "comparator" ||
     clean === "redstone_torch" ||
     clean.endsWith("_pressure_plate") ||
-    clean.endsWith("_rail") ||
-    clean === "rail"
+    isRailId(clean)
   );
 }
 
@@ -292,6 +367,7 @@ export function isLightFixtureId(id: string): boolean {
     clean.includes("lantern") ||
     clean.includes("torch") ||
     clean === "chain" ||
+    clean === "iron_chain" ||
     clean === "flower_pot" ||
     clean === "campfire" ||
     clean === "soul_campfire"
@@ -348,13 +424,13 @@ export function topSegment(path: string | undefined, focusPrefix?: string): stri
   }
   const parts = rel.split("/").filter(Boolean);
   if (parts.length === 0) return undefined;
-  // When not focused and path has root/child/..., group by first child under root for clean callouts
   if (!focusPrefix && parts.length >= 2) return parts[1];
   return parts[0];
 }
 
 export class VoxelGrid {
   private blocks = new Map<string, BlockSpec>();
+  public entities: EntitySpec[] = [];
   public overlaps: OverlapRecord[] = [];
   public pathBoxes = new Map<string, BoundingBox>();
 
@@ -400,7 +476,17 @@ export class VoxelGrid {
     this.blocks.set(key, {
       id: cleanId,
       states: block.states ? { ...block.states } : undefined,
+      nbt: block.nbt ? structuredClone(block.nbt) : undefined,
       path: block.path,
+    });
+  }
+
+  addEntity(entity: EntitySpec): void {
+    this.entities.push({
+      id: normalizeBlockId(entity.id),
+      pos: [entity.pos[0], entity.pos[1], entity.pos[2]],
+      nbt: entity.nbt ? structuredClone(entity.nbt) : undefined,
+      path: entity.path,
     });
   }
 
@@ -456,24 +542,32 @@ export class VoxelGrid {
   filter(options: { focus?: string; maxY?: number; minY?: number }): VoxelGrid {
     const sub = new VoxelGrid();
     const focus = options.focus?.replace(/^#/, "").replace(/^\/+|\/+$/g, "");
+    const matchPath = (p: string) => {
+      if (!focus) return true;
+      return (
+        p === focus ||
+        p.startsWith(`${focus}/`) ||
+        p.endsWith(`/${focus}`) ||
+        p.includes(`/${focus}/`)
+      );
+    };
 
     for (const e of this.entries()) {
       if (options.maxY !== undefined && e.y > options.maxY) continue;
       if (options.minY !== undefined && e.y < options.minY) continue;
-      if (focus) {
-        const p = e.block.path ?? "";
-        const matchesExact = p === focus || p.startsWith(`${focus}/`);
-        const matchesSuffix =
-          p.endsWith(`/${focus}`) || p.includes(`/${focus}/`);
-        if (!matchesExact && !matchesSuffix) continue;
-      }
+      if (!matchPath(e.block.path ?? "")) continue;
       sub.set(e.x, e.y, e.z, e.block, { allowOverwrite: true });
     }
 
+    for (const ent of this.entities) {
+      if (options.maxY !== undefined && ent.pos[1] > options.maxY + 1) continue;
+      if (options.minY !== undefined && ent.pos[1] < options.minY) continue;
+      if (!matchPath(ent.path ?? "")) continue;
+      sub.addEntity(ent);
+    }
+
     for (const [p, box] of this.pathBoxes) {
-      if (!focus || p === focus || p.startsWith(`${focus}/`) || p.endsWith(`/${focus}`)) {
-        sub.registerPathBox(p, box);
-      }
+      if (matchPath(p)) sub.registerPathBox(p, box);
     }
     return sub;
   }
@@ -568,15 +662,40 @@ export class VoxelGrid {
 
   toMcfunction(): string {
     const b = this.bounds();
-    if (!b) return "# Empty build\n";
+    if (!b && this.entities.length === 0) return "# Empty build\n";
     const lines: string[] = [
-      `# Generated by mcai (${this.size} blocks)`,
-      `# Bounds: (${b.minX}, ${b.minY}, ${b.minZ}) to (${b.maxX}, ${b.maxY}, ${b.maxZ})`,
-      `fill ~${b.minX} ~${b.minY} ~${b.minZ} ~${b.maxX} ~${b.maxY} ~${b.maxZ} minecraft:air`,
+      `# Generated by mcai (${this.size} blocks, ${this.entities.length} entities)`,
     ];
+    if (b) {
+      lines.push(`# Bounds: (${b.minX}, ${b.minY}, ${b.minZ}) to (${b.maxX}, ${b.maxY}, ${b.maxZ})`);
+      lines.push(`fill ~${b.minX} ~${b.minY} ~${b.minZ} ~${b.maxX} ~${b.maxY} ~${b.maxZ} minecraft:air`);
+    }
+
     const sorted = this.entries().sort((a, c) => a.y - c.y || a.z - c.z || a.x - c.x);
-    for (const { x, y, z, block } of sorted) {
-      lines.push(`setblock ~${x} ~${y} ~${z} ${formatBlockString(block)}`);
+    const rails: VoxelEntry[] = [];
+    for (const entry of sorted) {
+      lines.push(`setblock ~${entry.x} ~${entry.y} ~${entry.z} ${formatBlockString(entry.block)}`);
+      if (isRailId(entry.block.id) && entry.block.states?.shape) {
+        rails.push(entry);
+      }
+    }
+
+    // Second pass restores explicit rail shapes that Minecraft auto-curved when adjacent rails were placed
+    if (rails.length > 0) {
+      lines.push("# Restore explicit rail shapes");
+      for (const entry of rails) {
+        lines.push(`setblock ~${entry.x} ~${entry.y} ~${entry.z} ${formatBlockString(entry.block)}`);
+      }
+    }
+
+    if (this.entities.length > 0) {
+      lines.push("# Entities");
+      for (const ent of this.entities) {
+        const nbt = ent.nbt && Object.keys(ent.nbt).length > 0 ? ` ${formatSnbt(ent.nbt)}` : "";
+        lines.push(
+          `summon minecraft:${ent.id} ~${ent.pos[0]} ~${ent.pos[1]} ~${ent.pos[2]}${nbt}`,
+        );
+      }
     }
     return lines.join("\n") + "\n";
   }

@@ -5,9 +5,10 @@ import { parseMcfunction } from "../src/baseline";
 import { lintGrid } from "../src/linter";
 import { loadBuild } from "../src/loader";
 import { MinecraftModelResolver } from "../src/mcmodels";
+import { readStructureNbt, writeStructureNbt } from "../src/nbt";
 import { renderBuildSheet, renderComparisonImage } from "../src/renderer";
 import { compilePart, part } from "../src/sdk";
-import { renderHorizontalSlice } from "../src/slices";
+import { blockToSymbol, renderHorizontalSlice } from "../src/slices";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -175,5 +176,73 @@ describe("minecraft model resolver", () => {
       states: { east: "side", west: "side", north: "none", south: "none" },
     });
     expect(wire.quads.some((q) => q.texture.includes("redstone_dust"))).toBe(true);
+  });
+});
+
+describe("audit upgrades: mirror origin, repeater arrows, rails, entities, and NBT", () => {
+  test("mirrors around local origin by default and reflects station B into x=9..12", async () => {
+    const unit = part("arm", (b) => {
+      b.set([0, 0, 0], "note_block");
+      b.set([1, 0, 0], "observer", { facing: "west" });
+      b.set([3, 0, 0], "smooth_stone");
+    });
+    const scene = part("mirror_origin", (b) => {
+      b.place("a", unit, { at: [3, 0, 0] });
+      b.place("b", unit, { at: [12, 0, 0], mirror: "x" });
+    });
+    const compiled = compilePart(scene);
+    const bBounds = compiled.grid.filter({ focus: "b" }).bounds()!;
+    expect(bBounds.minX).toBe(9);
+    expect(bBounds.maxX).toBe(12);
+    expect(compiled.grid.get(12, 0, 0)?.id).toBe("note_block");
+    expect(compiled.grid.get(11, 0, 0)?.states?.facing).toBe("east");
+
+    const farm = await loadBuild(join(ROOT, "builds/sugarcane_farm.ts"));
+    expect(farm.errors).toEqual([]);
+    expect(farm.lint.ok).toBe(true);
+    const stB = farm.grid.filter({ focus: "north_station_b" }).bounds()!;
+    expect(stB.minX).toBe(9);
+    expect(stB.maxX).toBe(12);
+  });
+
+  test("draws repeater and comparator arrows in signal-flow direction (opposite of facing)", () => {
+    // facing=west means input is west, signal flows east (>)
+    expect(blockToSymbol({ id: "repeater", states: { facing: "west" } })).toBe(">");
+    expect(blockToSymbol({ id: "repeater", states: { facing: "east" } })).toBe("<");
+    expect(blockToSymbol({ id: "comparator", states: { facing: "north" } })).toBe("v");
+    // piston and observer still point in their facing direction
+    expect(blockToSymbol({ id: "piston", states: { facing: "west" } })).toBe("<");
+    expect(blockToSymbol({ id: "observer", states: { facing: "north" } })).toBe("^");
+  });
+
+  test("supports entities, block NBT, two-pass rail mcfunction, and .nbt structure round-trip", () => {
+    const contraption = part("cart_loop", (b) => {
+      b.fill([0, 0, 0], [1, 0, 1], "smooth_stone");
+      b.set([0, 1, 0], "rail", { shape: "south_east" });
+      b.set([1, 1, 0], "rail", { shape: "south_west" });
+      b.set([0, 1, 1], "rail", { shape: "north_east" });
+      b.set([1, 1, 1], "rail", { shape: "north_west" });
+      b.set([0, 0, 0], "chest", { facing: "north" }, {
+        overwrite: true,
+        nbt: { Items: [{ Slot: 0, id: "minecraft:sugar_cane", count: 16 }] },
+      });
+      b.entity("hopper_minecart", [0.5, 1.0625, 0.5], { Motion: [0, 0, 0.2] });
+    });
+
+    const compiled = compilePart(contraption);
+    expect(compiled.grid.entities.length).toBe(1);
+
+    const mcfunc = compiled.grid.toMcfunction();
+    expect(mcfunc).toContain("# Restore explicit rail shapes");
+    expect(mcfunc).toContain("summon minecraft:hopper_minecart ~0.5 ~1.0625 ~0.5");
+
+    const { buffer } = writeStructureNbt(compiled.grid);
+    const parsed = readStructureNbt(buffer);
+    expect(parsed.grid.size).toBe(compiled.grid.size);
+    expect(parsed.grid.get(0, 1, 0)?.states?.shape).toBe("south_east");
+    expect(parsed.rawEntities.length).toBe(1);
+    expect(parsed.rawEntities[0].id).toBe("hopper_minecart");
+    const chestBlk = parsed.rawBlocks.find((x) => x.id === "chest");
+    expect(chestBlk?.nbt?.Items).toBeDefined();
   });
 });

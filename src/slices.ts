@@ -13,6 +13,7 @@ import {
   isSlabId,
   isStairsId,
   isTrapdoorId,
+  visualArrowDirection,
 } from "./voxel";
 
 function facingArrow(facing: string | undefined): string {
@@ -37,7 +38,7 @@ function facingArrow(facing: string | undefined): string {
 export function blockToSymbol(block: BlockSpec | undefined): string {
   if (!block) return ".";
   const id = block.id;
-  if (isDirectionalRedstoneId(id)) return facingArrow(block.states?.facing);
+  if (isDirectionalRedstoneId(id)) return facingArrow(visualArrowDirection(block));
   if (id === "redstone_wire") return "*";
   if (id === "redstone_block") return "B";
   if (id === "redstone_lamp") return "O";
@@ -75,7 +76,7 @@ export function blockToSymbol(block: BlockSpec | undefined): string {
 }
 
 export const SLICE_LEGEND =
-  "Legend: . air | ^v<>UV directional (repeater/observer/piston/hopper/dropper) | * wire | B redstone_block | O lamp | i r-torch | ~ water | S stone | W wood | L log | R stairs | = slab | G glass | D door | F fence | T trapdoor | C container | k cloth | + light";
+  "Legend: . air | ^v<>UV arrows (signal flow for repeater/comparator, facing for observer/piston/hopper/dropper) | * wire | B redstone_block | O lamp | i r-torch | ~ water | S stone | W wood | L log | R stairs | = slab | G glass | D door | F fence | T trapdoor | C container | k cloth | + light";
 
 function padNum(n: number, width = 3): string {
   return String(n).padStart(width, " ");

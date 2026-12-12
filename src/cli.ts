@@ -4,7 +4,19 @@ import { dirname, join, resolve } from "node:path";
 import { parseMcfunction } from "./baseline";
 import { formatLintReport } from "./linter";
 import { loadBuild } from "./loader";
+import { writeStructureNbt } from "./nbt";
 import { renderBuildSheet, renderComparisonImage } from "./renderer";
+import {
+  DEFAULT_SIM_DIR,
+  diffGrids,
+  simItems,
+  simPlace,
+  simRcon,
+  simScan,
+  simStart,
+  simStatus,
+  simStop,
+} from "./sim";
 import {
   renderHorizontalSlice,
   renderKeySlices,
@@ -14,7 +26,6 @@ import {
 import { startViewer } from "./viewer";
 
 const SDK_PATH = resolve(join(import.meta.dir, "index.ts"));
-const CLI_PATH = resolve(join(import.meta.dir, "cli.ts"));
 
 const API_HELP = `mcai TypeScript SDK Reference
 =============================
@@ -26,7 +37,8 @@ Define reusable units in local (0, 0, 0) coordinates:
   export default part("main_build", (b) => { ... })
 
 Builder methods on b:
-  b.set([x, y, z], block, states?, { overwrite? })
+  b.set([x, y, z], block, states?, { overwrite?, nbt? })
+  b.entity(id, [x, y, z], nbt?)                                   // e.g. b.entity("hopper_minecart", [0.5, 2.0625, 4.5], { Motion: [0, 0, 0.2] })
   b.carve([x, y, z])
   b.carveBox([x1, y1, z1], [x2, y2, z2])
   b.fill([x1, y1, z1], [x2, y2, z2], block, { mode?: "solid"|"hollow"|"walls"|"outline", states?, overwrite? })
@@ -38,8 +50,9 @@ Builder methods on b:
   b.group(id, (sub) => { ... })                                   // inline hierarchy scope for --focus inspection
   b.place(id, childPart, {
     at?: [x, y, z],
-    rotate?: 0 | 90 | 180 | 270,                                  // auto-rotates all facing/axis/connections
-    mirror?: "x" | "z",                                           // auto-mirrors facing/hinge/stair shapes
+    rotate?: 0 | 90 | 180 | 270,                                  // auto-rotates facing/axis/rail shape/entity Motion
+    mirror?: "x" | "z",                                           // mirrors around local origin (x'=-x / z'=-z) by default
+    mirrorPivot?: "origin" | "bounds",                            // default "origin"; use "bounds" to mirror in-place inside part bbox
     align?: { to: handle, mode: "on_top_of"|"below"|"flush_north"|"flush_south"|"flush_east"|"flush_west"|"centered_on"|"inside", alignX?, alignY?, alignZ?, offset? },
     snap?: { mySocket: string, to: handle, socket: string, autoRotate?: boolean, matchFacing?: boolean, offset?: [dx, dy, dz] },
     repeat?: { count: number, step: [dx, dy, dz], rotateStep?: 0|90|180|270 },
@@ -54,15 +67,17 @@ Block inputs:
   ["observer", { facing: "south" }]
 
 Directions: north=-Z, south=+Z, east=+X, west=-X, up=+Y.
+Note: repeater/comparator facing points to input; slices and top-plan arrows show signal flow (opposite of facing).
+Exports: mcai build writes both build.mcfunction (with 2-pass rails + entity summons) and build.nbt (Minecraft structure template).
 `;
 
 function usage(): void {
-  console.log(`mcai - Composable TypeScript Minecraft builder & A/B benchmark CLI
+  console.log(`mcai - Composable TypeScript Minecraft builder, renderer, and live simulation CLI
 
 Commands:
   mcai init <dir> --mode ts|baseline                               Create an agent workspace
   mcai build <build.ts> [--export name] [--focus path] [--cutaway-y N] [--out dir]
-                                                                   Compile TS build, render annotated PNG, print hierarchy, slices, lint, and export .mcfunction
+                                                                   Compile TS build, render annotated.png, print slices & lint, export .mcfunction + .nbt
   mcai build-raw <file.mcfunction> [--out dir]                     Compile raw baseline commands + plain unannotated PNG
   mcai inspect <build.ts> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]
                                                                    Zoom into a specific layer, cross-section, or component path
@@ -70,7 +85,23 @@ Commands:
   mcai compare <fileA> <fileB> [--out comparison.png]              Side-by-side comparison PNG + scorecard
   mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]
                                                                    Interactive 3D browser viewer
+  mcai sim <start|stop|status|rcon|place|tick|scan|items> ...      Headless Minecraft test server & live physics verification
   mcai api                                                         Print the TypeScript SDK reference
+`);
+}
+
+function simUsage(): void {
+  console.log(`mcai sim - Headless Minecraft server & live physics verification
+
+Subcommands:
+  mcai sim start [--jar server.jar] [--port 25566] [--rcon-port 25575] [--dir ~/.mcai/sim]
+  mcai sim stop [--dir ~/.mcai/sim]
+  mcai sim status [--dir ~/.mcai/sim]
+  mcai sim rcon "<cmd1>" ["<cmd2>" ...] [--dir ~/.mcai/sim]
+  mcai sim place <build.ts|file.mcfunction> --at x,y,z [--export name] [--clear-pad 2] [--dir ~/.mcai/sim]
+  mcai sim tick <step N | rate R | sprint N | freeze | unfreeze | query> [--dir ~/.mcai/sim]
+  mcai sim scan --at x,y,z --size sx,sy,sz [--slices] [--render out.png] [--diff build.ts] [--dir ~/.mcai/sim]
+  mcai sim items --at x,y,z --size sx,sy,sz [--pad 4] [--dir ~/.mcai/sim]
 `);
 }
 
@@ -80,16 +111,54 @@ function getFlag(args: string[], name: string): string | undefined {
   return args[idx + 1];
 }
 
+function hasFlag(args: string[], name: string): boolean {
+  return args.includes(name);
+}
+
+const VALUE_FLAGS = new Set([
+  "--mode",
+  "--export",
+  "--focus",
+  "--cutaway-y",
+  "--out",
+  "--y",
+  "--slice-x",
+  "--slice-z",
+  "--port",
+  "--rcon-port",
+  "--jar",
+  "--dir",
+  "--at",
+  "--size",
+  "--clear-pad",
+  "--pad",
+  "--render",
+  "--diff",
+]);
+
 function positionalArgs(args: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i].startsWith("--")) {
-      i++;
+      if (VALUE_FLAGS.has(args[i])) i++;
       continue;
     }
     out.push(args[i]);
   }
   return out;
+}
+
+function parseTuple3(raw: string | undefined, flagName: string): [number, number, number] {
+  if (!raw) {
+    console.error(`Missing required flag ${flagName} x,y,z`);
+    process.exit(1);
+  }
+  const parts = raw.split(",").map((s) => Number(s.trim()));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    console.error(`Invalid ${flagName} "${raw}" (expected x,y,z)`);
+    process.exit(1);
+  }
+  return [parts[0], parts[1], parts[2]];
 }
 
 function runInit(args: string[]): void {
@@ -127,22 +196,31 @@ Build your structure in \`build.ts\` using \`part()\` components.
 
 Compile, render, and lint:
 \`\`\`sh
-bun run ${CLI_PATH} build build.ts
+mcai build build.ts
 \`\`\`
 
 Inspect a single exported unit in isolation:
 \`\`\`sh
-bun run ${CLI_PATH} build build.ts --export <exportName>
+mcai build build.ts --export <exportName>
 \`\`\`
 
-Zoom into any nested component or room (with optional ceiling cutaway):
+Zoom into any nested component or room:
 \`\`\`sh
-bun run ${CLI_PATH} inspect build.ts --focus <path> --cutaway-y <Y>
+mcai inspect build.ts --focus <path> --cutaway-y <Y>
+\`\`\`
+
+Test live physics on a headless Minecraft server:
+\`\`\`sh
+mcai sim start
+mcai sim place build.ts --at 48,-60,16
+mcai sim tick step 40
+mcai sim scan --at 48,-60,16 --size 16,12,16 --diff build.ts
+mcai sim stop
 \`\`\`
 
 Print the SDK reference anytime:
 \`\`\`sh
-bun run ${CLI_PATH} api
+mcai api
 \`\`\`
 `,
     );
@@ -159,7 +237,7 @@ bun run ${CLI_PATH} api
 
 Edit \`build.mcfunction\` with standard \`setblock\` and \`fill\` commands, then render:
 \`\`\`sh
-bun run ${CLI_PATH} build-raw build.mcfunction
+mcai build-raw build.mcfunction
 \`\`\`
 
 Inspect \`out/plain.png\` after each render.
@@ -201,6 +279,10 @@ async function runBuild(args: string[]): Promise<void> {
   const mcfuncPath = join(outDir, "build.mcfunction");
   writeFileSync(mcfuncPath, loaded.grid.toMcfunction());
 
+  const nbtPath = join(outDir, "build.nbt");
+  const nbtOut = writeStructureNbt(loaded.grid);
+  writeFileSync(nbtPath, nbtOut.buffer);
+
   const paths = loaded.grid.listPaths();
   const bounds = loaded.grid.bounds();
   writeFileSync(
@@ -210,8 +292,10 @@ async function runBuild(args: string[]): Promise<void> {
         label: loaded.label,
         exports: loaded.availableExports,
         blockCount: loaded.grid.size,
+        entityCount: loaded.grid.entities.length,
         bounds,
         paths,
+        entities: loaded.grid.entities,
         lint: loaded.lint,
       },
       null,
@@ -219,7 +303,9 @@ async function runBuild(args: string[]): Promise<void> {
     ) + "\n",
   );
 
-  console.log(`Build: ${loaded.label} (${loaded.grid.size} blocks)`);
+  console.log(
+    `Build: ${loaded.label} (${loaded.grid.size} blocks${loaded.grid.entities.length > 0 ? `, ${loaded.grid.entities.length} entities` : ""})`,
+  );
   if (loaded.availableExports.length > 1) {
     console.log(`Part exports: ${loaded.availableExports.join(", ")}`);
   }
@@ -247,9 +333,16 @@ async function runBuild(args: string[]): Promise<void> {
     }
   }
 
+  if (loaded.grid.entities.length > 0) {
+    console.log("\nEntities:");
+    for (const ent of loaded.grid.entities) {
+      console.log(`  ${ent.id} @ (${ent.pos.join(", ")})`);
+    }
+  }
+
   console.log("\n" + renderKeySlices(loaded.grid));
   console.log(`\nAnnotated Sheet: ${annotatedPath}`);
-  console.log(`Minecraft Export: ${mcfuncPath}`);
+  console.log(`Minecraft Exports: ${mcfuncPath} | ${nbtPath}`);
 }
 
 function runBuildRaw(args: string[]): void {
@@ -399,6 +492,161 @@ function runView(args: string[]): void {
   });
 }
 
+async function runSim(args: string[]): Promise<void> {
+  const sub = args[0];
+  const rest = args.slice(1);
+  const dir = getFlag(rest, "--dir") ?? DEFAULT_SIM_DIR;
+
+  switch (sub) {
+    case "start": {
+      const port = getFlag(rest, "--port") ? Number(getFlag(rest, "--port")) : undefined;
+      const rconPort = getFlag(rest, "--rcon-port") ? Number(getFlag(rest, "--rcon-port")) : undefined;
+      const jar = getFlag(rest, "--jar");
+      const state = await simStart({ dir, jar, port, rconPort });
+      console.log(`Server running (pid ${state.pid})`);
+      console.log(`  Minecraft: localhost:${state.port}`);
+      console.log(`  RCON:      localhost:${state.rconPort}`);
+      console.log(`  Dir:       ${state.dir}`);
+      break;
+    }
+    case "stop": {
+      const stopped = await simStop(dir);
+      console.log(stopped ? "Server stopped." : "No running server found.");
+      break;
+    }
+    case "status": {
+      const st = await simStatus(dir);
+      if (!st.running || !st.state) {
+        console.log("Server: STOPPED");
+      } else {
+        console.log(`Server: RUNNING (pid ${st.state.pid}, localhost:${st.state.port}, RCON ${st.state.rconPort})`);
+        if (st.list) console.log(`  ${st.list}`);
+        if (st.tick) console.log(`  ${st.tick}`);
+      }
+      break;
+    }
+    case "rcon": {
+      const cmds = positionalArgs(rest);
+      if (cmds.length === 0) {
+        console.error('Usage: mcai sim rcon "<cmd1>" ["<cmd2>" ...]');
+        process.exit(1);
+      }
+      const outs = await simRcon(cmds, dir);
+      for (const o of outs) {
+        if (o.trim()) console.log(o.trim());
+      }
+      break;
+    }
+    case "place": {
+      const pos = positionalArgs(rest);
+      const file = pos[0];
+      if (!file) {
+        console.error("Usage: mcai sim place <build.ts|file.mcfunction> --at x,y,z [--export name]");
+        process.exit(1);
+      }
+      const at = parseTuple3(getFlag(rest, "--at"), "--at");
+      const clearPad = getFlag(rest, "--clear-pad") ? Number(getFlag(rest, "--clear-pad")) : 2;
+      const res = await simPlace(file, {
+        at,
+        exportName: getFlag(rest, "--export"),
+        clearPad,
+        dir,
+      });
+      console.log(
+        `Placed ${res.label} via ${res.method}: ${res.blockCount} blocks, ${res.entityCount} entities`,
+      );
+      console.log(
+        `  World origin: (${res.worldOrigin.join(", ")})  Size: ${res.size.join("x")}`,
+      );
+      break;
+    }
+    case "tick": {
+      const parts = positionalArgs(rest);
+      if (parts.length === 0) {
+        console.error("Usage: mcai sim tick <step N | rate R | sprint N | freeze | unfreeze | query>");
+        process.exit(1);
+      }
+      const outs = await simRcon([`tick ${parts.join(" ")}`], dir);
+      for (const o of outs) if (o.trim()) console.log(o.trim());
+      break;
+    }
+    case "scan": {
+      const at = parseTuple3(getFlag(rest, "--at"), "--at");
+      const size = parseTuple3(getFlag(rest, "--size"), "--size");
+      const scanned = await simScan({ at, size, dir });
+      console.log(
+        `Scanned (${at.join(",")}) size ${size.join("x")}: ${scanned.grid.size} non-air blocks, ${scanned.rawEntities.length} entities`,
+      );
+      if (scanned.rawEntities.length > 0) {
+        console.log("Entities:");
+        for (const e of scanned.rawEntities.slice(0, 30)) {
+          console.log(`  ${e.id} @ (${e.pos.map((n) => n.toFixed(2)).join(", ")})`);
+        }
+        if (scanned.rawEntities.length > 30) {
+          console.log(`  ... +${scanned.rawEntities.length - 30} more`);
+        }
+      }
+      if (hasFlag(rest, "--slices")) {
+        console.log("\n" + renderKeySlices(scanned.grid));
+      }
+      const renderOut = getFlag(rest, "--render");
+      if (renderOut) {
+        const absOut = resolve(renderOut);
+        mkdirSync(dirname(absOut), { recursive: true });
+        const rendered = renderBuildSheet(scanned.grid, {
+          annotated: true,
+          title: `LIVE SCAN (${at.join(",")})`,
+        });
+        writeFileSync(absOut, rendered.sheetPng);
+        console.log(`Live Render: ${absOut}`);
+      }
+      const diffFile = getFlag(rest, "--diff");
+      if (diffFile) {
+        const expected = await loadBuild(diffFile, { exportName: getFlag(rest, "--export") });
+        const diffs = diffGrids(expected.grid, scanned.grid);
+        if (diffs.length === 0) {
+          console.log("Diff vs design: EXACT MATCH (0 differences)");
+        } else {
+          console.log(`Diff vs design: ${diffs.length} difference(s)`);
+          for (const d of diffs.slice(0, 25)) {
+            console.log(`  (${d.pos.join(",")}) expected ${d.expected} | actual ${d.actual}`);
+          }
+          if (diffs.length > 25) console.log(`  ... +${diffs.length - 25} more`);
+        }
+      }
+      break;
+    }
+    case "items": {
+      const at = parseTuple3(getFlag(rest, "--at"), "--at");
+      const size = parseTuple3(getFlag(rest, "--size"), "--size");
+      const pad = getFlag(rest, "--pad") ? Number(getFlag(rest, "--pad")) : 4;
+      const audit = await simItems({ at, size, pad, dir });
+
+      const fmtCounts = (m: Record<string, number>) => {
+        const entries = Object.entries(m);
+        return entries.length === 0 ? "(none)" : entries.map(([k, v]) => `${k}=${v}`).join(", ");
+      };
+      const looseInTotal = audit.looseInside.reduce((s, x) => s + x.count, 0);
+      const looseOutTotal = audit.looseOutside.reduce((s, x) => s + x.count, 0);
+
+      console.log(`Items in containers:   ${fmtCounts(audit.inContainers)}`);
+      console.log(`Items in entities:     ${fmtCounts(audit.inEntities)}`);
+      console.log(`Loose inside bounds:   ${looseInTotal} (${audit.looseInside.length} stacks)`);
+      console.log(`Loose outside bounds:  ${looseOutTotal} (${audit.looseOutside.length} stacks)`);
+      if (audit.looseOutside.length > 0) {
+        console.log("Escaped items (build-local coords):");
+        for (const item of audit.looseOutside.slice(0, 20)) {
+          console.log(`  ${item.item} x${item.count} @ (${item.pos.join(", ")})`);
+        }
+      }
+      break;
+    }
+    default:
+      simUsage();
+      process.exit(sub ? 1 : 0);
+  }
+}
+
 const [, , cmd, ...rest] = process.argv;
 switch (cmd) {
   case "init":
@@ -421,6 +669,9 @@ switch (cmd) {
     break;
   case "view":
     runView(rest);
+    break;
+  case "sim":
+    await runSim(rest);
     break;
   case "api":
     console.log(API_HELP);

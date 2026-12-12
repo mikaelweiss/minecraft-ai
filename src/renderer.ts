@@ -14,6 +14,7 @@ import {
   VoxelGrid,
   isDirectionalRedstoneId,
   topSegment,
+  visualArrowDirection,
 } from "./voxel";
 
 export interface RenderOptions {
@@ -218,7 +219,7 @@ function drawDirectionGlyphOnTopCell(
   block: BlockSpec,
 ): void {
   if (cell < 9 || !isDirectionalRedstoneId(block.id)) return;
-  const facing = block.states?.facing;
+  const facing = visualArrowDirection(block);
   if (!facing) return;
   let glyph = "";
   if (facing === "north") glyph = "^";

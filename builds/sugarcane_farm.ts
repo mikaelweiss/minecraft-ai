@@ -104,7 +104,7 @@ export default part("sugarcane_chunk_farm", (b) => {
   // The button between the two north stations starts both machines: it powers
   // station A's wire directly and station B's wire through the block it sits on.
   b.place("north_station_a", northStation("north_station_a", true), { at: [3, CUT_Y, 0] });
-  b.place("north_station_b", northStation("north_station_b", false), { at: [9, CUT_Y, 0], mirror: "x" });
+  b.place("north_station_b", northStation("north_station_b", false), { at: [12, CUT_Y, 0], mirror: "x" });
   b.place("south_station_a", southStation, { at: [3, CUT_Y, 14] });
   b.place("south_station_b", southStation, { at: [12, CUT_Y, 14] });
 
