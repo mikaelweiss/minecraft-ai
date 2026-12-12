@@ -49,6 +49,11 @@ export interface LintOptions {
   symmetry?: SymmetryDecl;
 }
 
+const CARDINAL_DIRS = new Set<string>(["north", "south", "east", "west"]);
+function isCardinal(d: string | undefined): d is Direction {
+  return Boolean(d && CARDINAL_DIRS.has(d));
+}
+
 const NEIGHBORS_6: [number, number, number][] = [
   [1, 0, 0],
   [-1, 0, 0],
@@ -249,7 +254,7 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
         });
       }
 
-      if (facing) {
+      if (isCardinal(facing)) {
         const fv = dirVector(facing);
         // Looking along facing (dx, dz), left is (dz, -dx) and right is (-dz, dx).
         const lx = fv.z;
@@ -323,7 +328,7 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
         return clearAt(e.x + a.x, e.y, e.z + a.z) && clearAt(e.x + b.x, e.y, e.z + b.z);
       };
 
-      const passable = facing ? checkAxis(facing) : checkAxis("north") || checkAxis("east");
+      const passable = isCardinal(facing) ? checkAxis(facing) : checkAxis("north") || checkAxis("east");
       if (!passable) {
         issues.push({
           severity: "error",
@@ -456,8 +461,8 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
       const st = e.block.states ?? {};
 
       if (id.includes("wall_torch") || id.includes("wall_banner") || id.includes("wall_sign") || id === "ladder") {
-        const f = st.facing as Direction | undefined;
-        if (f) {
+        const f = st.facing;
+        if (isCardinal(f)) {
           const v = dirVector(f);
           if (!grid.has(e.x - v.x, e.y, e.z - v.z)) {
             badAttach.push([e.x, e.y, e.z]);
@@ -480,9 +485,9 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
           badAttach.push([e.x, e.y, e.z]);
         }
       } else if (id.endsWith("_bed")) {
-        const f = st.facing as Direction | undefined;
+        const f = st.facing;
         const part = st.part ?? "foot";
-        if (f) {
+        if (isCardinal(f)) {
           const v = dirVector(f);
           const sign = part === "foot" ? 1 : -1;
           const partner = grid.get(e.x + v.x * sign, e.y, e.z + v.z * sign);
