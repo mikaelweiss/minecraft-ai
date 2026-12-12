@@ -387,19 +387,6 @@ export function isLightFixtureId(id: string): boolean {
   );
 }
 
-export function isWalkThroughId(id: string): boolean {
-  const clean = normalizeBlockId(id);
-  return (
-    isAirId(clean) ||
-    isDoorId(clean) ||
-    clean.includes("torch") ||
-    clean.includes("carpet") ||
-    clean.includes("sign") ||
-    clean === "ladder" ||
-    clean === "redstone_wire"
-  );
-}
-
 export function isOpaqueBlockId(id: string): boolean {
   const clean = normalizeBlockId(id);
   return (

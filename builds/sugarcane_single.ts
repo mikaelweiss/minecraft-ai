@@ -2,7 +2,7 @@ import { part } from "../src/index";
 
 // The observer watches the third cane block, not the one the piston pushes,
 // so the piston head moving never retriggers it.
-export default part("sugarcane_farm", (b) => {
+export default part("sugarcane_single", (b) => {
   b.fill([0, 0, 0], [3, 0, 2], "smooth_stone");
 
   b.layer(1, { S: "sand", W: "water", "#": "smooth_stone" }, [

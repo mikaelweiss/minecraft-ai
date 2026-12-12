@@ -202,7 +202,7 @@ describe("audit upgrades: mirror origin, repeater arrows, rails, entities, and N
     expect(compiled.grid.get(12, 0, 0)?.id).toBe("note_block");
     expect(compiled.grid.get(11, 0, 0)?.states?.facing).toBe("east");
 
-    const farm = await loadBuild(join(ROOT, "builds/sugarcane_farm.ts"));
+    const farm = await loadBuild(join(ROOT, "builds/sugarcane_chunk_farm.ts"));
     expect(farm.errors).toEqual([]);
     expect(farm.lint.ok).toBe(true);
     const stB = farm.grid.filter({ focus: "north_station_b" }).bounds()!;
