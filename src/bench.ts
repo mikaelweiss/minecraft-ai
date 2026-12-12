@@ -14,6 +14,7 @@ import { DEFAULT_ASSETS_DIR } from "./mcmodels";
 import { writeStructureNbt } from "./nbt";
 import { renderBuildSheet } from "./renderer";
 import {
+  diffGrids,
   ensureFabricCarpet,
   resolveServerJar,
   simBot,
@@ -25,14 +26,33 @@ import {
   simStatus,
   simStop,
 } from "./sim";
-import { VoxelGrid, formatSnbt } from "./voxel";
+import { VoxelGrid, formatBlockString, formatSnbt } from "./voxel";
 
-export type ArmId = "no-tools" | "litemapy" | "mcschematic" | "rcon-mcp" | "mcai-static" | "mcai-full";
-export type TaskId = "sugarcane" | "castle";
+export type ArmId =
+  | "no-tools"
+  | "litemapy"
+  | "litemapy-full"
+  | "mcschematic"
+  | "mcschematic-full"
+  | "rcon-mcp"
+  | "mcai-blind"
+  | "mcai-static"
+  | "mcai-full";
+export type TaskId = "sugarcane" | "castle" | "piston-door" | "windmill";
 export type RunnerId = "agy" | "claude";
 
-export const ALL_ARMS: ArmId[] = ["no-tools", "litemapy", "mcschematic", "rcon-mcp", "mcai-static", "mcai-full"];
-export const ALL_TASKS: TaskId[] = ["sugarcane", "castle"];
+export const ALL_ARMS: ArmId[] = [
+  "no-tools",
+  "litemapy",
+  "litemapy-full",
+  "mcschematic",
+  "mcschematic-full",
+  "rcon-mcp",
+  "mcai-blind",
+  "mcai-static",
+  "mcai-full",
+];
+export const ALL_TASKS: TaskId[] = ["sugarcane", "castle", "piston-door", "windmill"];
 
 export interface BenchOptions {
   outDir: string;
@@ -93,6 +113,21 @@ export interface CastleScore {
   error?: string;
 }
 
+export interface PistonDoorScore {
+  artifactFound: string | null;
+  blockCount: number;
+  size: [number, number, number];
+  lintErrors: number;
+  lintWarnings: number;
+  leverFound: boolean;
+  blocksChanged: number;
+  door2x2Toggled: boolean;
+  cleanRoundTrip: boolean;
+  state0RenderPath: string | null;
+  state1RenderPath: string | null;
+  error?: string;
+}
+
 export interface ArmResult {
   task: TaskId;
   arm: ArmId;
@@ -101,6 +136,8 @@ export interface ArmResult {
   usage: UsageSummary;
   sugarcane?: SugarcaneScore;
   castle?: CastleScore;
+  pistonDoor?: PistonDoorScore;
+  windmill?: CastleScore;
 }
 
 const REPO_ROOT = resolve(join(import.meta.dir, ".."));
@@ -131,6 +168,18 @@ function buildTaskGoal(task: TaskId, timeoutMin: number): string {
   if (task === "sugarcane") {
     return [
       `GOAL: Build the most efficient automatic Minecraft Java 26.4 sugar cane farm that fits inside a 16x16x16 area (x: 0..15, y: 0..15, z: 0..15).`,
+      `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
+    ].join("\n");
+  }
+  if (task === "piston-door") {
+    return [
+      `GOAL: Build a working flush 2x2 piston door in a stone wall with a lever to open and close it (Minecraft Java 26.4).`,
+      `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
+    ].join("\n");
+  }
+  if (task === "windmill") {
+    return [
+      `GOAL: Build a modern windmill in Minecraft Java 26.4.`,
       `You have a hard ${timeoutMin}-minute time limit. Keep your current best build saved to the output file as you work.`,
     ].join("\n");
   }
@@ -169,6 +218,16 @@ function buildArmInstructions(
         `- ${outputHint}`,
       ].join("\n");
 
+    case "litemapy-full":
+      return [
+        `ENVIRONMENT:`,
+        `- Work ONLY inside ${workDir}.`,
+        `- A Python venv with \`litemapy\` is installed at \`${join(workDir, ".venv/bin/python")}\`.`,
+        `- Build with \`litemapy\` and save to \`${join(workDir, "result.litematic")}\` (do NOT write a TypeScript SDK build).`,
+        `- Inspection, rendering, linting, and live Minecraft 26.4 simulation CLI are available via \`bun run ${CLI_PATH}\` (run \`bun run ${CLI_PATH}\` and \`bun run ${CLI_PATH} sim\` for commands; they accept \`result.litematic\` directly, and sim dir/ports are preconfigured in env vars).`,
+        `- ${outputHint}`,
+      ].join("\n");
+
     case "mcschematic":
       return [
         `ENVIRONMENT:`,
@@ -178,12 +237,31 @@ function buildArmInstructions(
         `- ${outputHint}`,
       ].join("\n");
 
+    case "mcschematic-full":
+      return [
+        `ENVIRONMENT:`,
+        `- Work ONLY inside ${workDir}.`,
+        `- A Python venv with \`mcschematic\` is installed at \`${join(workDir, ".venv/bin/python")}\`.`,
+        `- Build with \`mcschematic\` and save to \`${join(workDir, "result.schem")}\` (do NOT write a TypeScript SDK build).`,
+        `- Inspection, rendering, linting, and live Minecraft 26.4 simulation CLI are available via \`bun run ${CLI_PATH}\` (run \`bun run ${CLI_PATH}\` and \`bun run ${CLI_PATH} sim\` for commands; they accept \`result.schem\` directly, and sim dir/ports are preconfigured in env vars).`,
+        `- ${outputHint}`,
+      ].join("\n");
+
     case "rcon-mcp":
       return [
         `ENVIRONMENT:`,
         `- Work ONLY inside ${workDir}. Do NOT use mcai.`,
         `- A headless Minecraft Java 26.4 server (Fabric+Carpet) is running on localhost:${opts.mcPort} (RCON ${opts.rconPort}) via the \`minecraft-rcon\` MCP server.`,
         `- Place your build at world origin (48, -60, 16) and also save relative commands (\`~x ~y ~z\`) to \`${join(workDir, "result.mcfunction")}\`.`,
+        `- ${outputHint}`,
+      ].join("\n");
+
+    case "mcai-blind":
+      return [
+        `ENVIRONMENT:`,
+        `- Work ONLY inside ${workDir}. Rendering, slicing, linting, and live simulation are disabled in this environment.`,
+        `- Run \`bun run ${CLI_PATH} api\` to view the TypeScript SDK, and \`bun run ${CLI_PATH} compile build.ts\` to verify compilation.`,
+        `- Write your build in \`${join(workDir, "build.ts")}\` importing from \`${SDK_PATH}\`.`,
         `- ${outputHint}`,
       ].join("\n");
 
@@ -393,10 +471,10 @@ async function runSingleArm(
   const simDir = join(workDir, "_sim_server");
   const password = "mcai";
 
-  // Pre-arm setup (outside the agent's 15-minute clock)
-  if (arm === "litemapy") {
+  // Pre-arm setup (outside the agent's clock)
+  if (arm === "litemapy" || arm === "litemapy-full") {
     await setupPythonVenv(workDir, "litemapy");
-  } else if (arm === "mcschematic") {
+  } else if (arm === "mcschematic" || arm === "mcschematic-full") {
     await setupPythonVenv(workDir, "mcschematic");
   }
 
@@ -429,6 +507,9 @@ async function runSingleArm(
     MCAI_SIM_PASSWORD: password,
   };
   if (arm === "mcai-static") {
+    env.MCAI_DISABLE_SIM = "1";
+  } else if (arm === "mcai-blind") {
+    env.MCAI_BLIND = "1";
     env.MCAI_DISABLE_SIM = "1";
   }
 
@@ -530,7 +611,7 @@ async function runSingleArm(
       // ignore if server wasn't responsive
     }
     await simStop(simDir).catch(() => {});
-  } else if (arm === "mcai-full") {
+  } else if (arm === "mcai-full" || arm === "litemapy-full" || arm === "mcschematic-full") {
     await simStop(simDir).catch(() => {});
   }
 
@@ -553,11 +634,11 @@ async function runSingleArm(
 
 function findArmArtifact(workDir: string, arm: ArmId): string | null {
   const candidates =
-    arm === "mcai-static" || arm === "mcai-full"
+    arm === "mcai-blind" || arm === "mcai-static" || arm === "mcai-full"
       ? ["build.ts", "out/build.nbt", "out/build.mcfunction", "result.nbt", "result.mcfunction"]
-      : arm === "litemapy"
+      : arm === "litemapy" || arm === "litemapy-full"
         ? ["result.litematic", "result.nbt", "result.mcfunction"]
-        : arm === "mcschematic"
+        : arm === "mcschematic" || arm === "mcschematic-full"
           ? ["result.schem", "result.nbt", "result.mcfunction"]
           : arm === "rcon-mcp"
             ? ["result.mcfunction", "result.nbt", "rcon_snapshot.nbt"]
@@ -756,7 +837,185 @@ async function scoreSugarcaneArm(
   }
 }
 
-async function scoreCastleArm(res: ArmResult, opts: BenchOptions): Promise<CastleScore> {
+function hasToggled2x2Doorway(a: VoxelGrid, b: VoxelGrid, sx: number, sy: number, sz: number): boolean {
+  const isSolidDoorBlock = (grid: VoxelGrid, x: number, y: number, z: number): boolean => {
+    const blk = grid.get(x, y, z);
+    return Boolean(blk && blk.id !== "air" && blk.id !== "piston_head" && blk.id !== "moving_piston");
+  };
+  const isAir = (grid: VoxelGrid, x: number, y: number, z: number): boolean => !grid.get(x, y, z);
+
+  // Check XY-plane 2x2 squares
+  for (let z = 0; z < sz; z++) {
+    for (let y = 0; y < sy - 1; y++) {
+      for (let x = 0; x < sx - 1; x++) {
+        const coords: [number, number, number][] = [
+          [x, y, z],
+          [x + 1, y, z],
+          [x, y + 1, z],
+          [x + 1, y + 1, z],
+        ];
+        const aSolidBAir = coords.every(([cx, cy, cz]) => isSolidDoorBlock(a, cx, cy, cz) && isAir(b, cx, cy, cz));
+        const bSolidAAir = coords.every(([cx, cy, cz]) => isSolidDoorBlock(b, cx, cy, cz) && isAir(a, cx, cy, cz));
+        if (aSolidBAir || bSolidAAir) return true;
+      }
+    }
+  }
+  // Check ZY-plane 2x2 squares
+  for (let x = 0; x < sx; x++) {
+    for (let y = 0; y < sy - 1; y++) {
+      for (let z = 0; z < sz - 1; z++) {
+        const coords: [number, number, number][] = [
+          [x, y, z],
+          [x, y, z + 1],
+          [x, y + 1, z],
+          [x, y + 1, z + 1],
+        ];
+        const aSolidBAir = coords.every(([cx, cy, cz]) => isSolidDoorBlock(a, cx, cy, cz) && isAir(b, cx, cy, cz));
+        const bSolidAAir = coords.every(([cx, cy, cz]) => isSolidDoorBlock(b, cx, cy, cz) && isAir(a, cx, cy, cz));
+        if (aSolidBAir || bSolidAAir) return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function scorePistonDoorArm(
+  res: ArmResult,
+  scoreSimDir: string,
+  opts: BenchOptions,
+): Promise<PistonDoorScore> {
+  const artifact = findArmArtifact(res.workDir, res.arm);
+  if (!artifact) {
+    return {
+      artifactFound: null,
+      blockCount: 0,
+      size: [0, 0, 0],
+      lintErrors: 0,
+      lintWarnings: 0,
+      leverFound: false,
+      blocksChanged: 0,
+      door2x2Toggled: false,
+      cleanRoundTrip: false,
+      state0RenderPath: null,
+      state1RenderPath: null,
+      error: "No build artifact found at cutoff",
+    };
+  }
+
+  try {
+    const loaded = await loadBuild(artifact);
+    const b = loaded.grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+    const sx = b.maxX - b.minX + 1;
+    const sy = b.maxY - b.minY + 1;
+    const sz = b.maxZ - b.minZ + 1;
+
+    await simRcon(
+      [
+        "forceload add 32 0 95 63",
+        "fill 42 -60 10 90 -10 58 minecraft:air",
+      ],
+      scoreSimDir,
+    );
+    await simPlace(artifact, { at: [48, -60, 16], clearPad: 4, dir: scoreSimDir });
+
+    // Settle initial state
+    await simRcon(["tick step 40"], scoreSimDir);
+    await Bun.sleep(300);
+
+    const scanW = Math.min(40, sx + 2);
+    const scanH = Math.min(32, sy + 2);
+    const scanD = Math.min(40, sz + 2);
+    const s0 = (await simScan({ at: [48, -60, 16], size: [scanW, scanH, scanD], dir: scoreSimDir })).grid;
+
+    // Locate lever in settled world
+    const leverEntry = s0.entries().find((e) => e.block.id === "lever");
+    let blocksChanged = 0;
+    let door2x2Toggled = false;
+    let cleanRoundTrip = false;
+    let s1 = s0;
+
+    if (leverEntry) {
+      const wx = 48 + leverEntry.x;
+      const wy = -60 + leverEntry.y;
+      const wz = 16 + leverEntry.z;
+      const st = leverEntry.block.states ?? {};
+      const origPowered = st.powered === "true" ? "true" : "false";
+      const toggledPowered = origPowered === "true" ? "false" : "true";
+      const toggledSpec = formatBlockString({
+        id: "lever",
+        states: { ...st, powered: toggledPowered },
+      });
+      const origSpec = formatBlockString({
+        id: "lever",
+        states: { ...st, powered: origPowered },
+      });
+
+      await simRcon([`setblock ${wx} ${wy} ${wz} ${toggledSpec} replace`, "tick step 40"], scoreSimDir);
+      await Bun.sleep(300);
+      s1 = (await simScan({ at: [48, -60, 16], size: [scanW, scanH, scanD], dir: scoreSimDir })).grid;
+
+      blocksChanged = diffGrids(s0, s1).length;
+      door2x2Toggled = hasToggled2x2Doorway(s0, s1, scanW, scanH, scanD);
+
+      await simRcon([`setblock ${wx} ${wy} ${wz} ${origSpec} replace`, "tick step 40"], scoreSimDir);
+      await Bun.sleep(300);
+      const s2 = (await simScan({ at: [48, -60, 16], size: [scanW, scanH, scanD], dir: scoreSimDir })).grid;
+      cleanRoundTrip = diffGrids(s0, s2).length === 0;
+    }
+
+    const state0Path = join(res.workDir, "scored_state0.png");
+    const state1Path = join(res.workDir, "scored_state1.png");
+    writeFileSync(
+      state0Path,
+      renderBuildSheet(s0, {
+        annotated: true,
+        title: `PISTON DOOR S0: ${res.arm.toUpperCase()}`,
+        lint: loaded.lint,
+        assetsDir: opts.assetsDir,
+      }).sheetPng,
+    );
+    writeFileSync(
+      state1Path,
+      renderBuildSheet(s1, {
+        annotated: true,
+        title: `PISTON DOOR S1: ${res.arm.toUpperCase()} (${door2x2Toggled ? "2X2 OK" : "NO 2X2"})`,
+        lint: loaded.lint,
+        assetsDir: opts.assetsDir,
+      }).sheetPng,
+    );
+
+    return {
+      artifactFound: artifact,
+      blockCount: loaded.grid.size,
+      size: [sx, sy, sz],
+      lintErrors: loaded.lint.errorCount,
+      lintWarnings: loaded.lint.warningCount,
+      leverFound: Boolean(leverEntry),
+      blocksChanged,
+      door2x2Toggled,
+      cleanRoundTrip,
+      state0RenderPath: state0Path,
+      state1RenderPath: state1Path,
+    };
+  } catch (err) {
+    return {
+      artifactFound: artifact,
+      blockCount: 0,
+      size: [0, 0, 0],
+      lintErrors: 0,
+      lintWarnings: 0,
+      leverFound: false,
+      blocksChanged: 0,
+      door2x2Toggled: false,
+      cleanRoundTrip: false,
+      state0RenderPath: null,
+      state1RenderPath: null,
+      error: (err as Error).message,
+    };
+  }
+}
+
+async function scoreVisualArm(res: ArmResult, opts: BenchOptions, label: string): Promise<CastleScore> {
   const artifact = findArmArtifact(res.workDir, res.arm);
   if (!artifact) {
     return {
@@ -784,7 +1043,7 @@ async function scoreCastleArm(res: ArmResult, opts: BenchOptions): Promise<Castl
     const extPath = join(res.workDir, "scored_exterior.png");
     const extRendered = renderBuildSheet(loaded.grid, {
       annotated: true,
-      title: `CASTLE: ${res.arm.toUpperCase()} (${loaded.grid.size} BLK)`,
+      title: `${label}: ${res.arm.toUpperCase()} (${loaded.grid.size} BLK)`,
       lint: loaded.lint,
       assetsDir: opts.assetsDir,
     });
@@ -796,7 +1055,7 @@ async function scoreCastleArm(res: ArmResult, opts: BenchOptions): Promise<Castl
     const cutPath = join(res.workDir, "scored_cutaway.png");
     const cutRendered = renderBuildSheet(cutGrid, {
       annotated: true,
-      title: `CASTLE CUTAWAY (Y<=${cutY}): ${res.arm.toUpperCase()}`,
+      title: `${label} CUTAWAY (Y<=${cutY}): ${res.arm.toUpperCase()}`,
       lint: lintGrid(cutGrid),
       assetsDir: opts.assetsDir,
     });
@@ -842,7 +1101,7 @@ function formatReportMarkdown(results: ArmResult[], opts: BenchOptions): string 
 
   const sugarResults = results.filter((r) => r.task === "sugarcane");
   if (sugarResults.length > 0) {
-    lines.push(`## Task 1: 16x16x16 Auto Sugar Cane Farm (Real-Growth Random Ticks)`);
+    lines.push(`## Task: 16x16x16 Auto Sugar Cane Farm (Real-Growth Random Ticks)`);
     lines.push(``);
     lines.push(
       `| Arm | Harvested | Eff % | 16x16x16 | Size | Blocks | Lint Err | Time (s) | Turns | Tokens | Status |`,
@@ -857,9 +1116,26 @@ function formatReportMarkdown(results: ArmResult[], opts: BenchOptions): string 
     lines.push(``);
   }
 
+  const doorResults = results.filter((r) => r.task === "piston-door");
+  if (doorResults.length > 0) {
+    lines.push(`## Task: Flush 2x2 Piston Door`);
+    lines.push(``);
+    lines.push(
+      `| Arm | 2x2 Toggled | Round-Trip | Lever | Changed | Size | Blocks | Lint Err | Time (s) | Tokens | Status |`,
+    );
+    lines.push(`| --- | :---: | :---: | :---: | ---: | --- | ---: | ---: | ---: | ---: | --- |`);
+    for (const r of doorResults) {
+      const d = r.pistonDoor;
+      lines.push(
+        `| ${r.arm} | ${d?.door2x2Toggled ? "YES" : "NO"} | ${d?.cleanRoundTrip ? "YES" : "NO"} | ${d?.leverFound ? "YES" : "NO"} | ${d?.blocksChanged ?? 0} | ${d ? d.size.join("x") : "-"} | ${d?.blockCount ?? 0} | ${d?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${d?.error ? ` (${d.error})` : ""} |`,
+      );
+    }
+    lines.push(``);
+  }
+
   const castleResults = results.filter((r) => r.task === "castle");
   if (castleResults.length > 0) {
-    lines.push(`## Task 2: Intricate Multi-Room Castle`);
+    lines.push(`## Task: Castle`);
     lines.push(``);
     lines.push(
       `| Arm | Blocks | Unique Blk | Size | Lint Err | Time (s) | Turns | Tokens | Status |`,
@@ -869,6 +1145,23 @@ function formatReportMarkdown(results: ArmResult[], opts: BenchOptions): string 
       const c = r.castle;
       lines.push(
         `| ${r.arm} | ${c?.blockCount ?? 0} | ${c?.uniqueBlocks ?? 0} | ${c ? c.size.join("x") : "-"} | ${c?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.numTurns} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${c?.error ? ` (${c.error})` : ""} |`,
+      );
+    }
+    lines.push(``);
+  }
+
+  const windmillResults = results.filter((r) => r.task === "windmill");
+  if (windmillResults.length > 0) {
+    lines.push(`## Task: Modern Windmill`);
+    lines.push(``);
+    lines.push(
+      `| Arm | Blocks | Unique Blk | Size | Lint Err | Time (s) | Turns | Tokens | Status |`,
+    );
+    lines.push(`| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |`);
+    for (const r of windmillResults) {
+      const w = r.windmill;
+      lines.push(
+        `| ${r.arm} | ${w?.blockCount ?? 0} | ${w?.uniqueBlocks ?? 0} | ${w ? w.size.join("x") : "-"} | ${w?.lintErrors ?? "-"} | ${r.usage.durationSec} | ${r.usage.numTurns} | ${r.usage.totalTokens.toLocaleString()} | ${r.usage.status}${w?.error ? ` (${w.error})` : ""} |`,
       );
     }
     lines.push(``);
@@ -918,11 +1211,14 @@ export async function runBenchmark(opts: BenchOptions): Promise<{
   );
   const results = finished.map((f) => f.result);
 
-  // Score sugarcane arms sequentially on one fresh 26.4 Fabric+Carpet scoring server
+  // Score live physics tasks sequentially on one fresh 26.4 Fabric+Carpet scoring server
   const sugarArms = results.filter((r) => r.task === "sugarcane");
-  if (sugarArms.length > 0) {
+  const doorArms = results.filter((r) => r.task === "piston-door");
+  if (sugarArms.length > 0 || doorArms.length > 0) {
     const scoreSimDir = join(outDir, "_scorer_server");
-    console.log(`\nScoring ${sugarArms.length} sugar cane farm(s) on fresh Minecraft 26.4 Fabric+Carpet server...`);
+    console.log(
+      `\nScoring ${sugarArms.length + doorArms.length} live physics build(s) on fresh Minecraft 26.4 Fabric+Carpet server...`,
+    );
     await simStart({ dir: scoreSimDir, jar: jarPath, port: 25690, rconPort: 25790, password: "mcai", carpet: true });
     try {
       for (const r of sugarArms) {
@@ -930,6 +1226,13 @@ export async function runBenchmark(opts: BenchOptions): Promise<{
         r.sugarcane = await scoreSugarcaneArm(r, scoreSimDir, opts);
         console.log(
           `    -> harvested=+${r.sugarcane.harvestedTotal}, eff=${r.sugarcane.efficiencyPct}%, 16x16x16=${r.sugarcane.fits16x16x16} (${r.sugarcane.size.join("x")})`,
+        );
+      }
+      for (const r of doorArms) {
+        console.log(`  Scoring piston-door/${r.arm}...`);
+        r.pistonDoor = await scorePistonDoorArm(r, scoreSimDir, opts);
+        console.log(
+          `    -> 2x2Toggled=${r.pistonDoor.door2x2Toggled}, roundTrip=${r.pistonDoor.cleanRoundTrip}, changed=${r.pistonDoor.blocksChanged}, lever=${r.pistonDoor.leverFound}`,
         );
       }
     } finally {
@@ -941,9 +1244,19 @@ export async function runBenchmark(opts: BenchOptions): Promise<{
   const castleArms = results.filter((r) => r.task === "castle");
   for (const r of castleArms) {
     console.log(`  Scoring castle/${r.arm}...`);
-    r.castle = await scoreCastleArm(r, opts);
+    r.castle = await scoreVisualArm(r, opts, "CASTLE");
     console.log(
       `    -> blocks=${r.castle.blockCount}, unique=${r.castle.uniqueBlocks}, lintErr=${r.castle.lintErrors}`,
+    );
+  }
+
+  // Score windmill arms
+  const windmillArms = results.filter((r) => r.task === "windmill");
+  for (const r of windmillArms) {
+    console.log(`  Scoring windmill/${r.arm}...`);
+    r.windmill = await scoreVisualArm(r, opts, "WINDMILL");
+    console.log(
+      `    -> blocks=${r.windmill.blockCount}, unique=${r.windmill.uniqueBlocks}, lintErr=${r.windmill.lintErrors}`,
     );
   }
 

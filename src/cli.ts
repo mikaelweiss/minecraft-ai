@@ -89,10 +89,11 @@ function usage(): void {
 
 Commands:
   mcai init <dir> --mode ts|baseline                               Create an agent workspace
-  mcai build <build.ts> [--export name] [--focus path] [--cutaway-y N] [--out dir]
-                                                                   Compile TS build, render annotated.png, print slices & lint, export .mcfunction + .nbt
+  mcai compile <build.ts> [--export name]                          Compile TS build and check syntax only (no render or lint)
+  mcai build <file> [--export name] [--focus path] [--cutaway-y N] [--out dir]
+                                                                   Build (.ts|.litematic|.schem|.nbt|.mcfunction), render annotated.png, print slices & lint
   mcai build-raw <file.mcfunction> [--out dir]                     Compile raw baseline commands + plain unannotated PNG
-  mcai inspect <build.ts> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]
+  mcai inspect <file> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]
                                                                    Zoom into a specific layer, cross-section, or component path
   mcai render <build.ts|.nbt|.litematic|.schem> --eye x,y,z --look tx,ty,tz [--fov 72] [--out view.png]
                                                                    First-person / eye-level perspective PNG render inside rooms or close-ups
@@ -281,7 +282,36 @@ Inspect \`out/plain.png\` after each render.
   }
 }
 
+function requireNotBlind(cmdName: string): void {
+  if (process.env.MCAI_BLIND === "1") {
+    console.error(`mcai ${cmdName} is disabled in blind mode (MCAI_BLIND=1).`);
+    process.exit(1);
+  }
+}
+
+async function runCompileOnly(args: string[]): Promise<void> {
+  const pos = positionalArgs(args);
+  const inputPath = pos[0];
+  if (!inputPath) {
+    console.error("Usage: mcai compile <build.ts> [--export name]");
+    process.exit(1);
+  }
+  const absIn = resolve(inputPath);
+  const loaded = await loadBuild(absIn, { exportName: getFlag(args, "--export") });
+  const bounds = loaded.grid.bounds();
+  const sz = bounds
+    ? `${bounds.maxX - bounds.minX + 1}x${bounds.maxY - bounds.minY + 1}x${bounds.maxZ - bounds.minZ + 1}`
+    : "0x0x0";
+  console.log(`Compiled ${loaded.label}: ${loaded.grid.size} blocks, ${loaded.grid.entities.length} entities, size ${sz}`);
+  if (loaded.errors.length > 0) {
+    console.log("Errors:");
+    for (const err of loaded.errors) console.log(`  - ${err}`);
+    process.exit(2);
+  }
+}
+
 async function runBuild(args: string[]): Promise<void> {
+  requireNotBlind("build");
   const pos = positionalArgs(args);
   const inputPath = pos[0];
   if (!inputPath) {
@@ -379,6 +409,7 @@ async function runBuild(args: string[]): Promise<void> {
 }
 
 function runBuildRaw(args: string[]): void {
+  requireNotBlind("build-raw");
   const pos = positionalArgs(args);
   const inputPath = pos[0];
   if (!inputPath) {
@@ -408,6 +439,7 @@ function runBuildRaw(args: string[]): void {
 }
 
 async function runInspect(args: string[]): Promise<void> {
+  requireNotBlind("inspect");
   const pos = positionalArgs(args);
   const inputPath = pos[0];
   if (!inputPath) {
@@ -457,6 +489,7 @@ async function runInspect(args: string[]): Promise<void> {
 }
 
 async function runLint(args: string[]): Promise<void> {
+  requireNotBlind("lint");
   const pos = positionalArgs(args);
   const inputPath = pos[0];
   if (!inputPath) {
@@ -510,6 +543,7 @@ async function runCompare(args: string[]): Promise<void> {
 }
 
 async function runRenderPerspective(args: string[]): Promise<void> {
+  requireNotBlind("render");
   const pos = positionalArgs(args);
   const inputPath = pos[0];
   if (!inputPath) {
@@ -556,6 +590,7 @@ function runView(args: string[]): void {
 }
 
 async function runSim(args: string[]): Promise<void> {
+  requireNotBlind("sim");
   if (process.env.MCAI_DISABLE_SIM === "1") {
     console.error("mcai sim is disabled in this environment (MCAI_DISABLE_SIM=1).");
     process.exit(1);
@@ -776,6 +811,9 @@ const [, , cmd, ...rest] = process.argv;
 switch (cmd) {
   case "init":
     runInit(rest);
+    break;
+  case "compile":
+    await runCompileOnly(rest);
     break;
   case "build":
     await runBuild(rest);
