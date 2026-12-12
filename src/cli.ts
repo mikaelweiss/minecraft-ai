@@ -12,6 +12,7 @@ import {
   runBenchmark,
 } from "./bench";
 import { formatLintReport } from "./linter";
+import { writeLitematic } from "./litematic";
 import { loadBuild } from "./loader";
 import { writeStructureNbt } from "./nbt";
 import { renderBuildSheet, renderComparisonImage, renderPerspectiveView } from "./renderer";
@@ -64,9 +65,9 @@ Builder methods on b:
   b.group(id, (sub) => { ... })                                   // inline hierarchy scope for --focus inspection
   b.place(id, childPart, {
     at?: [x, y, z],
-    rotate?: 0 | 90 | 180 | 270,                                  // auto-rotates facing/axis/rail shape/entity Motion
-    mirror?: "x" | "z",                                           // mirrors around local origin (x'=-x / z'=-z) by default
-    mirrorPivot?: "origin" | "bounds",                            // default "origin"; use "bounds" to mirror in-place inside part bbox
+    rotate?: 0 | 90 | 180 | 270,                                  // auto-rotates facing/axis/rail shape/16-way rotation/entity Motion
+    mirror?: "x" | "z",                                           // auto-mirrors facing/hinge/rail shape/16-way rotation/entity Motion
+    pivot?: "origin" | "bounds",                                  // default "origin" for both rotate and mirror; use "bounds" for in-place bbox transforms
     align?: { to: handle, mode: "on_top_of"|"below"|"flush_north"|"flush_south"|"flush_east"|"flush_west"|"centered_on"|"inside", alignX?, alignY?, alignZ?, offset? },
     snap?: { mySocket: string, to: handle, socket: string, autoRotate?: boolean, matchFacing?: boolean, offset?: [dx, dy, dz] },
     repeat?: { count: number, step: [dx, dy, dz], rotateStep?: 0|90|180|270 },
@@ -78,10 +79,11 @@ Block inputs:
   "stone_bricks"
   "repeater[facing=east,delay=3]"
   ["observer", { facing: "south" }]
+  States accept string, number, or boolean values (e.g. { delay: 3, powered: false }).
 
 Directions: north=-Z, south=+Z, east=+X, west=-X, up=+Y.
 Note: repeater/comparator facing points to input; slices and top-plan arrows show signal flow (opposite of facing).
-Exports: mcai build writes both build.mcfunction (with 2-pass rails + entity summons) and build.nbt (Minecraft structure template).
+Exports: mcai build writes build.mcfunction (2-pass rails + entities), build.nbt (vanilla structure), and build.litematic (Litematica).
 `;
 
 function usage(): void {
@@ -347,6 +349,9 @@ async function runBuild(args: string[]): Promise<void> {
   const nbtOut = writeStructureNbt(loaded.grid);
   writeFileSync(nbtPath, nbtOut.buffer);
 
+  const litematicPath = join(outDir, "build.litematic");
+  writeFileSync(litematicPath, writeLitematic(loaded.grid, { name: loaded.label }));
+
   const paths = loaded.grid.listPaths();
   const bounds = loaded.grid.bounds();
   writeFileSync(
@@ -406,7 +411,7 @@ async function runBuild(args: string[]): Promise<void> {
 
   console.log("\n" + renderKeySlices(loaded.grid));
   console.log(`\nAnnotated Sheet: ${annotatedPath}`);
-  console.log(`Minecraft Exports: ${mcfuncPath} | ${nbtPath}`);
+  console.log(`Minecraft Exports: ${mcfuncPath} | ${nbtPath} | ${litematicPath}`);
 }
 
 function runBuildRaw(args: string[]): void {

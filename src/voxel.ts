@@ -4,6 +4,16 @@ export type Axis = "x" | "y" | "z";
 export type Rotation = 0 | 90 | 180 | 270;
 export type MirrorAxis = "x" | "z";
 export type BlockStates = Record<string, string>;
+export type BlockStateInput = Record<string, string | number | boolean>;
+
+export function coerceBlockStates(states?: BlockStateInput): BlockStates | undefined {
+  if (!states) return undefined;
+  const out: BlockStates = {};
+  for (const [k, v] of Object.entries(states)) {
+    if (v !== undefined && v !== null) out[k] = String(v);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 export type NbtValue =
   | string
   | number
@@ -235,6 +245,9 @@ export function transformBlockStates(
         m[k] = transformRailShape(v, 0, mirror);
       } else if (k === "north" || k === "south" || k === "east" || k === "west") {
         m[mirrorDirection(k, mirror)] = v;
+      } else if (k === "rotation" && /^\d+$/.test(v)) {
+        const r = Number(v);
+        m[k] = String(mirror === "x" ? (16 - r) % 16 : (8 - r + 16) % 16);
       } else {
         m[k] = v;
       }
@@ -600,6 +613,27 @@ export class VoxelGrid {
     return [...map.entries()]
       .map(([path, v]) => ({ path, blockCount: v.count, box: v.box }))
       .sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  cloneWithVisualAutoConnections(): VoxelGrid {
+    const copy = new VoxelGrid();
+    for (const e of this.entries()) {
+      copy.set(
+        e.x,
+        e.y,
+        e.z,
+        {
+          id: e.block.id,
+          states: e.block.states ? { ...e.block.states } : undefined,
+          nbt: e.block.nbt,
+          path: e.block.path,
+        },
+        { allowOverwrite: true },
+      );
+    }
+    for (const ent of this.entities) copy.addEntity(ent);
+    copy.applyAutoConnections();
+    return copy;
   }
 
   applyAutoConnections(): void {

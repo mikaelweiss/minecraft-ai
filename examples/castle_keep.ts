@@ -142,11 +142,11 @@ export default part("castle_keep", (b) => {
     }
   });
 
-  // 4 identical corner towers placed via coordinates
-  b.place("tower_nw", cornerTower, { at: [0, 0, 0], overwrite: true });
-  b.place("tower_ne", cornerTower, { at: [12, 0, 0], rotate: 90, overwrite: true });
-  b.place("tower_se", cornerTower, { at: [12, 0, 12], rotate: 180, overwrite: true });
-  b.place("tower_sw", cornerTower, { at: [0, 0, 12], rotate: 270, overwrite: true });
+  // 4 identical corner towers placed via bounding-box corner coordinates
+  b.place("tower_nw", cornerTower, { at: [0, 0, 0], pivot: "bounds", overwrite: true });
+  b.place("tower_ne", cornerTower, { at: [12, 0, 0], rotate: 90, pivot: "bounds", overwrite: true });
+  b.place("tower_se", cornerTower, { at: [12, 0, 12], rotate: 180, pivot: "bounds", overwrite: true });
+  b.place("tower_sw", cornerTower, { at: [0, 0, 12], rotate: 270, pivot: "bounds", overwrite: true });
 
   // South gatehouse entrance archway
   b.group("gatehouse", (g) => {
@@ -166,8 +166,8 @@ export default part("castle_keep", (b) => {
   });
 
   // Exterior wall sconces
-  b.place("sconce_w", wallSconce, { at: [1, 4, 8], rotate: 270 });
-  b.place("sconce_e", wallSconce, { at: [15, 4, 8], rotate: 90 });
+  b.place("sconce_w", wallSconce, { at: [1, 4, 8], rotate: 270, pivot: "bounds" });
+  b.place("sconce_e", wallSconce, { at: [15, 4, 8], rotate: 90, pivot: "bounds" });
 
   // Detailed multi-story interior rooms (inspectable via --focus castle_keep/interior/throne_room)
   b.group("interior", (g) => {

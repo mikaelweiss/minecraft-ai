@@ -8,7 +8,8 @@ function serializeBuild(b: LoadedBuild, resolver: MinecraftModelResolver) {
   const paths = b.grid.listPaths();
   const models: Record<string, ResolvedQuad[]> = {};
 
-  const blocks = b.grid.entries().map((e) => {
+  const visualGrid = b.grid.cloneWithVisualAutoConnections();
+  const blocks = visualGrid.entries().map((e) => {
     const resolved = resolver.resolve(e.block);
     if (!(resolved.key in models)) {
       models[resolved.key] = resolved.quads;

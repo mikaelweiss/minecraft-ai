@@ -65,7 +65,8 @@ const CULL_OFFSETS: ReadonlyArray<[number, number, number]> = [
   [0, 0, -1],
 ];
 
-function buildRenderScene(grid: VoxelGrid, resolver: MinecraftModelResolver): RenderScene {
+function buildRenderScene(rawGrid: VoxelGrid, resolver: MinecraftModelResolver): RenderScene {
+  const grid = rawGrid.cloneWithVisualAutoConnections();
   const bounds = grid.bounds() ?? { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   const sx = bounds.maxX - bounds.minX + 1;
   const sy = bounds.maxY - bounds.minY + 1;

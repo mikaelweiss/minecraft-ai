@@ -15,6 +15,7 @@ export {
   type FillOptions,
   type GeometryOptions,
   type LayerOptions,
+  type LineOptions,
   type MirrorPivot,
   type PartDef,
   type PlaceOptions,
@@ -27,6 +28,7 @@ export {
   type SocketInfo,
   type SphereOptions,
   type SymmetryDecl,
+  type TransformPivot,
   type VerticalAlign,
   type WeightedPalette,
 } from "./sdk";
@@ -35,6 +37,7 @@ export {
   VoxelGrid,
   type Axis,
   type BlockSpec,
+  type BlockStateInput,
   type BlockStates,
   type BoundingBox,
   type Direction,

@@ -11,21 +11,21 @@ import {
 
 export const DEFAULT_DATA_VERSION = 5136; // Minecraft Java 26.4
 
-const TAG_END = 0;
-const TAG_BYTE = 1;
-const TAG_SHORT = 2;
-const TAG_INT = 3;
-const TAG_LONG = 4;
-const TAG_FLOAT = 5;
-const TAG_DOUBLE = 6;
-const TAG_BYTE_ARRAY = 7;
-const TAG_STRING = 8;
-const TAG_LIST = 9;
-const TAG_COMPOUND = 10;
-const TAG_INT_ARRAY = 11;
-const TAG_LONG_ARRAY = 12;
+export const TAG_END = 0;
+export const TAG_BYTE = 1;
+export const TAG_SHORT = 2;
+export const TAG_INT = 3;
+export const TAG_LONG = 4;
+export const TAG_FLOAT = 5;
+export const TAG_DOUBLE = 6;
+export const TAG_BYTE_ARRAY = 7;
+export const TAG_STRING = 8;
+export const TAG_LIST = 9;
+export const TAG_COMPOUND = 10;
+export const TAG_INT_ARRAY = 11;
+export const TAG_LONG_ARRAY = 12;
 
-type TypedTag =
+export type TypedTag =
   | { tag: typeof TAG_BYTE; value: number }
   | { tag: typeof TAG_SHORT; value: number }
   | { tag: typeof TAG_INT; value: number }
@@ -146,7 +146,7 @@ function writePayload(w: ByteWriter, t: TypedTag): void {
   }
 }
 
-function inferTag(v: NbtValue, keyHint?: string): TypedTag {
+export function inferTag(v: NbtValue, keyHint?: string): TypedTag {
   if (typeof v === "boolean") return { tag: TAG_BYTE, value: v ? 1 : 0 };
   if (typeof v === "string") return { tag: TAG_STRING, value: v };
   if (typeof v === "number") {
@@ -278,6 +278,14 @@ function readPayload(r: ByteReader, tag: number): unknown {
     default:
       throw new Error(`Unsupported NBT tag id ${tag}`);
   }
+}
+
+export function writeNbtBuffer(root: Record<string, TypedTag>): Buffer {
+  const writer = new ByteWriter();
+  writer.u8(TAG_COMPOUND);
+  writer.str("");
+  writePayload(writer, { tag: TAG_COMPOUND, value: root });
+  return gzipSync(writer.finish());
 }
 
 export function writeStructureNbt(

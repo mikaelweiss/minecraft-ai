@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseMcfunction } from "../src/baseline";
 import { parseDurationSeconds, parseStreamTranscript } from "../src/bench";
 import { lintGrid } from "../src/linter";
-import { readLitematic } from "../src/litematic";
+import { readLitematic, writeLitematic } from "../src/litematic";
 import { loadBuild } from "../src/loader";
 import { MinecraftModelResolver } from "../src/mcmodels";
 import { readStructureNbt, writeStructureNbt } from "../src/nbt";
@@ -379,5 +379,55 @@ describe("geometry helpers, eye camera, and universal Minecraft physics linter",
       height: 200,
     });
     expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  });
+
+  test("zero-magic compile, unified origin pivot, 16-way mirror rotation, state coercion, and .litematic export", () => {
+    const piece = part("piece", (b) => {
+      b.set([3, 0, 1], "redstone_wire");
+      b.set([2, 0, 1], "repeater", { facing: "east", delay: 3, powered: false });
+      b.set([1, 0, 1], "white_banner", { rotation: 4 });
+      b.set([0, 0, 0], "hopper", { facing: "south" }, {
+        nbt: { Items: [{ Slot: 0, id: "minecraft:stone", count: 2 }] },
+      });
+      b.entity("hopper_minecart", [0.5, 1.0625, 0.5]);
+    });
+
+    const scene = part("zero_magic_scene", (b) => {
+      b.place("base", piece, { at: [0, 0, 0] });
+      b.place("rot90", piece, { at: [10, 0, 0], rotate: 90 });
+      b.place("mirX", piece, { at: [20, 0, 0], mirror: "x" });
+    });
+
+    const compiled = compilePart(scene);
+    expect(compiled.errors).toEqual([]);
+
+    // 1. Compile does not silently mutate omitted redstone_wire connections
+    const baseWire = compiled.grid.get(3, 0, 1);
+    expect(baseWire?.id).toBe("redstone_wire");
+    expect(baseWire?.states).toBeUndefined();
+
+    // 2. Boolean and numeric states coerce cleanly to strings
+    const baseRep = compiled.grid.get(2, 0, 1);
+    expect(baseRep?.states).toEqual({ facing: "east", delay: "3", powered: "false" });
+
+    // 3. Rotate uses origin pivot by default: (3,0,1) rotated 90 CW -> (-1,0,3) + (10,0,0) = (9,0,3)
+    expect(compiled.grid.get(9, 0, 3)?.id).toBe("redstone_wire");
+
+    // 4. Mirror transforms 16-way banner rotation: 4 (west) mirrored X -> 12 (east)
+    const mirBanner = compiled.grid.get(19, 0, 1);
+    expect(mirBanner?.id).toBe("white_banner");
+    expect(mirBanner?.states?.rotation).toBe("12");
+
+    // 5. Native .litematic export round-trips cleanly with blocks, states, NBT, and entities
+    const buf = writeLitematic(compiled.grid, { name: "zero_magic_test" });
+    const decoded = readLitematic(buf);
+    expect(decoded.size).toBe(compiled.grid.size);
+    expect(decoded.entities.length).toBe(compiled.grid.entities.length);
+    const bounds = compiled.grid.bounds()!;
+    const decRep = decoded.get(2 - bounds.minX, 0 - bounds.minY, 1 - bounds.minZ);
+    expect(decRep?.id).toBe("repeater");
+    expect(decRep?.states?.delay).toBe("3");
+    const decHopper = decoded.get(0 - bounds.minX, 0 - bounds.minY, 0 - bounds.minZ);
+    expect(decHopper?.nbt?.Items).toBeDefined();
   });
 });

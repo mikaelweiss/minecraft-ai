@@ -1,5 +1,6 @@
 import {
   type BlockSpec,
+  type BlockStateInput,
   type BlockStates,
   type BoundingBox,
   type Direction,
@@ -9,6 +10,7 @@ import {
   type NbtCompound,
   type Rotation,
   VoxelGrid,
+  coerceBlockStates,
   isAirId,
   mirrorDirection,
   normalizeBlockId,
@@ -20,10 +22,11 @@ import {
 } from "./voxel";
 
 export type Pos3 = [number, number, number];
-export type BlockInput = string | [string, BlockStates];
+export type BlockInput = string | [string, BlockStateInput];
 export type AlignMode = "start" | "center" | "end";
 export type VerticalAlign = "bottom" | "center" | "top";
-export type MirrorPivot = "origin" | "bounds";
+export type TransformPivot = "origin" | "bounds";
+export type MirrorPivot = TransformPivot;
 
 export type AnchorMode =
   | "on_top_of"
@@ -64,8 +67,13 @@ export interface SetOptions {
 
 export interface FillOptions {
   mode?: "solid" | "hollow" | "walls" | "outline";
-  states?: BlockStates;
+  states?: BlockStateInput;
   replace?: string;
+  overwrite?: boolean;
+}
+
+export interface LineOptions {
+  states?: BlockStateInput;
   overwrite?: boolean;
 }
 
@@ -74,7 +82,7 @@ export type WeightedPalette = Array<[BlockInput, number]> | Record<string, numbe
 export interface GeometryOptions {
   hollow?: boolean;
   wallThickness?: number;
-  states?: BlockStates;
+  states?: BlockStateInput;
   overwrite?: boolean;
   palette?: WeightedPalette;
   seed?: number;
@@ -137,7 +145,8 @@ export interface PlaceOptions {
   at?: Pos3;
   rotate?: Rotation;
   mirror?: MirrorAxis;
-  mirrorPivot?: MirrorPivot;
+  pivot?: TransformPivot;
+  mirrorPivot?: TransformPivot;
   align?: AlignOptions;
   snap?: SnapOptions;
   repeat?: RepeatOptions;
@@ -203,10 +212,12 @@ function makeBoxHandle(b: BoundingBox): BoxHandle {
   };
 }
 
-function parseBlockInput(input: BlockInput, extraStates?: BlockStates, nbt?: NbtCompound): BlockSpec {
+function parseBlockInput(input: BlockInput, extraStates?: BlockStateInput, nbt?: NbtCompound): BlockSpec {
+  const extra = coerceBlockStates(extraStates);
   if (Array.isArray(input)) {
     const parsed = parseBlockString(input[0]);
-    const states = { ...parsed.states, ...input[1], ...(extraStates ?? {}) };
+    const inStates = coerceBlockStates(input[1]);
+    const states: BlockStates = { ...parsed.states, ...(inStates ?? {}), ...(extra ?? {}) };
     return {
       id: parsed.id,
       states: Object.keys(states).length > 0 ? states : undefined,
@@ -214,7 +225,7 @@ function parseBlockInput(input: BlockInput, extraStates?: BlockStates, nbt?: Nbt
     };
   }
   const parsed = parseBlockString(input);
-  const states = { ...parsed.states, ...(extraStates ?? {}) };
+  const states: BlockStates = { ...parsed.states, ...(extra ?? {}) };
   return {
     id: parsed.id,
     states: Object.keys(states).length > 0 ? states : undefined,
@@ -270,33 +281,45 @@ function transformPos(
   cb: BoundingBox,
   rotation: Rotation,
   mirror?: MirrorAxis,
-  mirrorPivot: MirrorPivot = "origin",
+  pivot: TransformPivot = "origin",
 ): Pos3 {
   let tx = x;
   let tz = z;
   if (mirror === "x") {
-    tx = mirrorPivot === "bounds" ? cb.minX + cb.maxX - tx : -tx;
+    tx = pivot === "bounds" ? cb.minX + cb.maxX - tx : -tx;
   } else if (mirror === "z") {
-    tz = mirrorPivot === "bounds" ? cb.minZ + cb.maxZ - tz : -tz;
+    tz = pivot === "bounds" ? cb.minZ + cb.maxZ - tz : -tz;
   }
 
-  // Update effective bounds after origin-mirror before applying CW rotation
-  const effMinX = mirror === "x" && mirrorPivot === "origin" ? -cb.maxX : cb.minX;
-  const effMaxX = mirror === "x" && mirrorPivot === "origin" ? -cb.minX : cb.maxX;
-  const effMinZ = mirror === "z" && mirrorPivot === "origin" ? -cb.maxZ : cb.minZ;
-  const effMaxZ = mirror === "z" && mirrorPivot === "origin" ? -cb.minZ : cb.maxZ;
+  if (pivot === "origin") {
+    if (rotation === 90) {
+      const rx = -tz;
+      const rz = tx;
+      tx = rx;
+      tz = rz;
+    } else if (rotation === 180) {
+      tx = -tx;
+      tz = -tz;
+    } else if (rotation === 270) {
+      const rx = tz;
+      const rz = -tx;
+      tx = rx;
+      tz = rz;
+    }
+    return [tx, y, tz];
+  }
 
   if (rotation === 90) {
-    const rx = effMaxZ - tz + effMinX;
-    const rz = tx - effMinX + effMinZ;
+    const rx = cb.maxZ - tz + cb.minX;
+    const rz = tx - cb.minX + cb.minZ;
     tx = rx;
     tz = rz;
   } else if (rotation === 180) {
-    tx = effMinX + effMaxX - tx;
-    tz = effMinZ + effMaxZ - tz;
+    tx = cb.minX + cb.maxX - tx;
+    tz = cb.minZ + cb.maxZ - tz;
   } else if (rotation === 270) {
-    const rx = tz - effMinZ + effMinX;
-    const rz = effMaxX - tx + effMinZ;
+    const rx = tz - cb.minZ + cb.minX;
+    const rz = cb.maxX - tx + cb.minZ;
     tx = rx;
     tz = rz;
   }
@@ -310,32 +333,45 @@ function transformFloatPos(
   cb: BoundingBox,
   rotation: Rotation,
   mirror?: MirrorAxis,
-  mirrorPivot: MirrorPivot = "origin",
+  pivot: TransformPivot = "origin",
 ): Pos3 {
   let tx = x;
   let tz = z;
   if (mirror === "x") {
-    tx = mirrorPivot === "bounds" ? cb.minX + cb.maxX + 1 - tx : 1 - tx;
+    tx = pivot === "bounds" ? cb.minX + cb.maxX + 1 - tx : 1 - tx;
   } else if (mirror === "z") {
-    tz = mirrorPivot === "bounds" ? cb.minZ + cb.maxZ + 1 - tz : 1 - tz;
+    tz = pivot === "bounds" ? cb.minZ + cb.maxZ + 1 - tz : 1 - tz;
   }
 
-  const effMinX = mirror === "x" && mirrorPivot === "origin" ? -cb.maxX : cb.minX;
-  const effMaxX = mirror === "x" && mirrorPivot === "origin" ? -cb.minX : cb.maxX;
-  const effMinZ = mirror === "z" && mirrorPivot === "origin" ? -cb.maxZ : cb.minZ;
-  const effMaxZ = mirror === "z" && mirrorPivot === "origin" ? -cb.minZ : cb.maxZ;
+  if (pivot === "origin") {
+    if (rotation === 90) {
+      const rx = 1 - tz;
+      const rz = tx;
+      tx = rx;
+      tz = rz;
+    } else if (rotation === 180) {
+      tx = 1 - tx;
+      tz = 1 - tz;
+    } else if (rotation === 270) {
+      const rx = tz;
+      const rz = 1 - tx;
+      tx = rx;
+      tz = rz;
+    }
+    return [tx, y, tz];
+  }
 
   if (rotation === 90) {
-    const rx = effMaxZ + 1 - tz + effMinX;
-    const rz = tx - effMinX + effMinZ;
+    const rx = cb.maxZ + 1 - tz + cb.minX;
+    const rz = tx - cb.minX + cb.minZ;
     tx = rx;
     tz = rz;
   } else if (rotation === 180) {
-    tx = effMinX + effMaxX + 1 - tx;
-    tz = effMinZ + effMaxZ + 1 - tz;
+    tx = cb.minX + cb.maxX + 1 - tx;
+    tz = cb.minZ + cb.maxZ + 1 - tz;
   } else if (rotation === 270) {
-    const rx = tz - effMinZ + effMinX;
-    const rz = effMaxX + 1 - tx + effMinZ;
+    const rx = tz - cb.minZ + cb.minX;
+    const rz = cb.maxX + 1 - tx + cb.minZ;
     tx = rx;
     tz = rz;
   }
@@ -418,7 +454,7 @@ export class PartBuilder {
   set(
     pos: Pos3,
     block: BlockInput,
-    states?: BlockStates,
+    states?: BlockStateInput,
     options?: SetOptions,
   ): this {
     const spec = parseBlockInput(block, states, options?.nbt);
@@ -507,12 +543,12 @@ export class PartBuilder {
     return this;
   }
 
-  line(from: Pos3, to: Pos3, block: BlockInput, states?: BlockStates): this {
+  line(from: Pos3, to: Pos3, block: BlockInput, states?: BlockStateInput, options?: SetOptions): this {
     const [x0, y0, z0] = from.map((n) => Math.round(n));
     const [x1, y1, z1] = to.map((n) => Math.round(n));
     const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0));
     if (steps === 0) {
-      this.set([x0, y0, z0], block, states);
+      this.set([x0, y0, z0], block, states, options);
       return this;
     }
     for (let i = 0; i <= steps; i++) {
@@ -520,7 +556,7 @@ export class PartBuilder {
       const x = Math.round(x0 + (x1 - x0) * t);
       const y = Math.round(y0 + (y1 - y0) * t);
       const z = Math.round(z0 + (z1 - z0) * t);
-      this.set([x, y, z], block, states, { overwrite: true });
+      this.set([x, y, z], block, states, { overwrite: options?.overwrite, nbt: options?.nbt });
     }
     return this;
   }
@@ -716,7 +752,7 @@ export class PartBuilder {
             continue;
           }
           const chosen = pal && pal.length > 0 ? pickPaletteBlock(pal, totalW, x, y, z, seed) : block;
-          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite ?? true });
+          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite });
         }
       }
 
@@ -733,7 +769,7 @@ export class PartBuilder {
             continue;
           }
           const chosen = pal && pal.length > 0 ? pickPaletteBlock(pal, totalW, x, y, z, seed) : block;
-          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite ?? true });
+          this.set([x, y, z], chosen, options?.states, { overwrite: options?.overwrite });
         }
       }
     }
@@ -849,7 +885,7 @@ export class PartBuilder {
     const count = repeat?.count ?? 1;
     const step = repeat?.step ?? [0, 0, 0];
     const rotateStep = repeat?.rotateStep ?? 0;
-    const mirrorPivot: MirrorPivot = options?.mirrorPivot ?? "origin";
+    const mirrorPivot: TransformPivot = options?.pivot ?? options?.mirrorPivot ?? "origin";
 
     const placeOne = (instId: string, iter: number): PlacedHandle => {
       const childPath = this.scopePath ? `${this.scopePath}/${instId}` : instId;
@@ -1171,7 +1207,6 @@ export function compilePart(def: PartDef): CompiledBuild {
     };
     grid.addEntity(entitySpec);
   }
-  grid.applyAutoConnections();
 
   const socketsObj: Record<string, SocketInfo> = {};
   for (const [k, v] of bp.sockets) socketsObj[k] = v;
