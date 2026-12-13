@@ -1,9 +1,32 @@
 #!/bin/sh
 set -eu
 
-root=$(dirname "$0")
+install_release() {
+  url=https://github.com/mikaelweiss/minecraft-ai/releases/latest/download
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/mcai.XXXXXXXX")
+  trap 'rm -r "$dir"' EXIT
+  echo "Downloading the latest mcai release..."
+  curl -fsSL --retry 2 "$url/mcai.tar.gz" -o "$dir/mcai.tar.gz"
+  expected=$(curl -fsSL --retry 2 "$url/mcai.tar.gz.sha256")
+  actual=$(openssl dgst -sha256 -r "$dir/mcai.tar.gz" | cut -d ' ' -f 1)
+  if [ "$actual" != "${expected%% *}" ]; then
+    echo "Release checksum mismatch. Please retry." >&2
+    exit 1
+  fi
+  tar -xzf "$dir/mcai.tar.gz" -C "$dir"
+  if [ "$#" -eq 0 ] && [ -t 1 ]; then
+    sh "$dir/install.sh" </dev/tty
+  else
+    sh "$dir/install.sh" "$@" </dev/null
+  fi
+}
+
+case "$0" in
+  */install.sh|install.sh) root=$(dirname "$0") ;;
+  *) install_release "$@"; exit 0 ;;
+esac
 if command -v bun >/dev/null 2>&1; then
-  exec bun "$root/scripts/install.ts"
+  exec bun "$root/scripts/install.ts" "$@"
 fi
 
 version=1.4.4
@@ -31,4 +54,4 @@ if [ ! -x "$bin" ]; then
   unlink "$archive"
   trap - EXIT
 fi
-exec "$bin" "$root/scripts/install.ts"
+exec "$bin" "$root/scripts/install.ts" "$@"

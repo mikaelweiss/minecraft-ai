@@ -1,22 +1,28 @@
 # minecraft-ai (`mcai`)
 
-Composable TypeScript SDK, real-model Minecraft renderer, 3D browser viewer, structure exporter, and headless Minecraft simulation harness for AI agents.
-
-Builds are TypeScript files that export `part(name, (b) => { ... })`. Parts are built in local coordinates and stamped into larger parts with `place`, which rotates and mirrors block states for you. `mcai build` renders the result with real Minecraft block models, lints it, and exports `.mcfunction`, `.nbt`, and `.litematic`. `mcai sim` runs it on a live server to check that it actually works.
+Ask a coding agent to design a Minecraft Java build, test it in a local Minecraft world, and export a Litematica schematic.
 
 ## Install
 
-From this checkout on macOS or Linux, run
+On macOS or Linux, run this from any directory.
 
 ```sh
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/mikaelweiss/minecraft-ai/main/install.sh | sh
 ```
 
-Open a fresh Claude Code, Codex, or Antigravity CLI session in any directory. Ask for a build in your own words, for example “Build me an automatic bamboo farm and give me a Litematica schematic.”
+Choose Claude Code, Codex, or Antigravity with the arrow keys and Space. Press Enter to install. Detected tools start selected. Deselect all for CLI only. Tools that share a skills folder will see the same skill.
 
-The installer uses Bun and JDK 25 if available. It downloads missing runtimes into `~/.mcai`, installs a standalone copy of the CLI there, and links `mcai` into `~/.local/bin` or `~/.bun/bin`. If neither directory is on PATH, use `~/.mcai/bin/mcai`. Run the same installer to update.
+Open a fresh session and try “Build me an automatic bamboo farm and give me a Litematica schematic.”
 
-The installer registers the `minecraft-ai` skill in the user skill folders for Codex (`~/.agents/skills`), Claude Code (`~/.claude/skills`), and Antigravity (`~/.gemini/config/skills`). It leaves unrelated skills and shell profiles alone.
+The installer verifies the GitHub release archive, uses Bun and JDK 25 if available, and downloads missing runtimes into `~/.mcai`. It links `mcai` into `~/.local/bin` or `~/.bun/bin`. If neither directory is on PATH, use `~/.mcai/bin/mcai`. Shell profiles stay unchanged.
+
+Rerun the command to change integrations. For unattended installation replace `| sh` with `| sh -s -- --tools claude,codex`. The flag accepts `all`, `none`, or a comma-separated selection of `claude`, `codex`, and `antigravity`.
+
+## Updates
+
+`mcai --version` prints the installed version. `mcai update` checks for a newer stable [GitHub release](https://github.com/mikaelweiss/minecraft-ai/releases/latest) and installs it immediately.
+
+During normal use, mcai checks at most once every 24 hours. Updates refresh the CLI, SDK, and selected skills. The next command uses the updated CLI. Restart your agent session to reload skills. If an update fails, the existing installation stays active. Set `MCAI_AUTO_UPDATE=0` to disable automatic checks.
 
 ## Minecraft source
 
@@ -30,7 +36,7 @@ mcai source net.minecraft.server.MinecraftServer
 
 ## Development
 
-To work directly from the checkout with Bun installed, run
+To install from a checkout, run `./install.sh`. To develop with Bun, run
 
 ```sh
 bun install
@@ -39,6 +45,8 @@ bun install
 The first render downloads the client jar from Mojang and keeps its block models and textures. Source lookup, experiments and simulation share the server bundle. `mcai sim start --carpet` adds Fabric and Carpet.
 
 `bun run tests/install.ts` tests installation, source lookup, skill registration, an export and a Minecraft trial in a temporary home.
+
+To publish a stable release, set `version` in `package.json`, commit it and push a matching `vX.Y.Z` tag. The release workflow checks the version and publishes the installer archive and its SHA-256 checksum.
 
 ## Usage
 

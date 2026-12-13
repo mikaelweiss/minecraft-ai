@@ -10,6 +10,7 @@ import { writeStructureNbt } from "./nbt";
 import { renderBuildSheet, renderPerspectiveView } from "./renderer";
 import { diffGrids, simBot, simItems, simPlace, simRcon, simScan, simStart, simStatus, simStop } from "./sim";
 import { renderHorizontalSlice, renderKeySlices, renderVerticalSliceX, renderVerticalSliceZ } from "./slices";
+import { update, version } from "./update";
 import { startViewer } from "./viewer";
 
 const SDK_PATH = resolve(join(import.meta.dir, "index.ts"));
@@ -605,6 +606,14 @@ const SIM_COMMANDS: Record<string, Command> = {
 };
 
 const COMMANDS: Record<string, Command> = {
+  update: {
+    summary: "Install the latest stable release and refresh selected skills",
+    run: () => update(true),
+  },
+  version: {
+    summary: "Print the installed mcai version",
+    run: () => console.log(`mcai ${version}`),
+  },
   source: {
     args: "[class]",
     summary: "Print the local decompiled Minecraft server source directory or matching Java file paths",
@@ -719,8 +728,12 @@ TestWorld.check(condition, message) fails the trial when the condition is false.
   },
 };
 
+const args = process.argv.slice(2);
+if (args[0] === "--version" || args[0] === "-v") args[0] = "version";
+if (!["update", "version"].includes(args[0])) await update(false);
+
 await dispatch(
   "mcai",
   { summary: "Composable TypeScript Minecraft builder, renderer, and live simulation CLI", subcommands: COMMANDS },
-  process.argv.slice(2),
+  args,
 );

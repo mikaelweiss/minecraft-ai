@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import {
   copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { CACHE } from "../src/mojang";
+import { checked, installation, settings, version } from "../src/update";
+import { chooseTools, parseTools, skillPath, type Tool } from "./integrations";
 
 const home = homedir();
 const project = resolve(import.meta.dir, "..");
@@ -99,33 +101,65 @@ function checkCLI(path: string) {
   }
 }
 
-function skillTargets(): string[] {
-  const roots = new Set<string>();
-  const legacy = ".gemini/antigravity-cli";
-  const migrating = existsSync(join(home, legacy, "skills")) && !existsSync(join(home, ".gemini/config/.migrated"));
-  for (const folder of [".agents", ".claude", migrating ? legacy : ".gemini/config"]) {
-    const dir = join(home, folder, dirname(skill));
-    mkdirSync(dir, { recursive: true });
-    roots.add(realpathSync(dir));
-  }
-  const files = [...roots].map(dir => join(dir, "SKILL.md"));
+function skillChanges(tools: Tool[], previous: Tool[], app: string) {
+  const selected = new Set(tools.map(skillPath));
+  const files = new Set([...selected, ...previous.map(skillPath)]);
   const releases = join(CACHE, "releases");
+  const changes = new Map<string, string | null>();
   for (const file of files) {
-    if (!lstatSync(file, { throwIfNoEntry: false })) continue;
-    const content = readFileSync(file);
-    const managed = readdirSync(releases).some(name => {
-      const previous = join(releases, name, skill);
-      return existsSync(previous) && readFileSync(previous).equals(content);
-    });
-    if (!managed) throw new Error(`Refusing to overwrite ${file}`);
+    if (lstatSync(file, { throwIfNoEntry: false })) {
+      const content = readFileSync(file);
+      const managed = readdirSync(releases).some(name => {
+        const original = join(releases, name, skill);
+        return existsSync(original) && readFileSync(original).equals(content);
+      });
+      if (!managed) {
+        if (selected.has(file)) throw new Error(`Refusing to overwrite ${file}`);
+        continue;
+      }
+    }
+    changes.set(file, selected.has(file) ? readFileSync(join(app, skill), "utf8") : null);
   }
-  return files;
+  return changes;
+}
+
+function activate(changes: Map<string, string | null>, command: string) {
+  const backups: [string, string | undefined][] = [];
+  try {
+    for (const [file, content] of changes) {
+      mkdirSync(dirname(file), { recursive: true });
+      const next = file + `.${process.pid}.tmp`;
+      const backup = file + `.${process.pid}.bak`;
+      const existing = lstatSync(file, { throwIfNoEntry: false });
+      if (content === null && !existing) continue;
+      if (content !== null) {
+        if (file === command) symlinkSync(launcher, next);
+        else writeFileSync(next, content, { mode: file === launcher ? 0o755 : 0o644, flag: "wx" });
+      }
+      if (existing?.isSymbolicLink()) symlinkSync(readlinkSync(file), backup);
+      else if (existing) copyFileSync(file, backup);
+      backups.push([file, existing ? backup : undefined]);
+      if (content !== null) renameSync(next, file);
+      else rmSync(file);
+    }
+  } catch (error) {
+    for (const [file, backup] of backups.reverse()) {
+      if (backup) renameSync(backup, file);
+      else rmSync(file, { force: true });
+    }
+    throw error;
+  }
+  for (const [, backup] of backups) if (backup) rmSync(backup);
 }
 
 async function install() {
+  const config = installation();
+  const previous = config && parseTools(config.tools);
+  const tools = chooseTools(previous);
   const bins = [join(home, ".local/bin"), join(home, ".bun/bin")];
   const path = process.env.PATH?.split(":") ?? [];
-  const bin = bins.find(dir => path.includes(dir)) ?? bins[0];
+  const bin = config ? dirname(config.command) : bins.find(dir => path.includes(dir)) ?? bins[0];
+  if (!bins.includes(bin)) throw new Error("Invalid installation path");
   const command = join(bin, "mcai");
   checkCLI(command);
   if (existsSync(launcher) && !readFileSync(launcher, "utf8").startsWith("#!/bin/sh\nexport PATH=")) {
@@ -135,32 +169,23 @@ async function install() {
   const java = await javaBin();
   const app = installApp();
   const cli = join(app, "src/cli.ts");
-  const targets = skillTargets();
-  run([process.execPath, cli, "source"], app, { ...process.env, PATH: java + ":" + process.env.PATH });
+  const changes = skillChanges(tools, previous ?? [], app);
+  const env = { ...process.env, PATH: java + ":" + process.env.PATH, MCAI_AUTO_UPDATE: "0" };
+  run([process.execPath, cli, "source"], app, env);
 
   const wrapper = `#!/bin/sh
 export PATH=${shellQuote(java)}:"$PATH"
 exec ${shellQuote(process.execPath)} ${shellQuote(cli)} "$@"
 `;
-  const temp = launcher + `.${process.pid}.tmp`;
-  writeFileSync(temp, wrapper, { mode: 0o755, flag: "wx" });
-  renameSync(temp, launcher);
-  mkdirSync(bin, { recursive: true });
-  if (!existsSync(command)) {
-    const link = command + `.${process.pid}.tmp`;
-    symlinkSync(launcher, link);
-    renameSync(link, command);
-  }
-  console.log(`Installed ${command}`);
+  const selection = tools.join(",") || "none";
+  changes.set(settings, JSON.stringify({ tools: selection, command }) + "\n");
+  changes.set(checked, "");
+  if (!existsSync(command)) changes.set(command, launcher);
+  changes.set(launcher, wrapper);
+  activate(changes, command);
+  console.log(`Installed mcai ${version} at ${command}`);
   if (!path.includes(bin)) console.log(`To run mcai by name, add ${bin} to PATH.`);
-
-  for (const file of targets) {
-    const temp = file + `.${process.pid}.tmp`;
-    copyFileSync(join(app, skill), temp);
-    renameSync(temp, file);
-    console.log(`Registered ${file}`);
-  }
-  console.log("Open a fresh Codex, Claude Code or Antigravity session and ask for a Minecraft build.");
+  if (tools.length) console.log(`Open a fresh session to use the Minecraft skill (${selection}).`);
 }
 
 try {
