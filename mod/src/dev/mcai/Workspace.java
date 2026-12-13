@@ -13,18 +13,6 @@ import net.minecraft.world.level.storage.LevelResource;
 final class Workspace {
     static final Gson JSON = new GsonBuilder().disableHtmlEscaping().create();
     static final Path ROOT = Minecraft.getInstance().gameDirectory.toPath().toAbsolutePath().normalize().resolve("minecraft-ai");
-    static final String HOME = System.getProperty("user.home");
-    static final String PATH = String.join(":", System.getenv().getOrDefault("PATH", ""),
-        HOME + "/.local/bin", HOME + "/.bun/bin", HOME + "/.cargo/bin", "/opt/homebrew/bin",
-        "/usr/local/bin", "/run/current-system/sw/bin", HOME + "/.nix-profile/bin", "/usr/bin", "/bin");
-
-    static String tool(String name) {
-        for (String folder : PATH.split(":")) {
-            Path file = Path.of(folder, name);
-            if (file.isAbsolute() && Files.isExecutable(file) && Files.isRegularFile(file)) return file.toString();
-        }
-        return null;
-    }
 
     static void write(Path file, String text) throws IOException {
         Path temp = Files.createTempFile(file.getParent(), ".write", ".tmp");
@@ -68,7 +56,7 @@ final class Workspace {
             Files.move(temp, runtime, StandardCopyOption.ATOMIC_MOVE);
         }
         Path cli = dir.resolve("mcai");
-        write(cli, "#!/bin/sh\nset -eu\nexport PATH='" + PATH.replace("'", "'\\''") + "'\n"
+        write(cli, "#!/bin/sh\nset -eu\nexport PATH='" + Cli.PATH.replace("'", "'\\''") + "'\n"
             + "cd \"$(dirname \"$0\")\"\nexec sh ../" + runtime.getFileName() + "/install.sh --mod-runtime \"$@\"\n");
         if (!cli.toFile().setExecutable(true, true)) throw new IOException("Cannot make workspace CLI executable");
         String guide = """
@@ -84,7 +72,6 @@ final class Workspace {
             var path = dir.resolve(name);
             if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) Files.writeString(path, guide, StandardOpenOption.CREATE_NEW);
         }
-        write(ROOT.resolve("current.txt"), dir.toString());
     }
 
     static void reply(Path dir, String id, boolean ok, String message) {

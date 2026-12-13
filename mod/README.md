@@ -4,11 +4,16 @@ The client mod requires Fabric API, Litematica and MaLiLib. Sign in to Codex, Cl
 
 ## In game
 
-Press **Y** in a world. Change the binding in Controls under Miscellaneous. The provider button cycles through installed tools. Antigravity uses Gemini 4 Neon High.
+Press **Y** in a world. Change the key in Controls under Miscellaneous.
 
-1. Look at a farm or a building site. The default capture spans 25 × 21 × 25 blocks around the target. For an exact box, look at a corner, open the panel and click **Set A**. Press Esc, look at the opposite corner and use **Set B**. Both corners count. Keep the area loaded, at most 128 blocks per side, and at most 262,144 blocks in total.
-2. Send a request. For example, “Measure this farm's output per hour, try improvements within the box, and give me a schematic of the best one.” Every request captures the current area. The first request prepares local game files and decompiles the server. Esc lets you keep playing. The game does not pause with this panel open.
-3. Click **Preview** to load the generated Litematica hologram. The preview checks rotations and nearby positions for conflicts. An explicit selection constrains the fit. **Hide** removes the preview. Ask for revisions and preview again. The mod never pastes the schematic into the save.
+1. Choose **Tool**, **Model** and **Effort**. The first message locks the tool for that chat. You can change model and effort between messages. Each tool remembers its settings. Select a model to see its effort levels.
+2. Stand near your build. Each message captures a cube centered on your position. **Radius** defaults to 12 blocks in each direction (25 × 25 × 25). Keep the area loaded. Aim at a block to suggest a preview location.
+3. Ask a question or request a build. The first request prepares local game files and decompiles the server. Press Esc to keep playing.
+4. Click **Preview** to load the generated Litematica hologram. The preview checks rotations and nearby positions for conflicts. **Hide** removes it. The mod never pastes the schematic into the save.
+
+**New Chat** opens a separate workspace. **History** resumes a chat in this world and dimension, including its messages, experiments, world copies and schematics. Stop an active request before switching chats.
+
+Codex lists models from its local cache. Claude Code uses model aliases. Antigravity queries its CLI for available models and defaults to Gemini 4 Neon High. Select **CLI Default** to let the tool choose.
 
 ## Optional world copy
 
@@ -18,7 +23,7 @@ Ask the agent to use the world copy for an experiment. The simulator loads a fre
 
 ## From a terminal
 
-**Folder** opens the workspace for this save and dimension. The instance's `minecraft-ai/current.txt` also contains its path. Open your coding agent there, or run these commands there while Minecraft is unpaused.
+**Folder** opens the active chat’s workspace. The instance's `minecraft-ai/current.txt` also contains its path. Open your coding agent there, or run these commands there while Minecraft is unpaused.
 
 ```sh
 ./mcai game capture
@@ -45,4 +50,4 @@ The workspace stores chat history, builds, the latest capture and any snapshots 
 
 Use the Modrinth Main profile with Fabric Loader 0.20.1, Fabric API, Litematica 0.29.2 and MaLiLib 0.30.3. Install Bun, JDK 25 and Python 3. From the checkout run `bun install` then `python3 mod/build.py`. Copy `out/mod/minecraft-ai-26.3.jar` into the profile's mods folder and restart the game. Set `MODRINTH_HOME` or `MCAI_PROFILE` for another install location or profile.
 
-`python3 mod/test.py` opens an isolated offline test client with a generated save and a stand-in CLI. Add `--profile-mods` to include the profile's other mods. Test files stay in `out/mod`.
+`python3 mod/test.py` opens an isolated offline test client with a generated save and stand-in CLIs. Add `--profile-mods` to include the profile's other mods. Test files stay in `out/mod`.

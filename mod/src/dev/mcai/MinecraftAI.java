@@ -48,62 +48,131 @@ public final class MinecraftAI implements ClientModInitializer {
 
 final class Session {
     final Minecraft mc;
-    final Path dir;
+    Path dir;
+    final Chats book;
     final List<Agent.Message> history = new ArrayList<>();
     final List<Agent.Provider> providers = Agent.installed();
     final Preview preview = new Preview();
-    BlockPos a, b;
-    int provider;
+    final Map<Agent.Provider, List<Models.Model>> models = new EnumMap<>(Agent.Provider.class);
+    private final Map<Path, String> drafts = new HashMap<>();
+    Agent.Provider tool;
     String draft = "";
     String status = "Preparing workspace…";
     boolean ready, busy;
     volatile boolean closed;
     private Agent job;
-    private Area captured;
+    private BlockPos target;
 
     Session(Minecraft mc) {
         this.mc = mc;
         dir = Workspace.world(mc);
+        book = new Chats(dir);
+        open(null);
+    }
+
+    void newChat() {
+        if (!ready || busy) return;
+        open(new Chats.Chat(UUID.randomUUID(), null, "New Chat"));
+    }
+
+    void open(Chats.Chat requested) {
+        if (busy || closed) return;
+        busy = true;
+        status = "Opening chat…";
         Thread.startVirtualThread(() -> {
             try {
-                Workspace.prepare(dir);
-                Path chat = dir.resolve("conversation.json");
-                Agent.Message[] saved = Files.exists(chat) ? Workspace.JSON.fromJson(Files.readString(chat), Agent.Message[].class) : new Agent.Message[0];
-                String preferred = Files.exists(Workspace.ROOT.resolve("provider")) ? Files.readString(Workspace.ROOT.resolve("provider")) : "";
+                if (requested == null) book.load();
+                var chat = requested == null ? book.chats.getFirst() : requested;
+                Workspace.prepare(chat.dir());
+                var messages = Chats.history(chat.dir());
+                BlockPos anchor = Area.savedTarget(chat.dir());
                 mc.execute(() -> {
                     if (closed) return;
-                    if (saved != null) history.addAll(Arrays.asList(saved));
-                    for (int i = 0; i < providers.size(); i++) if (providers.get(i).name().equals(preferred)) provider = i;
-                    status = providers.isEmpty() ? "Install and sign in to Codex, Claude Code or agy." : "Ready";
+                    try { book.activate(chat); }
+                    catch (IOException e) { failed(e); return; }
+                    if (preview.visible()) preview.hide();
+                    drafts.put(dir, draft);
+                    dir = chat.dir();
+                    draft = drafts.getOrDefault(dir, "");
+                    target = anchor;
+                    history.clear();
+                    history.addAll(messages);
+                    tool = chat.tool();
+                    if (tool == null) tool = providers.contains(book.settings.tool) ? book.settings.tool
+                        : providers.isEmpty() ? null : providers.getFirst();
+                    status = tool == null ? "Install and sign in to Codex, Claude Code or agy."
+                        : !providers.contains(tool) ? "Install " + tool.label + " to resume this chat." : "Ready";
+                    busy = false;
                     ready = true;
                 });
             } catch (Exception error) {
-                mc.execute(() -> status = "Workspace unavailable: " + error.getMessage());
+                mc.execute(() -> failed(error));
             }
         });
     }
 
-    void choose() {
-        if (busy || providers.isEmpty()) return;
-        provider = (provider + 1) % providers.size();
-        try { Workspace.write(Workspace.ROOT.resolve("provider"), providers.get(provider).name()); }
-        catch (IOException ex) { status = ex.getMessage(); }
+    private void failed(Exception error) {
+        busy = false;
+        status = "Cannot open chat: " + error.getMessage();
     }
 
-    void save() {
-        try { Workspace.write(dir.resolve("conversation.json"), Workspace.JSON.toJson(history)); }
-        catch (IOException ex) { status = "Could not save conversation: " + ex.getMessage(); }
+    void loadModels() {
+        var provider = tool;
+        if (provider == null || !providers.contains(provider) || models.containsKey(provider)) return;
+        models.put(provider, List.of());
+        Thread.startVirtualThread(() -> {
+            try {
+                var list = Models.load(provider);
+                if (list.isEmpty()) throw new IOException("No models");
+                mc.execute(() -> models.put(provider, list));
+            } catch (Exception ex) {
+                mc.execute(() -> {
+                    models.remove(provider);
+                    if (tool == provider && !busy) status = "Cannot list models. Check " + provider.label + " sign-in.";
+                });
+            }
+        });
+    }
+
+    void choose(Agent.Provider provider) {
+        if (!ready || busy || !history.isEmpty() || !providers.contains(provider)) return;
+        tool = provider;
+        book.settings.tool = tool;
+        saveSettings();
+        loadModels();
+    }
+
+    void configure(Models.Choice choice) {
+        if (!ready || busy || tool == null) return;
+        book.settings.choices.put(tool, choice);
+        saveSettings();
+    }
+
+    void saveSettings() {
+        try { book.saveSettings(); }
+        catch (IOException ex) { status = "Cannot save settings: " + ex.getMessage(); }
+    }
+
+    private boolean save() {
+        try {
+            if (history.size() == 1) {
+                var chat = book.chats.getFirst();
+                book.activate(new Chats.Chat(chat.id(), tool, Chats.title(history)));
+                book.settings.tool = tool;
+                book.saveSettings();
+            }
+            Workspace.write(dir.resolve("conversation.json"), Workspace.JSON.toJson(history));
+            return true;
+        } catch (IOException ex) {
+            status = "Could not save conversation: " + ex.getMessage();
+            return false;
+        }
     }
 
     void close() {
         closed = true;
         cancel();
         if (preview.visible()) preview.hide();
-    }
-
-    void clearSelection() {
-        a = b = null;
-        captured = null;
     }
 
     void cancel() {
@@ -116,7 +185,7 @@ final class Session {
     }
 
     void send(String question) {
-        if (!ready || busy || providers.isEmpty() || question.isBlank()) return;
+        if (!ready || busy || !providers.contains(tool) || question.isBlank()) return;
         capture(false, null, question);
     }
 
@@ -131,7 +200,7 @@ final class Session {
             return;
         }
         Area area;
-        try { area = Area.current(mc, a, b); }
+        try { area = Area.current(mc, book.settings.radius); }
         catch (Exception ex) {
             status = ex.getMessage();
             Workspace.reply(dir, request, false, status);
@@ -152,7 +221,7 @@ final class Session {
                 Workspace.write(dir.resolve("context.json"), context);
                 mc.execute(() -> {
                     if (closed) return;
-                    captured = area;
+                    target = area.target();
                     busy = false;
                     status = copy ? "World copy ready" : "Area captured";
                     Workspace.reply(dir, request, true, status);
@@ -172,19 +241,25 @@ final class Session {
     }
 
     private void ask(String question, String context) {
-        var selected = providers.get(provider);
+        var selected = tool;
+        var choice = book.settings.choice(tool);
+        var workspace = dir;
+        history.add(new Agent.Message("You", question));
+        if (!save()) {
+            history.removeLast();
+            draft = question;
+            return;
+        }
         var task = new Agent();
         job = task;
         busy = true;
         status = "Preparing Minecraft 26.3 tools…";
-        history.add(new Agent.Message("You", question));
-        save();
         var messages = List.copyOf(history);
         Thread.startVirtualThread(() -> {
             try {
-                task.prepare(dir);
+                task.prepare(workspace);
                 mc.execute(() -> { if (job == task) status = selected.label + " is working…"; });
-                String answer = task.run(dir, selected, messages, context);
+                String answer = task.run(workspace, selected, choice, messages, context);
                 mc.execute(() -> finish(task, selected.label, answer));
             } catch (Exception ex) {
                 mc.execute(() -> finish(task, "Error", Objects.toString(ex.getMessage(), "Request stopped")));
@@ -211,8 +286,7 @@ final class Session {
                 preview.hide();
                 status = "Preview hidden";
             } else {
-                var area = a != null && b != null || captured == null ? Area.current(mc, a, b) : captured;
-                status = preview.show(mc.level, dir, area);
+                status = preview.show(mc.level, dir, target == null ? Area.focus(mc) : target);
             }
             Workspace.reply(dir, request, true, status);
         } catch (Exception ex) {
@@ -224,7 +298,7 @@ final class Session {
     record Request(String action, String id, long time) {}
 
     void poll() {
-        if (!ready) return;
+        if (!ready || busy && job == null) return;
         Path path = dir.resolve("request.json");
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return;
         try {

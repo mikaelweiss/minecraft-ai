@@ -35,10 +35,36 @@ with zipfile.ZipFile(mods / "smoke.jar", "w") as jar:
                 environment="client", entrypoints={"client": ["dev.mcai.Smoke"]})))
 fake = game / "fake-tools"
 fake.mkdir()
+launcher_home = game / "Library/Application Support/ModrinthApp/instance-data/home"
+launcher_home.mkdir(parents=True)
+local = game / ".local/bin"
+local.mkdir(parents=True)
+(game / ".codex").mkdir()
+(game / ".codex/models_cache.json").write_text(json.dumps({"models": [
+    dict(slug="test-model", visibility="list", display_name="Test Model",
+         supported_reasoning_levels=[dict(effort="high"), dict(effort="low")])
+]}))
 for tool in ["codex", "claude", "agy"]:
-    exe = fake / tool
-    exe.write_text("""#!/bin/sh
+    exe = (local if tool == "claude" else fake) / tool
+    exe.write_text(r"""#!/bin/sh
 set -eu
+test "$HOME" = "$MCAI_TEST_HOME"
+case "$0" in
+  */agy)
+    if [ "$1" = --output-format ]; then
+        printf '%s\n' '{"response":"gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)"}'
+        exit
+    fi
+    test "$2" = gemini-4-neon-low
+    echo 'Antigravity ready'
+    exit ;;
+  */claude)
+    test "$1 $2 $3 $4" = "--model sonnet --effort medium"
+    echo 'Claude ready'
+    exit ;;
+esac
+test "$1 $2 $3 $4" = "exec --model test-model -c"
+test "$5" = 'model_reasoning_effort="high"'
 while [ "$1" != --output-last-message ]; do shift; done
 test -s area.nbt
 test -s context.json
@@ -46,9 +72,11 @@ test -s context.json
 echo "fixture ready" > "$2"
 """)
     exe.chmod(0o755)
-env = dict(os.environ, HOME=str(game), PATH=str(fake) + ":" + os.environ["PATH"],
+env = dict(os.environ, HOME=str(game), MCAI_TEST_HOME=str(game),
+           PATH=str(fake) + ":" + ":".join(p for p in os.environ["PATH"].split(":") if not p.startswith(str(Path.home()))),
            MCAI_FIXTURE=str(root / "builds/item_splitter.ts"), MCAI_MINECRAFT_VERSION="26.3",
            MCAI_RUN_DIR=str(game / "runs"))
+env.pop("CODEX_HOME", None)
 trial = mod / "test/Trial.java"
 subprocess.run(["bun", root / "src/cli.ts", "experiment", trial, "place", "--build", env["MCAI_FIXTURE"]],
                env=env, check=True, cwd=game)
@@ -64,12 +92,12 @@ simulationDistance:5
 maxFps:30
 """)
 cmd = ["java", "-Dmcai.test=" + str(game), "-XstartOnFirstThread", "-Xmx2300m",
-       "-Duser.home=" + str(game), "-cp", cp, "net.fabricmc.loader.impl.launch.knot.KnotClient",
+       "-Duser.home=" + str(launcher_home), "-cp", cp, "net.fabricmc.loader.impl.launch.knot.KnotClient",
        "--gameDir", game, "--assetsDir", app / "meta/assets", "--assetIndex", "34",
        "--version", "26.3", "--username", "Fixture", "--accessToken", "0",
        "--uuid", "00000000-0000-4000-8000-000000000001", "--offlineDeveloperMode",
        "--quickPlaySingleplayer", "Fixture"]
-subprocess.run(cmd, env=env, cwd=game, timeout=180, check=True)
+subprocess.run(cmd, env=dict(env, HOME=str(launcher_home)), cwd=game, timeout=180, check=True)
 assert (game / "success").read_text() == "pass"
 chat = (game / "logs/latest.log").read_text().splitlines()
 assert sum(line.endswith("[CHAT] Minecraft AI: Press [Y]") for line in chat) == 1

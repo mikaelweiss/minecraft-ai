@@ -42,7 +42,7 @@ final class Preview {
         return n;
     }
 
-    private static Fit fit(Level level, Area area, BlockPos size, List<Block> blocks, Path plan) throws IOException {
+    private static Fit fit(Level level, BlockPos target, BlockPos size, List<Block> blocks, Path plan) throws IOException {
         BlockPos requested = null;
         int angle = 0;
         if (Files.isRegularFile(plan, LinkOption.NOFOLLOW_LINKS)) {
@@ -56,18 +56,14 @@ final class Preview {
             BlockPos opposite = size.offset(-1, -1, -1).rotate(turn);
             BlockPos low = BlockPos.min(BlockPos.ZERO, opposite);
             BlockPos extent = BlockPos.max(BlockPos.ZERO, opposite).subtract(low).offset(1, 1, 1);
-            BlockPos spare = area.size().subtract(extent);
-            if (area.selected() && (spare.getX() < 0 || spare.getY() < 0 || spare.getZ() < 0)) continue;
-            BlockPos base = area.selected() ? area.min().offset(spare.getX() / 2, 0, spare.getZ() / 2)
-                : area.target().offset(-extent.getX() / 2, 1, -extent.getZ() / 2);
-            int dx = area.selected() ? spare.getX() / 2 : Math.max(2, extent.getX() / 2);
-            int dz = area.selected() ? spare.getZ() / 2 : Math.max(2, extent.getZ() / 2);
-            int[] xs = requested != null ? new int[]{0} : new int[]{0, -dx, area.selected() ? spare.getX() - dx : dx};
-            int[] zs = requested != null ? new int[]{0} : new int[]{0, -dz, area.selected() ? spare.getZ() - dz : dz};
+            BlockPos base = target.offset(-extent.getX() / 2, 1, -extent.getZ() / 2);
+            int dx = Math.max(2, extent.getX() / 2);
+            int dz = Math.max(2, extent.getZ() / 2);
+            int[] xs = requested != null ? new int[]{0} : new int[]{0, -dx, dx};
+            int[] zs = requested != null ? new int[]{0} : new int[]{0, -dz, dz};
             for (int x : xs) for (int z : zs) {
                 BlockPos start = requested != null ? requested : base.offset(x, 0, z);
                 BlockPos end = start.offset(extent).offset(-1, -1, -1);
-                if (area.selected() && (!within(area, start) || !within(area, end))) continue;
                 if (!level.isInWorldBounds(start) || !level.isInWorldBounds(end) || !level.hasChunksAt(start, end)) continue;
                 BlockPos origin = start.subtract(low);
                 int score = conflicts(level, blocks, origin, turn, Math.max(1, blocks.size() / 1024)) * 1000
@@ -75,17 +71,11 @@ final class Preview {
                 if (best == null || score < best.score) best = new Fit(origin, turn, score);
             }
         }
-        if (best == null) throw new IOException("No fit in loaded space. Check selection, rotation and out/placement.json.");
+        if (best == null) throw new IOException("No fit in loaded space. Check rotation and out/placement.json.");
         return best;
     }
 
-    private static boolean within(Area area, BlockPos p) {
-        var delta = p.subtract(area.min());
-        return delta.getX() >= 0 && delta.getY() >= 0 && delta.getZ() >= 0 &&
-            delta.getX() < area.size().getX() && delta.getY() < area.size().getY() && delta.getZ() < area.size().getZ();
-    }
-
-    String show(Level level, Path workspace, Area area) throws IOException {
+    String show(Level level, Path workspace, BlockPos target) throws IOException {
         Path file = workspace.resolve("out/build.litematic");
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("No schematic yet. Ask for a build.");
         var next = LitematicaSchematic.createFromFile(file.getParent(), file.getFileName().toString());
@@ -100,7 +90,7 @@ final class Preview {
             var state = container.get(p.getX(), p.getY(), p.getZ());
             if (!state.isAir()) blocks.add(new Block(p.immutable(), state));
         }
-        var fit = fit(level, area, size, blocks, file.resolveSibling("placement.json"));
+        var fit = fit(level, target, size, blocks, file.resolveSibling("placement.json"));
         int occupied = conflicts(level, blocks, fit.origin, fit.turn, 1);
         hide();
         schematic = next;

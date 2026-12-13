@@ -19,7 +19,7 @@ final class Agent {
     record Message(String author, String text) {}
 
     static List<Provider> installed() {
-        return Arrays.stream(Provider.values()).filter(p -> Workspace.tool(p.command) != null).toList();
+        return Arrays.stream(Provider.values()).filter(p -> Cli.tool(p.command) != null).toList();
     }
 
     private static String prompt(List<Message> messages, String context) {
@@ -59,9 +59,8 @@ final class Agent {
     }
 
     void prepare(Path dir) throws Exception {
-        var builder = new ProcessBuilder("/bin/sh", Workspace.runtime().resolve("install.sh").toString(), "--mod-runtime", "prepare");
+        var builder = Cli.command(List.of("/bin/sh", Workspace.runtime().resolve("install.sh").toString(), "--mod-runtime", "prepare"));
         builder.directory(dir.toFile()).redirectErrorStream(true);
-        builder.environment().put("PATH", Workspace.PATH);
         process = builder.start();
         if (cancelled) stop();
         var output = new StringBuilder();
@@ -69,22 +68,22 @@ final class Agent {
         if (process.waitFor() != 0) throw new IOException("Setup failed: " + output);
     }
 
-    String run(Path dir, Provider provider, List<Message> messages, String context) throws Exception {
+    String run(Path dir, Provider provider, Models.Choice choice, List<Message> messages, String context) throws Exception {
         String prompt = prompt(messages, context);
-        String executable = Workspace.tool(provider.command);
+        String executable = Cli.tool(provider.command);
         if (executable == null) throw new IOException("Cannot find " + provider.label + " in PATH.");
         Path answer = dir.resolve(".answer-" + UUID.randomUUID());
-        List<String> args = switch (provider) {
-            case CODEX -> List.of(executable, "exec", "--skip-git-repo-check", "--sandbox", "workspace-write",
+        var args = new ArrayList<>(List.of(executable));
+        if (provider == Provider.CODEX) args.add("exec");
+        args.addAll(choice.flags(provider));
+        args.addAll(switch (provider) {
+            case CODEX -> List.of("--skip-git-repo-check", "--sandbox", "workspace-write",
                 "--output-last-message", answer.toString(), prompt);
-            case CLAUDE -> List.of(executable, "--print", "--output-format", "text", "--permission-mode", "acceptEdits",
+            case CLAUDE -> List.of("--print", "--output-format", "text", "--permission-mode", "acceptEdits",
                 "--allowedTools", "Bash(./mcai:*)", "--", prompt);
-            case AGY -> List.of(executable, "--model", "gemini-4-neon-high", "--mode", "auto", "--sandbox",
-                "--output-format", "text", "--print", prompt);
-        };
-        var builder = new ProcessBuilder(args).directory(dir.toFile()).redirectErrorStream(false);
-        builder.environment().put("PATH", Workspace.PATH);
-        builder.environment().remove("CLAUDECODE");
+            case AGY -> List.of("--mode", "auto", "--sandbox", "--output-format", "text", "--print", prompt);
+        });
+        var builder = Cli.command(args).directory(dir.toFile());
         if (cancelled) throw new InterruptedException();
         process = builder.start();
         process.getOutputStream().close();

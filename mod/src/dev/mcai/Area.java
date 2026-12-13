@@ -14,25 +14,23 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
-record Area(BlockPos min, BlockPos size, BlockPos target, BlockPos player, String facing, String dimension, boolean selected) {
+record Area(BlockPos min, BlockPos size, BlockPos target, BlockPos player, String facing, String dimension, int radius) {
     static BlockPos focus(Minecraft mc) {
         if (mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) return hit.getBlockPos();
         return mc.player.blockPosition().relative(mc.player.getDirection(), 5).below();
     }
 
-    static Area current(Minecraft mc, BlockPos first, BlockPos second) {
-        var target = focus(mc);
-        boolean selected = first != null && second != null;
-        var a = selected ? BlockPos.min(first, second) : target.offset(-12, -6, -12);
-        var b = selected ? BlockPos.max(first, second) : target.offset(12, 14, 12);
-        var min = a.atY(Math.max(mc.level.getMinY(), a.getY()));
-        var end = b.atY(Math.min(mc.level.getMaxY(), b.getY()));
-        var size = end.subtract(min).offset(1, 1, 1);
-        if (size.getX() > 128 || size.getY() > 128 || size.getZ() > 128 ||
-            (long)size.getX() * size.getY() * size.getZ() > 262144)
-            throw new IllegalArgumentException("Select at most 262,144 blocks and 128 per side.");
-        return new Area(min, size, target, mc.player.blockPosition(), mc.player.getDirection().getName(),
-            mc.level.dimension().identifier().toString(), selected);
+    static Area current(Minecraft mc, int radius) {
+        if (radius < 1 || radius > 31) throw new IllegalArgumentException("Choose a radius from 1 to 31 blocks.");
+        var player = mc.player.blockPosition();
+        var min = player.offset(-radius, -radius, -radius);
+        min = min.atY(Math.max(mc.level.getMinY(), min.getY()));
+        int top = Math.min(mc.level.getMaxY(), player.getY() + radius);
+        if (top < min.getY()) throw new IllegalArgumentException("Move closer to the build height range.");
+        int width = radius * 2 + 1;
+        var size = new BlockPos(width, top - min.getY() + 1, width);
+        return new Area(min, size, focus(mc), player, mc.player.getDirection().getName(),
+            mc.level.dimension().identifier().toString(), radius);
     }
 
     private static int[] xyz(BlockPos p) {
@@ -40,11 +38,20 @@ record Area(BlockPos min, BlockPos size, BlockPos target, BlockPos player, Strin
     }
 
     record Context(String version, String dimension, int[] min, int[] size, int[] target, int[] player,
-                   String facing, boolean selected, boolean singleplayer, long capturedAt, String snapshot) {}
+                   String facing, int radius, boolean singleplayer, long capturedAt, String snapshot) {}
+
+    static BlockPos savedTarget(Path dir) {
+        try {
+            var context = Workspace.JSON.fromJson(Files.readString(dir.resolve("context.json")), Context.class);
+            return new BlockPos(context.target[0], context.target[1], context.target[2]);
+        } catch (IOException | RuntimeException ignored) {
+            return null;
+        }
+    }
 
     String context(boolean local, String snapshot) {
         return Workspace.JSON.toJson(new Context("26.3", dimension, xyz(min), xyz(size), xyz(target),
-            xyz(player), facing, selected, local, System.currentTimeMillis(), snapshot));
+            xyz(player), facing, radius, local, System.currentTimeMillis(), snapshot));
     }
 
     void capture(Level level, Path dir) throws IOException {
