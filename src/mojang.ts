@@ -1,3 +1,6 @@
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 
 export const MINECRAFT_VERSION = "26.4";
@@ -34,4 +37,29 @@ export async function downloadJar(kind: "client" | "server"): Promise<Uint8Array
     throw new Error(`The downloaded Minecraft ${kind} jar failed its checksum. Try again.`);
   }
   return bytes;
+}
+
+export const CACHE = join(homedir(), ".mcai");
+
+export async function ensureServerJar(explicit = process.env.MINECRAFT_SERVER_JAR): Promise<string> {
+  if (explicit) {
+    const path = resolve(explicit);
+    if (!existsSync(path)) throw new Error(`Minecraft server jar not found at ${path}.`);
+    return path;
+  }
+  const name = `server-${MINECRAFT_VERSION}.jar`;
+  const jar = join(CACHE, name);
+  const existing = [
+    jar,
+    resolve(import.meta.dir, "../out/benchmark", name),
+    join(homedir(), ".gradle/caches/fabric-loom", MINECRAFT_VERSION, "minecraft-server.jar"),
+  ].find(existsSync);
+  if (existing) return existing;
+
+  const bytes = await downloadJar("server");
+  mkdirSync(CACHE, { recursive: true });
+  const temp = `${jar}.${process.pid}.partial`;
+  writeFileSync(temp, bytes);
+  renameSync(temp, jar);
+  return jar;
 }

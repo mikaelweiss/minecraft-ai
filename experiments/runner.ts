@@ -1,26 +1,19 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { unzipSync } from "fflate";
-import { downloadJar, MINECRAFT_VERSION } from "../src/mojang";
+import { ensureServerJar } from "../src/mojang";
 
 export async function runExperiment(group: string, main: string, args: string[], prepare?: (cwd: string) => void) {
   const root = resolve(import.meta.dir, "../out", group);
   const cache = resolve(import.meta.dir, "../out/benchmark");
-  const bundled = join(cache, `server-${MINECRAFT_VERSION}.jar`);
   const libs = join(cache, "jars");
   mkdirSync(libs, { recursive: true });
   mkdirSync(root, { recursive: true });
-  const jar = process.env.MINECRAFT_SERVER_JAR ?? [
-    bundled,
-    join(homedir(), ".mcai", `server-${MINECRAFT_VERSION}.jar`),
-    join(homedir(), ".gradle/caches/fabric-loom", MINECRAFT_VERSION, "minecraft-server.jar"),
-  ].find(existsSync);
-  if (!jar) writeFileSync(bundled, await downloadJar("server"));
+  const jar = await ensureServerJar();
 
   const cwd = mkdtempSync(join(root, "run-"));
-  const jars = unzipSync(readFileSync(jar ?? bundled), {
+  const jars = unzipSync(readFileSync(jar), {
     filter: ({ name }) => /^META-INF\/(versions|libraries)\/.+\.jar$/.test(name),
   });
   const paths = Object.values(jars).map(bytes => {

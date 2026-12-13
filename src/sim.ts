@@ -6,14 +6,13 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { loadBuild } from "./loader";
-import { MINECRAFT_VERSION, downloadJar } from "./mojang";
+import { MINECRAFT_VERSION, ensureServerJar } from "./mojang";
 import { type ParsedStructureNbt, readAnvilRegion, writeStructureNbt } from "./nbt";
 import { withRcon } from "./rcon";
 import {
@@ -70,23 +69,6 @@ export function readSimState(dir = DEFAULT_SIM_DIR): SimState | null {
   } catch {
     return null;
   }
-}
-
-async function ensureServerJar(explicit?: string): Promise<string> {
-  const chosen = explicit ?? process.env.MINECRAFT_SERVER_JAR;
-  if (chosen) {
-    const abs = resolve(chosen);
-    if (!existsSync(abs)) throw new Error(`Minecraft server jar not found at ${abs}.`);
-    return abs;
-  }
-  const jar = join(homedir(), ".mcai", `server-${MINECRAFT_VERSION}.jar`);
-  if (!existsSync(jar)) {
-    const bytes = await downloadJar("server");
-    mkdirSync(dirname(jar), { recursive: true });
-    writeFileSync(`${jar}.partial`, bytes);
-    renameSync(`${jar}.partial`, jar);
-  }
-  return jar;
 }
 
 async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{

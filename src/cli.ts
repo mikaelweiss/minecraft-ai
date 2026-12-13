@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ensureAssets } from "./assets";
@@ -17,7 +17,7 @@ const SDK_PATH = resolve(join(import.meta.dir, "index.ts"));
 const API_HELP = `mcai TypeScript SDK Reference
 =============================
 Import:
-  import { part } from "${SDK_PATH}"
+  import { part } from ${JSON.stringify(SDK_PATH)}
 
 Define reusable units in local (0, 0, 0) coordinates:
   export const myUnit = part("my_unit", (b) => { ... })
@@ -106,6 +106,7 @@ class Input {
 
 interface Command {
   args?: string;
+  help?: string;
   // Flag name to value hint. A null hint marks a boolean flag.
   flags?: Record<string, string | null>;
   required?: string[];
@@ -174,6 +175,7 @@ async function dispatch(prefix: string, cmd: Command, argv: string[]): Promise<v
     });
     if (values.help) {
       console.log(`${usage}\n    ${cmd.summary}`);
+      if (cmd.help) console.log("\n" + cmd.help);
       return;
     }
     const requiredArgs = (cmd.args ?? "").replace(/\[[^\]]*\]/g, "").split("<").length - 1;
@@ -201,11 +203,14 @@ function outDirFor(input: Input, file: string): string {
 
 function initWorkspace(targetDir: string): void {
   const absDir = resolve(targetDir);
+  for (const name of ["build.ts", "INSTRUCTIONS.md"]) {
+    if (existsSync(join(absDir, name))) throw new UsageError(`File already exists: ${join(absDir, name)}`);
+  }
   mkdirSync(absDir, { recursive: true });
 
   writeFileSync(
     join(absDir, "build.ts"),
-    `import { part } from "${SDK_PATH}";
+    `import { part } from ${JSON.stringify(SDK_PATH)};
 
 export const unit = part("unit", (b) => {
   b.fill([0, 0, 0], [4, 0, 4], "stone_bricks");
@@ -238,6 +243,9 @@ Zoom into any nested component or room:
 \`\`\`sh
 mcai inspect build.ts --focus <path> --cutaway-y <Y>
 \`\`\`
+
+Look up a server class with \`mcai source ClassName\` or print the source root with \`mcai source\`.
+Run a Java test in a fresh world with \`mcai experiment Trial.java --build build.ts\`.
 
 Test live physics on a headless Minecraft server:
 \`\`\`sh
@@ -597,6 +605,19 @@ const SIM_COMMANDS: Record<string, Command> = {
 };
 
 const COMMANDS: Record<string, Command> = {
+  source: {
+    args: "[class]",
+    summary: "Print the local decompiled Minecraft server source directory or matching Java file paths",
+    async run(input) {
+      const { sourceDirectory, findClasses } = await import("./source");
+      const root = await sourceDirectory();
+      const name = input.args[0];
+      if (!name) return console.log(root);
+      const matches = findClasses(root, name);
+      if (!matches.length) throw new UsageError(`No server class named ${name} under ${root}`);
+      console.log(matches.join("\n"));
+    },
+  },
   init: {
     args: "<dir>",
     summary: "Create an agent workspace with a starter build.ts",
@@ -660,6 +681,23 @@ const COMMANDS: Record<string, Command> = {
     args: "<Trial.java> [args...]",
     flags: { build: "file", ...EXPORT },
     summary: "Run a Java experiment in a fresh Minecraft TestWorld. --build provides input.nbt",
+    help: `Use a default-package Java class with the same name as its file. Extra arguments go to main.
+
+import java.nio.file.Path;
+
+public class Trial {
+    public static void main(String[] args) throws Throwable {
+        TestWorld.launch(world -> {
+            world.place(Path.of("input.nbt"));
+            world.step(20);
+            System.out.println(world.level.getBlockState(TestWorld.ORIGIN));
+        });
+    }
+}
+
+world.level is the live ServerLevel. Placement starts at (0, 64, 0).
+world.reset() clears the test area and discards all Overworld entities.
+TestWorld.check(condition, message) fails the trial when the condition is false.`,
     async run(input) {
       const { runExperiment } = await import("../experiments/runner");
       const file = input.str("build");

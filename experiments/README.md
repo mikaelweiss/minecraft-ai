@@ -11,7 +11,7 @@ bun install
 bun run experiments/benchmark.ts
 ```
 
-The runner uses the Mojang server bundle from `MINECRAFT_SERVER_JAR`, the benchmark cache, mcai, or Fabric Loom. Otherwise it downloads the bundle from Mojang. Each invocation creates a fresh world and CSV under `out/benchmark/run-*`. Optional arguments set the number of measured rounds and ticks per trial, for example `bun run experiments/benchmark.ts 2 24000`.
+The runner uses the Mojang server bundle from `MINECRAFT_SERVER_JAR`, mcai, the benchmark cache, or Fabric Loom. Otherwise it downloads the bundle from Mojang. Each invocation creates a fresh world and CSV under `out/benchmark/run-*`. Optional arguments set the number of measured rounds and ticks per trial, for example `bun run experiments/benchmark.ts 2 24000`.
 
 ## Measurements
 
