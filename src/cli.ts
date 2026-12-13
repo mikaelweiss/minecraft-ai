@@ -688,9 +688,10 @@ const COMMANDS: Record<string, Command> = {
   },
   experiment: {
     args: "<Trial.java> [args...]",
-    flags: { build: "file", ...EXPORT },
+    flags: { build: "file", world: "snapshot", ...EXPORT },
     summary: "Run a Java experiment in a fresh Minecraft TestWorld. --build provides input.nbt",
-    help: `Use a default-package Java class with the same name as its file. Extra arguments go to main.
+    help: `--world <snapshot> uses a disposable copy of a mod snapshot at its original coordinates and dimension.
+Use a default-package Java class with the same name as its file. Extra arguments go to main.
 
 import java.nio.file.Path;
 
@@ -710,11 +711,13 @@ TestWorld.check(condition, message) fails the trial when the condition is false.
     async run(input) {
       const { runExperiment } = await import("../experiments/runner");
       const file = input.str("build");
-      const build = file ? await loadBuild(resolve(file), { exportName: input.str("export") }) : undefined;
+      const raw = file?.endsWith(".nbt") ? readFileSync(file) : undefined;
+      const build = file && !raw ? await loadBuild(resolve(file), { exportName: input.str("export") }) : undefined;
       if (build?.errors.length) throw new UsageError(build.errors.join("\n"));
       await runExperiment("experiments", resolve(input.args[0]), input.args.slice(1), cwd => {
-        if (build) writeFileSync(join(cwd, "input.nbt"), writeStructureNbt(build.grid).buffer);
-      });
+        if (raw) writeFileSync(join(cwd, "input.nbt"), raw);
+        else if (build) writeFileSync(join(cwd, "input.nbt"), writeStructureNbt(build.grid).buffer);
+      }, input.str("world"));
     },
   },
   sim: {

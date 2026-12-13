@@ -2,6 +2,13 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import net.minecraft.commands.Commands;
+import net.minecraft.server.WorldLoader;
+import net.minecraft.server.WorldStem;
+import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.world.level.gamerules.GameRuleMap;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -32,7 +39,8 @@ final class TestWorld {
         void run(TestWorld world) throws Throwable;
     }
 
-    static final BlockPos ORIGIN = new BlockPos(0, 64, 0);
+    static final BlockPos ORIGIN = new BlockPos(Integer.getInteger("mcai.x", 0), Integer.getInteger("mcai.y", 64), Integer.getInteger("mcai.z", 0));
+    private static final boolean COPY = Files.isRegularFile(Path.of("worlds/test/level.dat"));
     private BlockPos end = ORIGIN.offset(15, 15, 15);
     final ServerLevel level;
     private final MethodHandle tick;
@@ -44,11 +52,29 @@ final class TestWorld {
         Bootstrap.bootStrap();
         var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("test");
         var packs = ServerPacksSource.createPackRepository(storage);
-        try (var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1)) {
+        try (var server = COPY ? openCopy(storage, packs) : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1)) {
             trial.run(new TestWorld(server));
         } finally {
             Util.shutdownExecutors();
         }
+    }
+
+    private static GameTestServer openCopy(LevelStorageSource.LevelStorageAccess storage, PackRepository packs) throws Exception {
+        var tag = storage.getUnfixedDataTagWithFallback();
+        var config = new WorldLoader.InitConfig(LevelStorageSource.getPackConfig(tag, packs, false),
+            Commands.CommandSelection.DEDICATED, LevelBasedPermissionSet.OWNER);
+        var stem = Util.<WorldStem>blockUntilDone(executor -> WorldLoader.load(config, context -> {
+            var data = LevelStorageSource.getLevelDataAndDimensions(storage, tag, context.dataConfiguration(),
+                context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM), context.datapackWorldRegistries());
+            return new WorldLoader.DataLoadOutput<>(data.worldDataAndGenSettings(), data.dimensions().dimensionsRegistryAccess());
+        }, WorldStem::new, Util.backgroundExecutor(), executor)).get();
+        var saved = LevelStorageSource.readExistingSavedData(storage, stem.registries().compositeAccess(), GameRuleMap.TYPE);
+        var ctor = GameTestServer.class.getDeclaredConstructor(Thread.class, LevelStorageSource.LevelStorageAccess.class,
+            PackRepository.class, WorldStem.class, Optional.class, boolean.class, int.class);
+        ctor.setAccessible(true);
+        var server = ctor.newInstance(Thread.currentThread(), storage, packs, stem, Optional.empty(), false, 1);
+        saved.result().ifPresent(rules -> server.getGameRules().setAll(rules, null));
+        return server;
     }
 
     private TestWorld(GameTestServer server) throws Throwable {
@@ -64,11 +90,21 @@ final class TestWorld {
         // setAutoSave(false) skips chunks but the periodic save still writes world metadata.
         MethodHandles.privateLookupIn(MinecraftServer.class, MethodHandles.lookup())
             .findVarHandle(MinecraftServer.class, "ticksUntilAutosave", int.class).set(server, Integer.MAX_VALUE);
-        level = server.overworld();
-        var rules = server.getGameRules();
-        rules.set(GameRules.ADVANCE_TIME, false, server);
-        rules.set(GameRules.ADVANCE_WEATHER, false, server);
-        rules.set(GameRules.SPAWN_MOBS, false, server);
+        var dimension = System.getProperty("mcai.dimension", "minecraft:overworld");
+        ServerLevel selected = null;
+        for (var candidate : server.getAllLevels())
+            if (candidate.dimension().identifier().toString().equals(dimension)) selected = candidate;
+        if (selected == null) throw new IllegalArgumentException("Unknown dimension " + dimension);
+        level = selected;
+        if (!COPY) {
+            var rules = server.getGameRules();
+            rules.set(GameRules.ADVANCE_TIME, false, server);
+            rules.set(GameRules.ADVANCE_WEATHER, false, server);
+            rules.set(GameRules.SPAWN_MOBS, false, server);
+        } else {
+            end = ORIGIN.offset(Integer.getInteger("mcai.width", 16) - 1, Integer.getInteger("mcai.height", 16) - 1,
+                Integer.getInteger("mcai.depth", 16) - 1);
+        }
         loadArea();
     }
 
@@ -109,7 +145,15 @@ final class TestWorld {
 
     void place(Path file) throws Throwable {
         var data = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
-        var template = StructureTemplate.load(level.registryAccess().lookupOrThrow(Registries.BLOCK), data);
+        var lookup = level.registryAccess().lookupOrThrow(Registries.BLOCK);
+        var load = StructureTemplate.class.getMethod("load", net.minecraft.core.HolderGetter.class, net.minecraft.nbt.CompoundTag.class);
+        StructureTemplate template;
+        if (load.getReturnType() == void.class) {
+            template = StructureTemplate.class.getConstructor().newInstance();
+            load.invoke(template, lookup, data);
+        } else {
+            template = (StructureTemplate)load.invoke(null, lookup, data);
+        }
         var size = template.getSize();
         var corner = ORIGIN.offset(size.getX() - 1, size.getY() - 1, size.getZ() - 1);
         check(corner.getY() <= level.getMaxY(), "Structure exceeds world height");

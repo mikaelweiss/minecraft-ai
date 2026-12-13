@@ -2,6 +2,8 @@
 
 Ask a coding agent to design a Minecraft Java build, test it in a local Minecraft world, and export a Litematica schematic.
 
+For in-game chat, world copies and hologram previews, see the [Fabric 26.3 mod](mod/README.md). The install command below sets up the standalone CLI.
+
 ## Install
 
 On macOS or Linux, run this from any directory.

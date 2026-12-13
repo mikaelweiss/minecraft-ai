@@ -25,8 +25,13 @@ case "$0" in
   */install.sh|install.sh) root=$(dirname "$0") ;;
   *) install_release "$@"; exit 0 ;;
 esac
+entry="$root/scripts/install.ts"
+if [ "${1:-}" = "--mod-runtime" ]; then
+  entry="$root/mod/runtime.ts"
+  shift
+fi
 if command -v bun >/dev/null 2>&1; then
-  exec bun "$root/scripts/install.ts" "$@"
+  exec bun "$entry" "$@"
 fi
 
 version=1.4.4
@@ -54,4 +59,4 @@ if [ ! -x "$bin" ]; then
   unlink "$archive"
   trap - EXIT
 fi
-exec "$bin" "$root/scripts/install.ts" "$@"
+exec "$bin" "$entry" "$@"

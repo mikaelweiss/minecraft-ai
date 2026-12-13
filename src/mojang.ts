@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 
-export const MINECRAFT_VERSION = "26.4";
-export const DATA_VERSION = 5136;
+export const MINECRAFT_VERSION = process.env.MCAI_MINECRAFT_VERSION === "26.3" ? "26.3" : "26.4";
+export const DATA_VERSION = MINECRAFT_VERSION === "26.3" ? 5023 : 5136;
 
 const VERSION_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
@@ -39,7 +39,7 @@ export async function downloadJar(kind: "client" | "server"): Promise<Uint8Array
   return bytes;
 }
 
-export const CACHE = join(homedir(), ".mcai");
+export const CACHE = process.env.MCAI_CACHE_DIR ?? join(homedir(), ".mcai");
 
 export async function ensureServerJar(explicit = process.env.MINECRAFT_SERVER_JAR): Promise<string> {
   if (explicit) {

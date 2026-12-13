@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "minecraft_ai",
+  "version": "1.0.0+26.3",
+  "name": "Minecraft AI",
+  "description": "Chat with a local coding agent, run experiments on copies and preview Litematica schematics.",
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.mcai.MinecraftAI"] },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "fabric-api": "*",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "litematica": ">=0.29.2",
+    "malilib": ">=0.30.3"
+  }
+}

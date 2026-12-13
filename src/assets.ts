@@ -1,14 +1,13 @@
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { unzipSync } from "fflate";
-import { MINECRAFT_VERSION, downloadJar } from "./mojang";
+import { CACHE, MINECRAFT_VERSION, downloadJar } from "./mojang";
 
 const JAR_ASSETS_PREFIX = "assets/minecraft/";
 const RENDERER_FOLDERS = ["blockstates", "models", "textures"];
 
 function assetsDir(): string {
-  return process.env.MINECRAFT_ASSETS_DIR ?? join(homedir(), ".mcai", `assets-${MINECRAFT_VERSION}`);
+  return process.env.MINECRAFT_ASSETS_DIR ?? join(CACHE, `assets-${MINECRAFT_VERSION}`);
 }
 
 function hasAssets(dir: string): boolean {
