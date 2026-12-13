@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -17,8 +18,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 
 public final class MinecraftAI implements ClientModInitializer {
     private ClientLevel level;
-    private Session session;
+    private Chats book;
     private int ticks;
+    private boolean failed;
 
     @Override public void onInitializeClient() {
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mcai.chat", InputConstants.KEY_Y, KeyMapping.Category.MISC));
@@ -30,17 +32,36 @@ public final class MinecraftAI implements ClientModInitializer {
                 .append(open.getTranslatedKeyMessage().copy().withStyle(ChatFormatting.AQUA))
                 .append("]"));
         });
+        ClientChunkEvents.CHUNK_LOAD.register((world, chunk) ->
+            WorldQuery.loaded.computeIfAbsent(world, k -> new HashSet<>()).add(chunk.getPos()));
+        ClientChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> {
+            var chunks = WorldQuery.loaded.get(world);
+            if (chunks != null) chunks.remove(chunk.getPos());
+        });
+        ClientPlayConnectionEvents.DISCONNECT.register((listener, mc) -> {
+            if (book != null) book.sessions.values().forEach(Session::close);
+            book = null;
+            failed = false;
+            level = null;
+        });
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (level != mc.level) {
-                if (session != null) session.close();
-                session = null;
+                if (book != null) book.sessions.values().forEach(Session::suspend);
                 level = mc.level;
             }
-            if (level == null || mc.player == null) return;
-            if (session == null) session = new Session(mc);
-            if (++ticks % 10 == 0) session.poll();
+            if (level == null || mc.player == null || failed) return;
+            if (book == null) {
+                try { book = new Chats(mc); }
+                catch (Exception e) {
+                    failed = true;
+                    mc.player.sendSystemMessage(Component.literal("Minecraft AI: " + e.getMessage()));
+                    return;
+                }
+            }
+            ticks++;
+            for (var session : book.sessions.values()) session.tick(ticks);
             while (open.consumeClick()) {
-                if (mc.gui.screen() == null) mc.gui.setScreen(new ChatPanel(session));
+                if (mc.gui.screen() == null) mc.gui.setScreen(new ChatPanel(book.active));
             }
         });
     }
@@ -48,72 +69,56 @@ public final class MinecraftAI implements ClientModInitializer {
 
 final class Session {
     final Minecraft mc;
-    Path dir;
+    final Path dir;
     final Chats book;
+    Chats.Chat chat;
     final List<Agent.Message> history = new ArrayList<>();
-    final List<Agent.Provider> providers = Agent.installed();
-    final Preview preview = new Preview();
-    final Map<Agent.Provider, List<Models.Model>> models = new EnumMap<>(Agent.Provider.class);
-    private final Map<Path, String> drafts = new HashMap<>();
+    final List<Agent.Provider> providers;
+    final Placements placements;
+    final Creative creative = new Creative();
+    final Map<Agent.Provider,List<Models.Model>> models;
     Agent.Provider tool;
-    String draft = "";
-    String status = "Preparing workspace…";
-    boolean ready, busy;
+    String draft = "", status = "Opening chat…";
+    boolean ready, busy, unread, allowBuild, capturing;
     volatile boolean closed;
     private Agent job;
     private BlockPos target;
+    private String jobDimension;
+    private long buildTime;
+    private boolean handled;
+    WorldQuery.Search search;
+    record Point(String dimension, int[] pos) {}
+    record Guide(Map<String,Point> marks, String active) {}
+    private Guide guide = new Guide(new LinkedHashMap<>(), null);
 
-    Session(Minecraft mc) {
-        this.mc = mc;
-        dir = Workspace.world(mc);
-        book = new Chats(dir);
-        open(null);
-    }
-
-    void newChat() {
-        if (!ready || busy) return;
-        open(new Chats.Chat(UUID.randomUUID(), null, "New Chat"));
-    }
-
-    void open(Chats.Chat requested) {
-        if (busy || closed) return;
-        busy = true;
-        status = "Opening chat…";
+    Session(Chats book, Chats.Chat chat) {
+        this.book = book;
+        mc = book.mc;
+        this.chat = chat;
+        dir = chat.dir();
+        providers = book.providers;
+        models = book.models;
+        tool = chat.tool();
+        if (tool == null) tool = providers.contains(book.settings.tool) ? book.settings.tool
+            : providers.isEmpty() ? null : providers.getFirst();
+        placements = new Placements(dir);
         Thread.startVirtualThread(() -> {
             try {
-                if (requested == null) book.load();
-                var chat = requested == null ? book.chats.getFirst() : requested;
-                Workspace.prepare(chat.dir());
-                var messages = Chats.history(chat.dir());
-                BlockPos anchor = Area.savedTarget(chat.dir());
+                Workspace.prepare(dir);
+                var messages = Chats.history(dir);
+                placements.load();
+                var path = dir.resolve("guide.json");
+                var saved = Files.exists(path) ? Workspace.JSON.fromJson(Files.readString(path), Guide.class) : guide;
                 mc.execute(() -> {
                     if (closed) return;
-                    try { book.activate(chat); }
-                    catch (IOException e) { failed(e); return; }
-                    if (preview.visible()) preview.hide();
-                    drafts.put(dir, draft);
-                    dir = chat.dir();
-                    draft = drafts.getOrDefault(dir, "");
-                    target = anchor;
-                    history.clear();
                     history.addAll(messages);
-                    tool = chat.tool();
-                    if (tool == null) tool = providers.contains(book.settings.tool) ? book.settings.tool
-                        : providers.isEmpty() ? null : providers.getFirst();
-                    status = tool == null ? "Install and sign in to Codex, Claude Code or agy."
+                    guide = saved;
+                    status = tool == null ? "Install Codex, Claude Code or agy."
                         : !providers.contains(tool) ? "Install " + tool.label + " to resume this chat." : "Ready";
-                    busy = false;
                     ready = true;
                 });
-            } catch (Exception error) {
-                mc.execute(() -> failed(error));
-            }
+            } catch (Exception e) { mc.execute(() -> status = "Cannot open chat: " + e.getMessage()); }
         });
-    }
-
-    private void failed(Exception error) {
-        busy = false;
-        status = "Cannot open chat: " + error.getMessage();
     }
 
     void loadModels() {
@@ -156,8 +161,8 @@ final class Session {
     private boolean save() {
         try {
             if (history.size() == 1) {
-                var chat = book.chats.getFirst();
-                book.activate(new Chats.Chat(chat.id(), tool, Chats.title(history)));
+                chat = new Chats.Chat(chat.id(), tool, Chats.title(history), false);
+                book.update(chat);
                 book.settings.tool = tool;
                 book.saveSettings();
             }
@@ -172,7 +177,7 @@ final class Session {
     void close() {
         closed = true;
         cancel();
-        if (preview.visible()) preview.hide();
+        suspend();
     }
 
     void cancel() {
@@ -180,70 +185,50 @@ final class Session {
             job.stop();
             job = null;
             busy = false;
+            allowBuild = false;
             status = "Stopped";
         }
     }
 
+    void suspend() {
+        placements.suspend();
+        allowBuild = false;
+    }
+
+    private long built() {
+        try { return Files.getLastModifiedTime(dir.resolve("out/build.litematic")).to(java.util.concurrent.TimeUnit.NANOSECONDS); }
+        catch (IOException ex) { return 0; }
+    }
+
+    private Map<String,Object> context() throws IOException {
+        var info = new LinkedHashMap<String,Object>();
+        info.put("dimension", Area.dimension(mc));
+        info.put("player", Area.xyz(mc.player.blockPosition()));
+        info.put("facing", mc.player.getDirection().getName());
+        info.put("target", Area.xyz(Area.focus(mc)));
+        info.put("mode", mc.player.gameMode().getName());
+        info.put("singleplayer", mc.getSingleplayerServer() != null);
+        info.put("allowBuild", allowBuild && mc.player.isCreative() && mc.getSingleplayerServer() != null);
+        info.put("guide", guide);
+        info.put("schematics", Placements.list());
+        Path snapshot = dir.resolve("snapshot.txt");
+        if (Files.exists(snapshot)) info.put("snapshot", Files.readString(snapshot));
+        return info;
+    }
+
     void send(String question) {
-        if (!ready || busy || !providers.contains(tool) || question.isBlank()) return;
-        capture(false, null, question);
-    }
-
-    void capture(boolean copy, String request, String question) {
-        if (!ready || busy) {
-            Workspace.reply(dir, request, false, "Workspace busy");
-            return;
-        }
-        var server = mc.getSingleplayerServer();
-        if (copy && server == null) {
-            status = "Full copies require a single-player world.";
-            return;
-        }
-        Area area;
-        try { area = Area.current(mc, book.settings.radius); }
-        catch (Exception ex) {
-            status = ex.getMessage();
-            Workspace.reply(dir, request, false, status);
-            return;
-        }
-        busy = true;
-        status = copy ? "Saving a world copy…" : "Capturing area…";
-        var level = mc.level;
-        Runnable work = () -> {
-            try {
-                if (closed) return;
-                var source = server == null ? level : server.getLevel(level.dimension());
-                if (source == null) throw new IOException("Dimension unavailable");
-                area.capture(source, dir);
-                Path path = dir.resolve("snapshot.txt");
-                String snapshot = copy ? area.snapshot(server, dir) : Files.exists(path) ? Files.readString(path) : null;
-                String context = area.context(server != null, snapshot);
-                Workspace.write(dir.resolve("context.json"), context);
-                mc.execute(() -> {
-                    if (closed) return;
-                    target = area.target();
-                    busy = false;
-                    status = copy ? "World copy ready" : "Area captured";
-                    Workspace.reply(dir, request, true, status);
-                    if (question != null) ask(question, context);
-                });
-            } catch (Exception ex) {
-                mc.execute(() -> {
-                    status = "Capture failed: " + ex.getMessage();
-                    busy = false;
-                    Workspace.reply(dir, request, false, status);
-                    if (question != null) draft = question;
-                });
-            }
-        };
-        if (server != null) server.execute(work);
-        else work.run();
-    }
-
-    private void ask(String question, String context) {
+        if (!ready || busy || capturing || creative.editing || !providers.contains(tool) || question.isBlank()) return;
+        String context;
+        try {
+            context = Workspace.JSON.toJson(context());
+            Workspace.write(dir.resolve("context.json"), context);
+        } catch (IOException ex) { status = ex.getMessage(); return; }
+        target = Area.focus(mc);
+        jobDimension = Area.dimension(mc);
+        handled = false;
+        buildTime = built();
         var selected = tool;
         var choice = book.settings.choice(tool);
-        var workspace = dir;
         history.add(new Agent.Message("You", question));
         if (!save()) {
             history.removeLast();
@@ -253,13 +238,11 @@ final class Session {
         var task = new Agent();
         job = task;
         busy = true;
-        status = "Preparing Minecraft 26.3 tools…";
+        status = selected.label + " is working…";
         var messages = List.copyOf(history);
         Thread.startVirtualThread(() -> {
             try {
-                task.prepare(workspace);
-                mc.execute(() -> { if (job == task) status = selected.label + " is working…"; });
-                String answer = task.run(workspace, selected, choice, messages, context);
+                String answer = task.run(dir, selected, choice, messages, context);
                 mc.execute(() -> finish(task, selected.label, answer));
             } catch (Exception ex) {
                 mc.execute(() -> finish(task, "Error", Objects.toString(ex.getMessage(), "Request stopped")));
@@ -270,47 +253,168 @@ final class Session {
     private void finish(Agent task, String author, String text) {
         if (job != task || closed) return;
         job = null;
-        busy = false;
+        busy = allowBuild = false;
+        boolean failed = author.equals("Error");
+        status = failed ? "Request failed" : "Reply ready";
         history.add(new Agent.Message(author, text));
-        status = author.equals("Error") ? "Request failed" : "Reply ready";
+        if (!failed && !handled && built() != 0 && built() != buildTime) {
+            try { status = show(jobDimension, target, null); }
+            catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
+        }
         save();
-        if (!(mc.gui.screen() instanceof ChatPanel) && mc.player != null)
-            mc.player.sendSystemMessage(Component.literal("Minecraft AI · " + status));
+        unread = book.active != this || !(mc.gui.screen() instanceof ChatPanel);
+        if (unread && mc.player != null)
+            mc.player.sendSystemMessage(Component.literal("Minecraft AI · " + chat.title() + " · " + status));
     }
 
     boolean talking() { return job != null; }
 
-    void preview(boolean hide, String request) {
-        try {
-            if (hide) {
-                preview.hide();
-                status = "Preview hidden";
-            } else {
-                status = preview.show(mc.level, dir, target == null ? Area.focus(mc) : target);
+    void capture(boolean copy, Request request) {
+        if (capturing || creative.editing) throw new IllegalStateException("A capture or edit is already running");
+        var server = mc.getSingleplayerServer();
+        if (copy && server == null) throw new IllegalStateException("Full copies require single-player.");
+        var args = request.args();
+        var area = args.size() == 6 ? Area.box(mc, WorldQuery.pos(args,0), WorldQuery.pos(args,3))
+            : Area.current(mc, args.isEmpty() ? 12 : Integer.parseInt(args.getFirst()));
+        capturing = true;
+        status = copy ? "Saving a world copy…" : "Capturing area…";
+        var level = mc.level;
+        Runnable work = () -> {
+            try {
+                if (closed) return;
+                var source = server == null ? level : server.getLevel(level.dimension());
+                if (source == null) throw new IOException("Dimension unavailable");
+                area.capture(source, dir);
+                String snapshot = copy ? area.snapshot(server, dir) : null;
+                String data = area.context(server != null, snapshot);
+                Workspace.write(dir.resolve("capture.json"), data);
+                mc.execute(() -> {
+                    capturing = false;
+                    status = copy ? "World copy ready" : "Area captured";
+                    Workspace.reply(dir, request.id(), true, data);
+                });
+            } catch (Exception ex) {
+                mc.execute(() -> { capturing = false; error(request, ex); });
             }
-            Workspace.reply(dir, request, true, status);
-        } catch (Exception ex) {
-            status = "Preview failed: " + ex.getMessage();
-            Workspace.reply(dir, request, false, status);
+        };
+        if (server != null) server.execute(work);
+        else work.run();
+    }
+
+    private String show(String dimension, BlockPos anchor, Preview.Pose pose) throws IOException {
+        var id = placements.submit(dir, chat.title(), dimension, anchor, pose);
+        handled = true;
+        String result = mc.level != null && dimension.equals(Area.dimension(mc)) ? placements.restore(this) : null;
+        return (result == null ? "Preview queued for " + dimension + " at " + anchor.toShortString() : result) + " · " + id;
+    }
+
+    void hide(UUID id) {
+        handled = true;
+        try { placements.hide(id); }
+        catch (IOException e) { status = e.getMessage(); }
+    }
+
+    record Request(String action, String id, long time, List<String> args) {
+        Request(String action) { this(action, null, System.currentTimeMillis(), List.of()); }
+    }
+
+    void reply(Request request, Object result) {
+        Workspace.reply(dir, request.id, true, Workspace.JSON.toJson(result));
+    }
+
+    void error(Request request, Exception ex) {
+        String message = Objects.toString(ex.getMessage(), "Check command arguments");
+        if (request.id == null) status = message;
+        Workspace.reply(dir, request.id, false, message);
+    }
+
+    Set<String> marks() { return guide.marks.keySet(); }
+
+    void command(Request req) {
+        try {
+            var args = req.args;
+            String here = Area.dimension(mc);
+            String dimension = talking() && req.id != null ? jobDimension : here;
+            switch (req.action) {
+                case "snapshot" -> {
+                    if (!dimension.equals(here)) throw new IllegalStateException("Player changed dimensions");
+                    capture(true, req);
+                }
+                case "status" -> reply(req, context());
+                case "mark", "guide" -> {
+                    String name = args.isEmpty() ? null : args.getFirst();
+                    if (req.action.equals("mark")) {
+                        if (name == null) throw new IllegalArgumentException("Give this point a name");
+                        BlockPos p = args.size() == 1 ? mc.player.blockPosition() : WorldQuery.pos(args,1);
+                        guide.marks.put(name, new Point(args.size() > 4 ? args.get(4) : here, Area.xyz(p)));
+                    } else {
+                        if (name != null && !guide.marks.containsKey(name)) throw new IllegalArgumentException("Unknown point");
+                        guide = new Guide(guide.marks, name);
+                    }
+                    Workspace.write(dir.resolve("guide.json"), Workspace.JSON.toJson(guide));
+                    reply(req, guide);
+                }
+                case "preview" -> {
+                    var pose = args.isEmpty() ? null : Preview.Pose.at(WorldQuery.pos(args,0), args.size() > 3 ? Integer.parseInt(args.get(3)) : 0);
+                    status = show(dimension, talking() ? target : Area.focus(mc), pose);
+                    Workspace.reply(dir, req.id, true, status);
+                }
+                case "schematics", "library", "load", "move", "rotate", "hide", "show", "unload" -> {
+                    if (!dimension.equals(here) && !req.action.equals("schematics") && !req.action.equals("library"))
+                        throw new IllegalStateException("Switch back to " + dimension);
+                    Object result = Placements.manage(this, req.action, args);
+                    if (req.action.equals("hide") || req.action.equals("unload")) handled = true;
+                    reply(req, result);
+                }
+                case "place", "undo" -> {
+                    if (!dimension.equals(here) || req.action.equals("undo") && req.id != null)
+                        throw new IllegalStateException("Use Undo in the original dimension.");
+                    creative.edit(this, req, req.action.equals("undo"));
+                }
+                default -> {
+                    if (!dimension.equals(here)) throw new IllegalStateException("Player left " + dimension + ". Check game status.");
+                    if (req.action.equals("capture")) capture(false, req);
+                    else WorldQuery.read(this, req);
+                }
+            }
+        } catch (Exception ex) { error(req, ex); }
+    }
+
+    void tick(int tick) {
+        if (!ready || chat.archived() || closed) return;
+        if (search != null) {
+            try { if (search.step(this)) search = null; }
+            catch (Exception ex) { error(search.request, ex); search = null; }
+        }
+        if (tick % 2 == 0 && search == null && (busy || book.active == this)) poll();
+        if (tick % 10 != 0) return;
+        try {
+            placements.remember();
+            var result = placements.restore(this);
+            if (result != null) status = result;
+        } catch (Exception e) { status = e.getMessage(); }
+        if (book.active == this && guide.active != null) {
+            var point = guide.marks.get(guide.active);
+            if (point != null && point.pos != null && point.pos.length == 3 && Area.dimension(mc).equals(point.dimension)) {
+                var p = new BlockPos(point.pos[0],point.pos[1],point.pos[2]);
+                mc.gui.hud.setOverlayMessage(Component.literal(guide.active + "  " + p.toShortString()
+                    + "    Δ " + p.subtract(mc.player.blockPosition()).toShortString()), false);
+            }
         }
     }
 
-    record Request(String action, String id, long time) {}
-
     void poll() {
-        if (!ready || busy && job == null) return;
-        Path path = dir.resolve("request.json");
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return;
-        try {
-            var data = Files.readString(path);
-            Files.delete(path);
-            var request = Workspace.JSON.fromJson(data, Request.class);
-            if (Math.abs(System.currentTimeMillis() - request.time()) > 20000) return;
-            switch (request.action()) {
-                case "capture" -> capture(false, request.id(), null);
-                case "preview" -> preview(false, request.id());
-                case "hide" -> preview(true, request.id());
-                default -> Workspace.reply(dir, request.id(), false, "Unknown action");
+        Path inbox = dir.resolve("requests");
+        if (!Files.isDirectory(inbox)) return;
+        try (var files = Files.newDirectoryStream(inbox, "*.json")) {
+            for (var path : files) {
+                if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+                var data = Files.readString(path);
+                Files.delete(path);
+                var req = Workspace.JSON.fromJson(data, Request.class);
+                if (req.id != null && path.getFileName().toString().equals(UUID.fromString(req.id) + ".json")
+                    && Math.abs(System.currentTimeMillis() - req.time) < 20000) command(req);
+                break;
             }
         } catch (Exception ex) { status = "Workspace request failed: " + ex.getMessage(); }
     }

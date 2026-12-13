@@ -20,6 +20,22 @@ record Area(BlockPos min, BlockPos size, BlockPos target, BlockPos player, Strin
         return mc.player.blockPosition().relative(mc.player.getDirection(), 5).below();
     }
 
+    static String dimension(Minecraft mc) { return mc.level.dimension().identifier().toString(); }
+
+    static Area box(Minecraft mc, BlockPos a, BlockPos b) {
+        BlockPos min = BlockPos.min(a, b), max = BlockPos.max(a, b);
+        int[] size = new int[3];
+        for (int i = 0; i < 3; i++) {
+            long length = (long)xyz(max)[i] - xyz(min)[i] + 1;
+            if (length > 262144) throw new IllegalArgumentException("Split the capture into smaller regions.");
+            size[i] = (int)length;
+        }
+        if ((long)size[0] * size[1] * size[2] > 262144 || !mc.level.isInWorldBounds(min) || !mc.level.isInWorldBounds(max))
+            throw new IllegalArgumentException("Capture up to 262,144 positions inside the world. Use find for loaded chunks.");
+        return new Area(min, new BlockPos(size[0], size[1], size[2]), focus(mc), mc.player.blockPosition(),
+            mc.player.getDirection().getName(), dimension(mc), 0);
+    }
+
     static Area current(Minecraft mc, int radius) {
         if (radius < 1 || radius > 31) throw new IllegalArgumentException("Choose a radius from 1 to 31 blocks.");
         var player = mc.player.blockPosition();
@@ -33,7 +49,7 @@ record Area(BlockPos min, BlockPos size, BlockPos target, BlockPos player, Strin
             mc.level.dimension().identifier().toString(), radius);
     }
 
-    private static int[] xyz(BlockPos p) {
+    static int[] xyz(BlockPos p) {
         return new int[]{p.getX(), p.getY(), p.getZ()};
     }
 

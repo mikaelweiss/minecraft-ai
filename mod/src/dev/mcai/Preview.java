@@ -1,6 +1,7 @@
 package dev.mcai;
 
-import com.google.gson.JsonParser;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.data.SchematicHolder;
 import fi.dy.masa.litematica.schematic.LitematicaSchematic;
@@ -15,8 +16,30 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 
 final class Preview {
-    private SchematicPlacement placement;
+    SchematicPlacement placement;
     private LitematicaSchematic schematic;
+    private BlockPos dimensions;
+    private List<Block> material;
+    record Pose(int x, int y, int z, int rotation) {
+        BlockPos pos() { return new BlockPos(x, y, z); }
+        static Pose at(BlockPos p, int angle) { return new Pose(p.getX(), p.getY(), p.getZ(), angle); }
+    }
+
+    Pose pose() {
+        if (placement == null) return null;
+        var rotation = placement.getRotation();
+        var low = BlockPos.min(BlockPos.ZERO, dimensions.offset(-1,-1,-1).rotate(rotation));
+        return Pose.at(placement.getOrigin().offset(low), rotation.ordinal()*90);
+    }
+
+    Map<BlockPos, BlockState> blocks() {
+        if (placement == null) throw new IllegalStateException("Load a preview first.");
+        var result = new LinkedHashMap<BlockPos, BlockState>();
+        for (var b : material) result.put(placement.getOrigin().offset(b.offset.rotate(placement.getRotation())),
+            b.state.rotate(placement.getRotation()));
+        return result;
+    }
+
     private record Block(BlockPos offset, BlockState state) {}
     private record Fit(BlockPos origin, Rotation turn, int score) {}
 
@@ -27,7 +50,9 @@ final class Preview {
     void hide() {
         if (placement == null) return;
         DataManager.getSchematicPlacementManager().removeSchematicPlacement(placement);
-        SchematicHolder.getInstance().removeSchematic(schematic);
+        if (DataManager.getSchematicPlacementManager().getAllPlacementsOfSchematic(schematic).isEmpty())
+            SchematicHolder.getInstance().removeSchematic(schematic);
+        material = null;
         placement = null;
         schematic = null;
     }
@@ -42,14 +67,9 @@ final class Preview {
         return n;
     }
 
-    private static Fit fit(Level level, BlockPos target, BlockPos size, List<Block> blocks, Path plan) throws IOException {
-        BlockPos requested = null;
-        int angle = 0;
-        if (Files.isRegularFile(plan, LinkOption.NOFOLLOW_LINKS)) {
-            var json = JsonParser.parseString(Files.readString(plan)).getAsJsonObject();
-            requested = new BlockPos(json.get("x").getAsInt(), json.get("y").getAsInt(), json.get("z").getAsInt());
-            angle = json.has("rotation") ? json.get("rotation").getAsInt() : 0;
-        }
+    private static Fit fit(Level level, BlockPos target, BlockPos size, List<Block> blocks, Pose plan) throws IOException {
+        BlockPos requested = plan == null ? null : plan.pos();
+        int angle = plan == null ? 0 : plan.rotation;
         Fit best = null;
         for (var turn : Rotation.values()) {
             if (requested != null && turn.ordinal() * 90 != angle) continue;
@@ -75,8 +95,7 @@ final class Preview {
         return best;
     }
 
-    String show(Level level, Path workspace, BlockPos target) throws IOException {
-        Path file = workspace.resolve("out/build.litematic");
+    String show(Level level, Path file, BlockPos target, Pose plan, java.util.UUID id, String name) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("No schematic yet. Ask for a build.");
         var next = LitematicaSchematic.createFromFile(file.getParent(), file.getFileName().toString());
         if (next == null || next.getSubRegionCount() != 1) throw new IOException("Expected a single-region mcai schematic.");
@@ -90,12 +109,14 @@ final class Preview {
             var state = container.get(p.getX(), p.getY(), p.getZ());
             if (!state.isAir()) blocks.add(new Block(p.immutable(), state));
         }
-        var fit = fit(level, target, size, blocks, file.resolveSibling("placement.json"));
+        var fit = fit(level, target, size, blocks, plan);
         int occupied = conflicts(level, blocks, fit.origin, fit.turn, 1);
         hide();
+        dimensions = size;
+        material = blocks;
         schematic = next;
         SchematicHolder.getInstance().addSchematic(next, true);
-        placement = SchematicPlacement.createFor(next, fit.origin, "Minecraft AI", true, true);
+        placement = SchematicPlacement.createFor(next, fit.origin, name, true, true, id);
         placement.setShouldBeSaved(false);
         placement.setRotation(fit.turn, null);
         DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, true);

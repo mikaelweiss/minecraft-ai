@@ -1,0 +1,37 @@
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+
+export const help = `./mcai game ACTION [ARGS]
+status | block X Y Z | inventory X Y Z (single-player)
+find BLOCK_ID [OFFSET] searches loaded chunks. region X Y Z X2 Y2 Z2 [OFFSET] returns counts and non-air blocks. Pages contain up to 512 matches.
+heightmap X Z WIDTH DEPTH [STEP] returns surface Y rows, null where unloaded.
+capture [RADIUS | X Y Z X2 Y2 Z2] writes area.nbt and capture.json for simulation.
+snapshot [RADIUS | X Y Z X2 Y2 Z2] saves a full single-player copy. Only on explicit player request. Can pause play.
+mark NAME [X Y Z [DIMENSION]] saves a point. guide NAME displays it. guide without a name clears guidance.
+schematics lists all Litematica placements by ID and this chat's saved plans. library lists files.
+load FILE X Y Z [ROTATION] loads a library placement at its origin.
+preview [X Y Z [ROTATION]] adds out/build.litematic at its minimum corner or fits it near the original target.
+move ID DX DY DZ | rotate ID DEGREES | hide ID | show ID | unload ID
+place commits the latest visible preview from this chat to empty space in private Creative with Build enabled.
+Use absolute XYZ, dimension IDs and clockwise multiples of 90 degrees. Results are JSON.
+In TypeScript import {game} from "./world" and await game("block", x, y, z).`;
+
+export async function game(action: string, ...args: (string | number)[]) {
+  if (action === "help") return help;
+  const id = crypto.randomUUID();
+  const request = "requests/" + id;
+  const response = "responses/" + id + ".json";
+  writeFileSync(request + ".tmp", JSON.stringify({ action, args: args.map(String), id, time: Date.now() }));
+  renameSync(request + ".tmp", request + ".json");
+  const end = Date.now() + 60000;
+  while (!existsSync(response)) {
+    if (Date.now() > end) {
+      if (existsSync(request + ".json")) unlinkSync(request + ".json");
+      throw new Error("No response. Check that this world is open and unpaused.");
+    }
+    await Bun.sleep(50);
+  }
+  const result = JSON.parse(readFileSync(response, "utf8"));
+  unlinkSync(response);
+  if (!result.ok) throw new Error(result.message);
+  try { return JSON.parse(result.message); } catch { return result.message; }
+}

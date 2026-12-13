@@ -1,30 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
+import { game } from "./world";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
 const cwd = process.cwd();
 if (args[0] === "game") {
-  const action = args[1] ?? "status";
-  if (action === "status") {
-    console.log(readFileSync("context.json", "utf8"));
-  } else {
-    if (!["capture", "preview", "hide"].includes(action)) throw new Error("Use game status, capture, preview or hide");
-    const id = crypto.randomUUID();
-    writeFileSync("request.tmp", JSON.stringify({ action, id, time: Date.now() }));
-    renameSync("request.tmp", "request.json");
-    const end = Date.now() + 20000;
-    while (true) {
-      await Bun.sleep(200);
-      if (existsSync("result.json")) {
-        const result = JSON.parse(readFileSync("result.json", "utf8"));
-        if (result.id === id) {
-          console.log(result.message);
-          if (!result.ok) process.exitCode = 1;
-          break;
-        }
-      }
-      if (Date.now() > end) throw new Error("Open this world and unpause Minecraft, then retry.");
-    }
+  try {
+    const result = await game(args[1] ?? "status", ...args.slice(2));
+    console.log(typeof result === "string" ? result : JSON.stringify(result));
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : String(e));
+    process.exitCode = 1;
   }
 } else {
   process.env.MCAI_MINECRAFT_VERSION = "26.3";

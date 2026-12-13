@@ -44,7 +44,7 @@ with ZipFile(runtime, "w", ZIP_DEFLATED) as z:
             if f.is_file():
                 z.write(f, f.relative_to(root))
     for f in ["experiments/TestWorld.java", "experiments/runner.ts", "package.json", "LICENSE",
-              "scripts/jdk.ts", "install.sh", "mod/runtime.ts"]:
+              "scripts/jdk.ts", "install.sh", "mod/runtime.ts", "mod/world.ts"]:
         z.write(root / f, f)
 jar = out / "minecraft-ai-26.3.jar"
 with ZipFile(jar, "w", ZIP_DEFLATED) as z:

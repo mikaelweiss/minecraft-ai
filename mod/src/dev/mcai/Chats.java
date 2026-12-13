@@ -4,52 +4,64 @@ import dev.mcai.Agent.Provider;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
+import net.minecraft.client.Minecraft;
 
 final class Chats {
-    record Chat(UUID id, Provider tool, String title) {
+    record Chat(UUID id, Provider tool, String title, boolean archived) {
         Path dir() { return Workspace.ROOT.resolve(id.toString()); }
-        String label() { return tool == null ? title : tool.label + " · " + title; }
     }
 
     static final class Settings {
         Provider tool;
-        int radius = 12;
         Map<Provider, Models.Choice> choices = new EnumMap<>(Provider.class);
-
-        Settings() {
-            choices.put(Provider.AGY, new Models.Choice("gemini-4-neon", "high"));
-        }
-
-        Models.Choice choice(Provider provider) {
-            return choices.getOrDefault(provider, Models.Choice.DEFAULT);
-        }
+        Settings() { choices.put(Provider.AGY, new Models.Choice("gemini-4-neon", "high")); }
+        Models.Choice choice(Provider provider) { return choices.getOrDefault(provider, Models.Choice.DEFAULT); }
     }
 
     private static final Path SETTINGS = Workspace.ROOT.resolve("settings.json");
-    private final Path world, index;
+    private final Path index;
+    final Minecraft mc;
     final List<Chat> chats = new ArrayList<>();
+    final Map<UUID, Session> sessions = new LinkedHashMap<>();
+    final Map<Provider, List<Models.Model>> models = new EnumMap<>(Provider.class);
+    final List<Provider> providers = Agent.installed();
     Settings settings = new Settings();
+    Session active;
+    int revision;
 
-    Chats(Path world) {
-        this.world = world;
-        index = world.resolveSibling(world.getFileName() + ".chats.json");
-    }
-
-    void load() throws IOException {
+    Chats(Minecraft mc) throws IOException {
+        this.mc = mc;
+        Files.createDirectories(Workspace.ROOT);
+        Path home = Workspace.world(mc, "minecraft:overworld");
+        index = home.resolveSibling(home.getFileName() + ".threads.json");
         if (Files.exists(SETTINGS)) settings = Workspace.JSON.fromJson(Files.readString(SETTINGS), Settings.class);
         else {
             Path preferred = Workspace.ROOT.resolve("provider");
             if (Files.exists(preferred)) settings.tool = Provider.valueOf(Files.readString(preferred).strip());
         }
-        if (Files.exists(index)) {
-            chats.addAll(Arrays.asList(Workspace.JSON.fromJson(Files.readString(index), Chat[].class)));
-        } else {
-            var messages = history(world);
+        if (Files.exists(index)) chats.addAll(Arrays.asList(Workspace.JSON.fromJson(Files.readString(index), Chat[].class)));
+        else {
+            var dimensions = new LinkedHashSet<>(List.of(Area.dimension(mc), "minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"));
+            for (var dimension : dimensions) importDimension(Workspace.world(mc, dimension));
+        }
+        for (var chat : chats) if (!chat.archived() && Files.isDirectory(chat.dir().resolve("placements")))
+            session(chat);
+        var current = chats.stream().filter(c -> !c.archived()).findFirst();
+        if (current.isPresent()) select(current.get());
+        else create();
+    }
+
+    private void importDimension(Path dir) throws IOException {
+        var file = dir.resolveSibling(dir.getFileName() + ".chats.json");
+        if (Files.exists(file)) {
+            chats.addAll(Arrays.asList(Workspace.JSON.fromJson(Files.readString(file), Chat[].class)));
+        } else if (Files.isDirectory(dir)) {
+            var messages = history(dir);
             Provider tool = null;
             for (var msg : messages)
                 for (var p : Provider.values()) if (p.label.equals(msg.author())) tool = p;
             if (!messages.isEmpty() && tool == null) tool = settings.tool != null ? settings.tool : Provider.CODEX;
-            chats.add(new Chat(UUID.fromString(world.getFileName().toString()), tool, title(messages)));
+            chats.add(new Chat(UUID.fromString(dir.getFileName().toString()), tool, title(messages), false));
         }
     }
 
@@ -65,17 +77,50 @@ final class Chats {
         return Arrays.asList(Workspace.JSON.fromJson(Files.readString(path), Agent.Message[].class));
     }
 
-    void activate(Chat chat) throws IOException {
-        var next = new ArrayList<>(chats);
-        next.removeIf(other -> other.id().equals(chat.id()));
-        next.addFirst(chat);
-        Workspace.write(index, Workspace.JSON.toJson(next));
-        Workspace.write(Workspace.ROOT.resolve("current.txt"), chat.dir().toString());
-        chats.clear();
-        chats.addAll(next);
+    private Session session(Chat chat) {
+        return sessions.computeIfAbsent(chat.id(), id -> new Session(this, chat));
     }
 
-    void saveSettings() throws IOException {
-        Workspace.write(SETTINGS, Workspace.JSON.toJson(settings));
+    void create() { select(new Chat(UUID.randomUUID(), null, "New Chat", false)); }
+
+    void select(Chat chat) {
+        active = session(chat);
+        active.unread = false;
+        chats.removeIf(c -> c.id().equals(chat.id()));
+        chats.addFirst(chat);
+        try {
+            Workspace.write(Workspace.ROOT.resolve("current.txt"), chat.dir().toString());
+            persist();
+        } catch (IOException ex) { active.status = ex.getMessage(); }
     }
+
+    void update(Chat chat) throws IOException {
+        for (int i = 0; i < chats.size(); i++) if (chats.get(i).id().equals(chat.id())) {
+            chats.set(i, chat);
+            persist();
+            return;
+        }
+    }
+
+    void archive(Chat chat) {
+        var s = sessions.get(chat.id());
+        if (s != null && s.busy) return;
+        var updated = new Chat(chat.id(), chat.tool(), chat.title(), !chat.archived());
+        try {
+            update(updated);
+            if (s != null) {
+                s.chat = updated;
+                if (updated.archived()) s.suspend();
+            }
+            if (!updated.archived()) select(updated);
+            else if (active == s) chats.stream().filter(c -> !c.archived()).findFirst().ifPresentOrElse(this::select, this::create);
+        } catch (IOException e) { active.status = e.getMessage(); }
+    }
+
+    private void persist() throws IOException {
+        revision++;
+        Workspace.write(index, Workspace.JSON.toJson(chats));
+    }
+
+    void saveSettings() throws IOException { Workspace.write(SETTINGS, Workspace.JSON.toJson(settings)); }
 }

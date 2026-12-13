@@ -28,9 +28,10 @@ cp = (out / "client.cp").read_text()
 test = game / "classes"
 test.mkdir()
 subprocess.run(["javac", "-proc:none", "-d", test, "-cp", cp + ":" + str(out / "classes-mod") +
-                ":" + str(out / "META-INF/jars/*"), mod / "test/Smoke.java"], check=True)
+                ":" + str(out / "META-INF/jars/*") + ":" + str(mods / "*"), mod / "test/Smoke.java"], check=True)
 with zipfile.ZipFile(mods / "smoke.jar", "w") as jar:
-    jar.write(test / "dev/mcai/Smoke.class", "dev/mcai/Smoke.class")
+    for item in test.rglob("*.class"):
+        jar.write(item, item.relative_to(test))
     jar.writestr("fabric.mod.json", json.dumps(dict(schemaVersion=1, id="mcai_smoke", version="1.0.0",
                 environment="client", entrypoints={"client": ["dev.mcai.Smoke"]})))
 fake = game / "fake-tools"
@@ -55,7 +56,12 @@ case "$0" in
         printf '%s\n' '{"response":"gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-low\tGemini 4 Neon (Low)"}'
         exit
     fi
+    if [ "$2" = gemini-4-neon-high ] && [ -n "${MCAI_LIVE:-}" ]; then
+        export HOME="$MCAI_LOGIN"
+        exec "$MCAI_LIVE" "$@"
+    fi
     test "$2" = gemini-4-neon-low
+    case "$*" in *end-of-dictation*) ;; *) exit 42 ;; esac
     echo 'Antigravity ready'
     exit ;;
   */claude)
@@ -66,17 +72,32 @@ esac
 test "$1 $2 $3 $4" = "exec --model test-model -c"
 test "$5" = 'model_reasoning_effort="high"'
 while [ "$1" != --output-last-message ]; do shift; done
-test -s area.nbt
 test -s context.json
+if [ -f creative ]; then
+    ./mcai game preview 0 100 0 0
+    ./mcai game place
+    echo "placed" > "$2"
+    exit
+fi
+./mcai game mark base
+./mcai game guide base
+bun "$MCAI_QUERIES"
+test -s area.nbt
 ./mcai build "$MCAI_FIXTURE" --out out
+touch waiting
+while [ ! -f release ]; do sleep 0.2; done
 echo "fixture ready" > "$2"
 """)
     exe.chmod(0o755)
 env = dict(os.environ, HOME=str(game), MCAI_TEST_HOME=str(game),
            PATH=str(fake) + ":" + ":".join(p for p in os.environ["PATH"].split(":") if not p.startswith(str(Path.home()))),
+           MCAI_QUERIES=str(mod / "test/queries.ts"),
            MCAI_FIXTURE=str(root / "builds/item_splitter.ts"), MCAI_MINECRAFT_VERSION="26.3",
            MCAI_RUN_DIR=str(game / "runs"))
 env.pop("CODEX_HOME", None)
+env.pop("MCAI_LIVE", None)
+if "--neon" in sys.argv:
+    env.update(MCAI_LIVE=shutil.which("agy"), MCAI_LOGIN=str(Path.home()))
 trial = mod / "test/Trial.java"
 subprocess.run(["bun", root / "src/cli.ts", "experiment", trial, "place", "--build", env["MCAI_FIXTURE"]],
                env=env, check=True, cwd=game)
@@ -97,11 +118,16 @@ cmd = ["java", "-Dmcai.test=" + str(game), "-XstartOnFirstThread", "-Xmx2300m",
        "--version", "26.3", "--username", "Fixture", "--accessToken", "0",
        "--uuid", "00000000-0000-4000-8000-000000000001", "--offlineDeveloperMode",
        "--quickPlaySingleplayer", "Fixture"]
-subprocess.run(cmd, env=dict(env, HOME=str(launcher_home)), cwd=game, timeout=180, check=True)
+subprocess.run(cmd, env=dict(env, HOME=str(launcher_home)), cwd=game, timeout=380, check=True)
 assert (game / "success").read_text() == "pass"
 chat = (game / "logs/latest.log").read_text().splitlines()
 assert sum(line.endswith("[CHAT] Minecraft AI: Press [Y]") for line in chat) == 1
-workspace = Path((game / "minecraft-ai/current.txt").read_text())
+workspace = next((game / "minecraft-ai").glob("*/snapshot.txt")).parent
+assert json.loads((workspace / "search.json").read_text())["total"] >= 168
+assert json.loads((workspace / "block.json").read_text())["id"] == "minecraft:stone_bricks"
+assert json.loads((workspace / "region.json").read_text())["counts"]["minecraft:hopper"] == 9
+assert len(json.loads((workspace / "heights.json").read_text())["surfaceY"]) == 16
+print("Query times in ms", json.loads((workspace / "timings.json").read_text()))
 for args in [["place", "--build", "area.nbt"], ["--world", (workspace / "snapshot.txt").read_text()]]:
     subprocess.run([workspace / "mcai", "experiment", trial, *args], cwd=workspace, env=env, check=True)
 print("Minecraft AI checks passed")
