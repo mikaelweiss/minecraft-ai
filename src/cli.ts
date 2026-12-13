@@ -656,6 +656,20 @@ const COMMANDS: Record<string, Command> = {
       });
     },
   },
+  experiment: {
+    args: "<Trial.java> [args...]",
+    flags: { build: "file", ...EXPORT },
+    summary: "Run a Java experiment in a fresh Minecraft TestWorld. --build provides input.nbt",
+    async run(input) {
+      const { runExperiment } = await import("../experiments/runner");
+      const file = input.str("build");
+      const build = file ? await loadBuild(resolve(file), { exportName: input.str("export") }) : undefined;
+      if (build?.errors.length) throw new UsageError(build.errors.join("\n"));
+      await runExperiment("experiments", resolve(input.args[0]), input.args.slice(1), cwd => {
+        if (build) writeFileSync(join(cwd, "input.nbt"), writeStructureNbt(build.grid).buffer);
+      });
+    },
+  },
   sim: {
     args: "<subcommand>",
     summary: "Run and verify builds on a headless Minecraft server",

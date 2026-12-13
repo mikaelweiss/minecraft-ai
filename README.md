@@ -22,6 +22,14 @@ bun run mcai api        # print the SDK reference
 
 Examples live in `examples/` and `builds/`.
 
+## Experiments
+
+`bun run mcai experiment Trial.java --build build.ts` runs trusted Java code in a fresh local Minecraft world using JDK 25. The optional build becomes `input.nbt` in the run directory. Extra positional arguments go to `main`.
+
+Use a default-package class with a `main` method that throws `Throwable`. Inside `TestWorld.launch(world -> { ... })`, use `world.level` to inspect the live ServerLevel and `world.step(ticks)` to advance it.
+
+The test area starts at `TestWorld.ORIGIN` (0, 64, 0) and measures 16 blocks per side. `world.place(Path.of("input.nbt"))` expands the area to fit the structure and keeps every intersecting chunk loaded. `world.reset()` clears blocks and queued updates in that area and discards all Overworld entities. Trials in the same world share game time and random state.
+
 ## Environment
 
 | Variable | Default |
