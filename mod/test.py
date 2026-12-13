@@ -71,6 +71,8 @@ cmd = ["java", "-Dmcai.test=" + str(game), "-XstartOnFirstThread", "-Xmx2300m",
        "--quickPlaySingleplayer", "Fixture"]
 subprocess.run(cmd, env=env, cwd=game, timeout=180, check=True)
 assert (game / "success").read_text() == "pass"
+chat = (game / "logs/latest.log").read_text().splitlines()
+assert sum(line.endswith("[CHAT] Minecraft AI: Press [Y]") for line in chat) == 1
 workspace = Path((game / "minecraft-ai/current.txt").read_text())
 for args in [["place", "--build", "area.nbt"], ["--world", (workspace / "snapshot.txt").read_text()]]:
     subprocess.run([workspace / "mcai", "experiment", trial, *args], cwd=workspace, env=env, check=True)

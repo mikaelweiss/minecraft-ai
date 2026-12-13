@@ -6,6 +6,8 @@ import java.util.*;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -20,6 +22,14 @@ public final class MinecraftAI implements ClientModInitializer {
 
     @Override public void onInitializeClient() {
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mcai.chat", InputConstants.KEY_Y, KeyMapping.Category.MISC));
+        ClientPlayConnectionEvents.JOIN.register((listener, sender, mc) -> {
+            if (open.isUnbound()) return;
+            mc.gui.hud.getChat().addClientSystemMessage(Component.empty()
+                .append(Component.literal("Minecraft AI:").withStyle(ChatFormatting.YELLOW))
+                .append(" Press [")
+                .append(open.getTranslatedKeyMessage().copy().withStyle(ChatFormatting.AQUA))
+                .append("]"));
+        });
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (level != mc.level) {
                 if (session != null) session.close();
