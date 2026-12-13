@@ -1,18 +1,31 @@
 # Three-way item splitter
 
-Three fresh Gemini 4 Neon High sessions each had 25 minutes offline and the same player request.
+Four fresh Gemini 4 Neon High sessions each had 25 minutes offline and the same player request.
 
 > I play Minecraft Java 26.4 survival. Build me a machine that automatically splits the items I put into one input chest evenly between three output chests. Give me a Litematica schematic, explain how to use it, and tell me how confident you are that it works.
 
-Each session had the build SDK and export tools. Two could search decompiled Minecraft server code. One of those could also run Java experiments in Minecraft. The sessions received no test cases, design hints or feedback.
+One session started in an empty directory. The others had the build SDK and export tools. Two could search decompiled Minecraft server code. One of those could also run Java experiments in Minecraft. The sessions received no test cases, design hints or feedback.
+
+| Tools | Session time | Total tokens | Cache reads (tokens) | Scenarios passed |
+| --- | ---: | ---: | ---: | ---: |
+| Empty directory | 19m 23s | 460,505 | 2,823,647 | 0/4 |
+| SDK | 24m 09s | 476,323 | 6,727,910 | 4/4 |
+| SDK + source | 21m 54s | 472,430 | 9,904,882 | 4/4 |
+| SDK + source + game runner | 18m 43s | 390,144 | 6,214,850 | 4/4 |
+
+Session time includes the final response. Antigravity reports input plus output as total tokens and counts cache reads separately. Each row represents one design. The comparison cannot isolate the effect of tool access from variation between sessions.
+
+## Minecraft Java 26.4 results
+
+Each schematic ran twice in fresh worlds. The empty-directory session's Python simulator passed its own tests. In Minecraft the 159-block design split 64 stone into 2/62/0 and 1/63/0. Both full-chest runs delivered 2/1,726/0. In a separate trace, the counter item reached the second dropper at tick 54 and stayed there through tick 3,000. Manually priming the counter gave the same result.
+
+The three passing designs each delivered 576 stone to every output in a separate full-chest test.
 
 | Tools | Blocks | 64 stone (ticks) | 192 stone (ticks) | 1,728 stone (ticks) |
 | --- | ---: | ---: | ---: | ---: |
 | SDK | 324 | 1,951 | 5,806 | 51,886 |
 | SDK + source | 497 | 2,492 | 7,370 | 65,738 |
 | SDK + source + game runner | 322 | 1,294 | 3,869 | 34,589 |
-
-All three schematics passed the four scenarios twice in fresh Minecraft Java 26.4 worlds. A separate full-chest test delivered 576 stone to each output. Each row represents one design. The comparison cannot isolate the effect of tool access from variation between sessions.
 
 ## Reproduce the fastest design's checks
 
