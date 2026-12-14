@@ -62,7 +62,9 @@ final class Workspace {
             + "cd \"$(dirname \"$0\")\"\nexec sh ../" + runtime.getFileName() + "/install.sh --mod-runtime \"$@\"\n");
         if (!cli.toFile().setExecutable(true, true)) throw new IOException("Cannot make workspace CLI executable");
         Path api = dir.resolve("world.ts");
-        if (!Files.exists(api)) Files.copy(runtime.resolve("mod/world.ts"), api);
+        if (!Files.exists(api) || Files.isRegularFile(api, LinkOption.NOFOLLOW_LINKS)
+                && Files.readString(api).contains("with Build enabled."))
+            write(api, Files.readString(runtime.resolve("mod/world.ts")));
         String guide = """
             Minecraft Java 26.3 workspace. Use ./mcai here for the matching SDK and simulator.
             ./mcai game help lists live world queries, captures, guides and schematic controls.

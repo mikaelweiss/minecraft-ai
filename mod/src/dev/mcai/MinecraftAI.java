@@ -79,7 +79,9 @@ final class Session {
     final Map<Agent.Provider,List<Models.Model>> models;
     Agent.Provider tool;
     String draft = "", status = "Opening chat…";
-    boolean ready, busy, unread, allowBuild, capturing;
+    boolean ready, busy, unread, capturing;
+    Permission pending;
+    private BlockPos pendingAnchor;
     volatile boolean closed;
     private Agent job;
     private BlockPos target;
@@ -106,7 +108,7 @@ final class Session {
             try {
                 Workspace.prepare(dir);
                 var messages = Chats.history(dir);
-                placements.load();
+                placements.load(chat.archived() && !chat.retained());
                 var path = dir.resolve("guide.json");
                 var saved = Files.exists(path) ? Workspace.JSON.fromJson(Files.readString(path), Guide.class) : guide;
                 mc.execute(() -> {
@@ -161,7 +163,7 @@ final class Session {
     private boolean save() {
         try {
             if (history.size() == 1) {
-                chat = new Chats.Chat(chat.id(), tool, Chats.title(history), false);
+                chat = new Chats.Chat(chat.id(), tool, chat.named() ? chat.title() : Chats.title(history), false, chat.named(), true);
                 book.update(chat);
                 book.settings.tool = tool;
                 book.saveSettings();
@@ -181,18 +183,18 @@ final class Session {
     }
 
     void cancel() {
+        deny("Stopped");
         if (job != null) {
             job.stop();
             job = null;
             busy = false;
-            allowBuild = false;
             status = "Stopped";
         }
     }
 
     void suspend() {
         placements.suspend();
-        allowBuild = false;
+        deny("World changed");
     }
 
     private long built() {
@@ -208,7 +210,7 @@ final class Session {
         info.put("target", Area.xyz(Area.focus(mc)));
         info.put("mode", mc.player.gameMode().getName());
         info.put("singleplayer", mc.getSingleplayerServer() != null);
-        info.put("allowBuild", allowBuild && mc.player.isCreative() && mc.getSingleplayerServer() != null);
+        info.put("canBuild", canBuild());
         info.put("guide", guide);
         info.put("schematics", Placements.list());
         Path snapshot = dir.resolve("snapshot.txt");
@@ -217,7 +219,7 @@ final class Session {
     }
 
     void send(String question) {
-        if (!ready || busy || capturing || creative.editing || !providers.contains(tool) || question.isBlank()) return;
+        if (chat.archived() || pending != null || !ready || busy || capturing || creative.editing || !providers.contains(tool) || question.isBlank()) return;
         String context;
         try {
             context = Workspace.JSON.toJson(context());
@@ -253,12 +255,29 @@ final class Session {
     private void finish(Agent task, String author, String text) {
         if (job != task || closed) return;
         job = null;
-        busy = allowBuild = false;
+        busy = false;
+        deny("Request ended");
+        int marker = text.lastIndexOf("\nChat title: ");
+        if (marker > 0 && !author.equals("Error")) {
+            String name = text.substring(marker + 13).strip();
+            if (!name.contains("\n") && !name.isBlank() && name.length() <= 72) {
+                try { book.rename(this, name, false); }
+                catch (IOException ex) { status = ex.getMessage(); }
+                text = text.substring(0, marker).strip();
+            }
+        }
         boolean failed = author.equals("Error");
         status = failed ? "Request failed" : "Reply ready";
         history.add(new Agent.Message(author, text));
+        if (!failed && built() != 0 && built() != buildTime) {
+            var title = chat.title();
+            Thread.startVirtualThread(() -> {
+                try { Library.publish(dir.resolve("out/build.litematic"),title); }
+                catch (IOException ex) { mc.execute(() -> status = "Cannot save to library: " + ex.getMessage()); }
+            });
+        }
         if (!failed && !handled && built() != 0 && built() != buildTime) {
-            try { status = show(jobDimension, target, null); }
+            try { request(new Request("preview"), jobDimension, target); }
             catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
         }
         save();
@@ -308,10 +327,45 @@ final class Session {
         return (result == null ? "Preview queued for " + dimension + " at " + anchor.toShortString() : result) + " · " + id;
     }
 
-    void hide(UUID id) {
-        handled = true;
-        try { placements.hide(id); }
-        catch (IOException e) { status = e.getMessage(); }
+    boolean canBuild() {
+        var server = mc.getSingleplayerServer();
+        return mc.player != null && mc.player.isCreative() && server != null && !server.isPublished();
+    }
+
+    BlockPos anchor() { return pendingAnchor; }
+
+    private void request(Request req, String dimension, BlockPos anchor) throws IOException {
+        if (req.action.equals("preview")) handled = true;
+        if (pending != null) throw new IOException("Another action is awaiting confirmation");
+        pendingAnchor = anchor;
+        var permission = Permission.prepare(this, req, dimension);
+        if (book.settings.bypass) {
+            execute(req, dimension);
+            return;
+        }
+        pending = permission;
+        if (book.active != this || !(mc.gui.screen() instanceof ChatPanel))
+            mc.player.sendSystemMessage(Component.literal("Minecraft AI · " + chat.title() + " · " + pending.question()));
+    }
+
+    void decide(Permission permission, boolean approved) {
+        if (permission == null || permission != pending) return;
+        if (!approved) { deny("Canceled"); return; }
+        pending = null;
+        var req = permission.request();
+        try {
+            if (closed || chat.archived() || System.currentTimeMillis() >= permission.expires()
+                    || !permission.equals(Permission.prepare(this, req, permission.dimension())))
+                throw new IOException("Request expired or placement changed");
+            execute(req, permission.dimension());
+        } catch (Exception ex) { error(req, ex); }
+    }
+
+    private void deny(String message) {
+        if (pending == null) return;
+        var req = pending.request();
+        pending = null;
+        error(req, new IOException(message));
     }
 
     record Request(String action, String id, long time, List<String> args) {
@@ -332,9 +386,18 @@ final class Session {
 
     void command(Request req) {
         try {
+            if (chat.archived() || closed) throw new IOException("Chat is closed");
+            String dimension = talking() && req.id != null ? jobDimension : Area.dimension(mc);
+            if (Permission.ACTIONS.contains(req.action))
+                request(req, dimension, talking() ? target : Area.focus(mc));
+            else execute(req, dimension);
+        } catch (Exception ex) { error(req, ex); }
+    }
+
+    private void execute(Request req, String dimension) {
+        try {
             var args = req.args;
             String here = Area.dimension(mc);
-            String dimension = talking() && req.id != null ? jobDimension : here;
             switch (req.action) {
                 case "snapshot" -> {
                     if (!dimension.equals(here)) throw new IllegalStateException("Player changed dimensions");
@@ -355,8 +418,7 @@ final class Session {
                     reply(req, guide);
                 }
                 case "preview" -> {
-                    var pose = args.isEmpty() ? null : Preview.Pose.at(WorldQuery.pos(args,0), args.size() > 3 ? Integer.parseInt(args.get(3)) : 0);
-                    status = show(dimension, talking() ? target : Area.focus(mc), pose);
+                    status = show(dimension, anchor(), Placements.pose(dir,args));
                     Workspace.reply(dir, req.id, true, status);
                 }
                 case "schematics", "library", "load", "move", "rotate", "hide", "show", "unload" -> {
@@ -381,19 +443,20 @@ final class Session {
     }
 
     void tick(int tick) {
-        if (!ready || chat.archived() || closed) return;
+        if (!ready || closed) return;
+        if (pending != null && System.currentTimeMillis() >= pending.expires()) deny("Request expired");
         if (search != null) {
             try { if (search.step(this)) search = null; }
             catch (Exception ex) { error(search.request, ex); search = null; }
         }
-        if (tick % 2 == 0 && search == null && (busy || book.active == this)) poll();
+        if (!chat.archived() && tick % 2 == 0 && search == null && (busy || pending != null || book.active == this)) poll();
         if (tick % 10 != 0) return;
         try {
             placements.remember();
             var result = placements.restore(this);
             if (result != null) status = result;
         } catch (Exception e) { status = e.getMessage(); }
-        if (book.active == this && guide.active != null) {
+        if (!chat.archived() && book.active == this && guide.active != null) {
             var point = guide.marks.get(guide.active);
             if (point != null && point.pos != null && point.pos.length == 3 && Area.dimension(mc).equals(point.dimension)) {
                 var p = new BlockPos(point.pos[0],point.pos[1],point.pos[2]);
@@ -412,8 +475,11 @@ final class Session {
                 var data = Files.readString(path);
                 Files.delete(path);
                 var req = Workspace.JSON.fromJson(data, Request.class);
-                if (req.id != null && path.getFileName().toString().equals(UUID.fromString(req.id) + ".json")
-                    && Math.abs(System.currentTimeMillis() - req.time) < 20000) command(req);
+                if (req.id != null && path.getFileName().toString().equals(UUID.fromString(req.id) + ".json")) {
+                    long age = System.currentTimeMillis() - req.time;
+                    if (age >= 0 && age < 20000) command(req);
+                    else error(req, new IOException("Request expired"));
+                }
                 break;
             }
         } catch (Exception ex) { status = "Workspace request failed: " + ex.getMessage(); }

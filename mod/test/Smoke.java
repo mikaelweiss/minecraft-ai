@@ -21,7 +21,6 @@ public final class Smoke implements ClientModInitializer {
     Session session;
     Path original;
     Session first;
-    Chats reloaded;
     BlockPos origin;
     long startTime, tickStart, longestTick, maxServerTick, peakHeap, fakeStart;
     int lowestFps = Integer.MAX_VALUE;
@@ -96,6 +95,25 @@ public final class Smoke implements ClientModInitializer {
         System.out.println("PROBE paste, multiline, trackpad, paging PASS length " + DICTATION.length());
     }
 
+    void text(Minecraft mc, String value) {
+        var input = mc.gui.screen().children().stream().filter(net.minecraft.client.gui.components.EditBox.class::isInstance)
+            .map(net.minecraft.client.gui.components.EditBox.class::cast).findFirst().orElseThrow();
+        input.setValue(value);
+    }
+
+    void tile(Minecraft mc) {
+        var screen = mc.gui.screen();
+        var event = new net.minecraft.client.input.MouseButtonEvent((screen.width-Math.min(screen.width-12,660))/2+30,
+            (screen.height-Math.min(screen.height-12,420))/2+58,new net.minecraft.client.input.MouseButtonInfo(0,0));
+        if (!screen.mouseClicked(event,false)) throw new AssertionError("Missing library tile");
+    }
+
+    void request(Minecraft mc, String action, String... args) {
+        session.command(new Session.Request(action,null,System.currentTimeMillis(),List.of(args)));
+        if (session.pending == null) throw new AssertionError("Missing permission " + action + ": " + session.status);
+        click(mc,"Confirm");
+    }
+
     void checkReply(String expected) {
         if (!session.history.getLast().text().contains(expected)) throw new AssertionError(session.history.toString());
     }
@@ -126,7 +144,26 @@ public final class Smoke implements ClientModInitializer {
                     stage = 5;
                 } else if (stage == 5 && mc.gui.screen() instanceof ChatPanel panel) {
                     session = panel.session;
-                    stage = 1;
+                    if (System.getenv("MCAI_REOPEN") != null) {
+                        click(mc,"Archived");
+                        click(mc,"Manual title");
+                        session = panel.session;
+                        stage = 32;
+                    } else stage = 1;
+                } else if (stage == 32 && session.ready && ticks % 50 == 0) {
+                    if (!session.chat.archived() || session.book.settings.bypass ||
+                        !session.book.settings.choice(Agent.Provider.CLAUDE).effort().equals("medium") ||
+                        !session.marks().containsAll(List.of("roof","base"))) throw new AssertionError("Missing archive settings");
+                    if (session.placements.shown.size()!=3 || Placements.loaded().size()!=4 ||
+                        Placements.loaded().stream().filter(p -> !p.isEnabled()).count()!=1)
+                        throw new AssertionError("Restart placements: " + Placements.list());
+                    if (Placements.loaded().stream().noneMatch(p -> p.getOrigin().equals(new BlockPos(2,88,3))
+                            && p.getRotation().ordinal()==1)) throw new AssertionError("Lost library placement");
+                    click(mc,"Unarchive");
+                    if (Placements.loaded().size()!=4) throw new AssertionError("Duplicate placement");
+                    Files.writeString(mc.gameDirectory.toPath().resolve("reopened"), "pass");
+                    System.out.println("PROBE restart, native and archived placements, guides, settings PASS");
+                    done(mc);
                 } else if (stage == 1 && session.ready && !session.models.getOrDefault(Agent.Provider.CODEX, java.util.List.of()).isEmpty()) {
                     if (!Cli.tool("codex").endsWith("/fake-tools/codex") ||
                         !Cli.tool("claude").endsWith("/.local/bin/claude") ||
@@ -166,6 +203,9 @@ public final class Smoke implements ClientModInitializer {
                     click(mc, "Archive");
                     click(mc, "Archived");
                     click(mc, "Village");
+                    if (!session.chat.archived() || session.book.active == session || ((ChatPanel)mc.gui.screen()).session != session)
+                        throw new AssertionError("Reading archived chat changed it");
+                    click(mc,"Unarchive");
                     if (session != session.book.active) throw new AssertionError("Restore failed");
                     click(mc, "New Chat");
                     session = first.book.active;
@@ -206,6 +246,11 @@ public final class Smoke implements ClientModInitializer {
                     stage = 15;
                 } else if (stage == 15 && !session.busy) {
                     checkReply("fixture ready");
+                    if (!session.chat.title().equals("Item Sorter")) throw new AssertionError("Generated title");
+                    if (session.pending==null || !session.placements.plans.isEmpty()) throw new AssertionError("Missing automatic load permission");
+                    mc.gui.setScreen(new ChatPanel(session));
+                    click(mc,"Confirm");
+                    mc.gui.setScreen(null);
                     if (!session.placements.shown.isEmpty() || session.placements.plans.size() != 1)
                         throw new AssertionError("Wrong dimension " + session.status);
                     session.command(new Session.Request("mark", null, 0, List.of("roof")));
@@ -220,32 +265,117 @@ public final class Smoke implements ClientModInitializer {
                     var old = session.placements.latest();
                     var id = old.placement.getHashId();
                     var start = old.placement.getOrigin();
-                    session.command(new Session.Request("preview", null, 0, List.of("15","64","0","90")));
+                    request(mc,"preview","15","64","0","90");
                     if (session.placements.shown.size() != 2 || session.placements.latest().pose().rotation()!=90)
                         throw new AssertionError("Second schematic " + session.status);
                     var second = session.placements.latest().placement.getHashId();
-                    Placements.manage(session, "move", List.of(id.toString(),"1","0","0"));
+                    request(mc,"move",id.toString(),"1","0","0");
                     if (!old.placement.getOrigin().equals(start.east())) throw new AssertionError("Did not move");
-                    Placements.manage(session, "rotate", List.of(id.toString(),"90"));
+                    request(mc,"rotate",id.toString(),"90");
                     var library = fi.dy.masa.litematica.data.DataManager.getSchematicsBaseDirectory();
                     if (!library.toAbsolutePath().normalize().startsWith(mc.gameDirectory.toPath().toAbsolutePath().normalize()))
                         throw new AssertionError("Library outside test");
                     Files.createDirectories(library);
                     Files.copy(original.resolve("out/build.litematic"), library.resolve("test.litematic"));
-                    var external = Placements.manage(session, "load", List.of("test.litematic","1","84","1")).toString();
+                    var lib = new Library();
+                    var folder = lib.folder(lib.root,"Farms");
+                    lib.move(library.resolve("test.litematic"),folder,"Test Farm");
+                    var file = folder.resolve("Test Farm.litematic");
+                    try {
+                        lib.folder(lib.root,"../outside");
+                        throw new AssertionError("Traversal");
+                    } catch (java.io.IOException expected) {}
+                    try {
+                        lib.move(file,folder,"Test Farm");
+                        throw new AssertionError("Overwrite");
+                    } catch (java.io.IOException expected) {}
+                    try (var thumbnail = new Thumbnail().render(file)) {
+                        if (java.util.Arrays.stream(thumbnail.getPixels()).filter(pixel -> pixel != 0).count()<50)
+                            throw new AssertionError("Empty thumbnail");
+                    }
+                    request(mc,"load","Farms/Test Farm.litematic","1","84","1");
+                    var other = Placements.loaded().stream().filter(p -> !session.placements.shown.containsKey(p.getHashId())).findFirst().orElseThrow();
+                    var external = other.getHashId().toString();
                     if (!Workspace.JSON.toJson(Placements.manage(session, "schematics", List.of())).contains(external)
                             || Placements.list().size()!=3) throw new AssertionError("Missing external placement");
-                    Placements.manage(session, "move", List.of(external,"2","1","0"));
-                    Placements.manage(session, "hide", List.of(external));
-                    Placements.manage(session, "show", List.of(external));
-                    Placements.manage(session, "unload", List.of(external));
-                    Placements.manage(session, "unload", List.of(second.toString()));
+                    session.command(new Session.Request("unload",null,System.currentTimeMillis(),List.of(external)));
+                    var canceled = session.pending;
+                    if (canceled == null || Placements.list().size()!=3) throw new AssertionError("Unapproved unload");
+                    click(mc,"Cancel");
+                    session.command(new Session.Request("unload",null,System.currentTimeMillis(),List.of(external)));
+                    session.decide(canceled,true);
+                    if (session.pending == null || Placements.list().size()!=3) throw new AssertionError("Stale confirmation");
+                    Placements.manage(session,"move",List.of(external,"2","1","0"));
+                    click(mc,"Confirm");
+                    if (Placements.list().size()!=3) throw new AssertionError("Changed target");
+                    session.command(new Session.Request("unload",null,System.currentTimeMillis()-600000,List.of(external)));
+                    click(mc,"Confirm");
+                    if (Placements.list().size()!=3) throw new AssertionError("Expired confirmation");
+                    request(mc,"hide",external);
+                    if (other.isEnabled()) throw new AssertionError("Still enabled");
+                    request(mc,"show",external);
+                    if (!other.isEnabled()) throw new AssertionError("Still disabled");
+                    click(mc,"");
+                    click(mc,"Bypass permissions: Off");
+                    click(mc,"Done");
+                    session.command(new Session.Request("unload",null,System.currentTimeMillis(),List.of(external)));
+                    if (session.pending!=null || Placements.list().size()!=2) throw new AssertionError("Bypass");
+                    click(mc,"");
+                    click(mc,"Bypass permissions: On");
+                    click(mc,"Done");
+                    click(mc,"Archive");
+                    if (Placements.list().size()!=2 || !session.chat.archived()) throw new AssertionError("Archive unloaded placements");
+                    var owner = session;
+                    session = owner.book.active;
+                    request(mc,"unload",second.toString());
+                    click(mc,"Archived");
+                    click(mc,owner.chat.title());
+                    click(mc,"Unarchive");
+                    session = owner;
                     if (Placements.list().size()!=1 || !session.placements.shown.containsKey(id)) throw new AssertionError("Wrong placement removed");
-                    Placements.manage(session, "show", List.of(second.toString()));
+                    request(mc,"show",second.toString());
                     if (Placements.list().size()!=2) throw new AssertionError("Show failed");
                     System.out.println("PROBE concurrent chats, archive, Nether, three placements PASS");
-                    click(mc,"Copy");
-                    click(mc,"Confirm");
+                    click(mc,"Schematics");
+                    click(mc,"Loaded");
+                    confirmed = ticks;
+                    stage = 40;
+                } else if (stage == 40 && ticks - (int)confirmed > 24) {
+                    net.minecraft.client.Screenshot.grab(mc,false);
+                    stage = 41;
+                } else if (stage == 41) {
+                    click(mc,"All");
+                    click(mc,"New Folder");
+                    text(mc,"Sorters");
+                    click(mc,"Save");
+                    text(mc,"Test Farm");
+                    tile(mc);
+                    click(mc,"Rename");
+                    text(mc,"Splitter");
+                    click(mc,"Save");
+                    text(mc,"Splitter");
+                    tile(mc);
+                    click(mc,"Move");
+                    text(mc,"Sorters");
+                    tile(mc);
+                    click(mc,"Move Here");
+                    var lib = new Library();
+                    if (!Files.exists(lib.root.resolve("Sorters/Splitter.litematic"))) throw new AssertionError("UI move failed");
+                    tile(mc);
+                    click(mc,"Load Schematic");
+                    if (Placements.loaded().size()!=3) throw new AssertionError("UI load failed");
+                    click(mc,"Loaded");
+                    text(mc,"Splitter");
+                    tile(mc);
+                    click(mc,"Unload");
+                    if (Placements.loaded().size()!=2) throw new AssertionError("UI unload failed");
+                    click(mc,"Done");
+                    click(mc,"Rename");
+                    text(mc,"Manual title");
+                    click(mc,"Save");
+                    if (!session.chat.title().equals("Manual title")) throw new AssertionError("Rename failed");
+                    System.out.println("PROBE folder, search, rename, move, load, unload PASS");
+                    session.command(new Session.Request("snapshot"));
                     stage = 17;
                 } else if (stage == 17 && !session.capturing) {
                     if (!session.status.equals("World copy ready")) throw new AssertionError(session.status);
@@ -257,40 +387,44 @@ public final class Smoke implements ClientModInitializer {
                         session.creative.edit(session, new Session.Request("place"), false);
                         throw new AssertionError("Unapproved edit");
                     } catch (IllegalStateException expected) {}
-                    click(mc, "Creative");
-                    click(mc, "Allow real blocks for the next request");
-                    if (!session.allowBuild) throw new AssertionError("Build off");
                     Files.writeString(original.resolve("creative"),"ok");
                     session.send("Place");
                     stage = 18;
-                } else if (stage == 18 && !session.busy) {
+                } else if (stage == 18 && session.pending != null) {
+                    if (!session.pending.question().equals("Load schematic?")) throw new AssertionError(session.pending);
+                    click(mc,"Confirm");
+                    stage = 42;
+                } else if (stage == 42 && session.pending != null) {
+                    if (!session.pending.question().equals("Place blocks?") || session.creative.editing) throw new AssertionError(session.pending);
+                    ((ChatPanel)mc.gui.screen()).tick();
+                    stage = 44;
+                } else if (stage == 44) {
+                    net.minecraft.client.Screenshot.grab(mc,false);
+                    stage = 45;
+                } else if (stage == 45) {
+                    click(mc,"Confirm");
+                    stage = 43;
+                } else if (stage == 43 && !session.busy) {
                     checkReply("placed");
                     if (!session.creative.canUndo(Area.dimension(mc))) throw new AssertionError("Undo unavailable");
-                    click(mc, "Creative");
+                    if (session.placements.shown.size()!=3) throw new AssertionError("Build unloaded a placement");
                     click(mc,"Undo");
                     stage = 19;
                 } else if (stage == 19 && !session.creative.editing) {
                     if (!session.status.startsWith("Removed")) throw new AssertionError(session.status);
                     if (session.book.chats.size()!=3 || !session.marks().contains("roof")) throw new AssertionError("Lost history");
-                    session.suspend();
-                    var saved = new Chats(mc);
-                    if (saved.chats.size()!=3 || saved.chats.getFirst().tool()!=Agent.Provider.CODEX ||
-                        !saved.settings.choice(Agent.Provider.CLAUDE).effort().equals("medium"))
-                        throw new AssertionError("Chat settings missing");
-                    reloaded = saved;
-                    stage = 32;
-                } else if (stage == 32 && reloaded.active.ready) {
-                    if (!reloaded.active.marks().containsAll(List.of("roof","base"))) throw new AssertionError("Missing saved points");
-                    reloaded.active.placements.restore(reloaded.active);
-                    if (reloaded.active.placements.shown.size()!=2) throw new AssertionError("Placements missing on reopen");
-                    reloaded.sessions.values().forEach(Session::close);
-                    System.out.println("PROBE creative placement, undo, saved guides and plans PASS");
+                    if (!session.chat.title().equals("Manual title")) throw new AssertionError("Lost manual title");
+                    request(mc,"hide",session.placements.latest().placement.getHashId().toString());
+                    request(mc,"load","Sorters/Splitter.litematic","2","88","3","90");
+                    click(mc,"Archive");
+                    System.out.println("PROBE creative placement and undo PASS");
                     if (System.getenv("MCAI_LIVE") != null) {
                         click(mc, "New Chat");
                         session = first.book.active;
                         stage = 20;
                     } else done(mc);
                 } else if (stage == 20 && session.ready) {
+                    session.book.settings.bypass = true;
                     session.choose(Agent.Provider.AGY);
                     session.configure(new Models.Choice("gemini-4-neon","high"));
                     startTime = System.nanoTime();

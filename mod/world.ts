@@ -11,7 +11,8 @@ schematics lists all Litematica placements by ID and this chat's saved plans. li
 load FILE X Y Z [ROTATION] loads a library placement at its origin.
 preview [X Y Z [ROTATION]] adds out/build.litematic at its minimum corner or fits it near the original target.
 move ID DX DY DZ | rotate ID DEGREES | hide ID | show ID | unload ID
-place commits the latest visible preview from this chat to empty space in private Creative with Build enabled.
+place requests the latest enabled preview from this chat in empty space in private Creative.
+Placement changes wait for in-chat permission unless bypass is enabled.
 Use absolute XYZ, dimension IDs and clockwise multiples of 90 degrees. Results are JSON.
 In TypeScript import {game} from "./world" and await game("block", x, y, z).`;
 
@@ -22,7 +23,8 @@ export async function game(action: string, ...args: (string | number)[]) {
   const response = "responses/" + id + ".json";
   writeFileSync(request + ".tmp", JSON.stringify({ action, args: args.map(String), id, time: Date.now() }));
   renameSync(request + ".tmp", request + ".json");
-  const end = Date.now() + 60000;
+  const permission = ["preview", "load", "show", "hide", "move", "rotate", "unload", "place"].includes(action);
+  const end = Date.now() + (permission ? 600000 : 60000);
   while (!existsSync(response)) {
     if (Date.now() > end) {
       if (existsSync(request + ".json")) unlinkSync(request + ".json");

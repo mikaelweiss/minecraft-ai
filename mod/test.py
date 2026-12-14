@@ -76,7 +76,7 @@ test -s context.json
 if [ -f creative ]; then
     ./mcai game preview 0 100 0 0
     ./mcai game place
-    echo "placed" > "$2"
+    printf 'placed\nChat title: Another Title\n' > "$2"
     exit
 fi
 ./mcai game mark base
@@ -86,7 +86,7 @@ test -s area.nbt
 ./mcai build "$MCAI_FIXTURE" --out out
 touch waiting
 while [ ! -f release ]; do sleep 0.2; done
-echo "fixture ready" > "$2"
+printf 'fixture ready\nChat title: Item Sorter\n' > "$2"
 """)
     exe.chmod(0o755)
 env = dict(os.environ, HOME=str(game), MCAI_TEST_HOME=str(game),
@@ -130,4 +130,7 @@ assert len(json.loads((workspace / "heights.json").read_text())["surfaceY"]) == 
 print("Query times in ms", json.loads((workspace / "timings.json").read_text()))
 for args in [["place", "--build", "area.nbt"], ["--world", (workspace / "snapshot.txt").read_text()]]:
     subprocess.run([workspace / "mcai", "experiment", trial, *args], cwd=workspace, env=env, check=True)
+if "--neon" not in sys.argv:
+    subprocess.run(cmd, env=dict(env, HOME=str(launcher_home), MCAI_REOPEN="1"), cwd=game, timeout=160, check=True)
+    assert (game / "reopened").read_text() == "pass"
 print("Minecraft AI checks passed")

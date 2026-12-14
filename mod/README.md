@@ -10,7 +10,7 @@ Choose **Tool**, **Model** and **Effort**. The first message locks the tool for 
 
 **Enter** sends. **Shift+Enter** adds a line. Paste paragraphs directly into the message box. Scroll over the conversation, drag its scrollbar or use Page Up and Page Down. The input and chat list scroll separately.
 
-Use **New Chat** to run another request in parallel. Each chat has its own files, draft, coordinates and Stop button. Select a chat in the sidebar to switch. **Archive** hides a finished chat and its previews. Select it under **Archived** to restore it.
+Use **New Chat** to run another request in parallel. Each chat has its own files, draft, coordinates and Stop button. Select a chat in the sidebar to switch. Use **Rename** to keep your own title. **Archive** leaves placements alone. Open a conversation under **Archived** to read it or select **Unarchive** to continue.
 
 Press Esc to keep playing. Work continues when you switch chats or dimensions. Disconnecting stops running processes. Reopen the world to resume saved conversations and see saved holograms when their chunks load.
 
@@ -18,21 +18,22 @@ Press Esc to keep playing. Work continues when you switch chats or dimensions. D
 
 - Aim at a block and ask for a build. Each request records your position, dimension and target. The AI can search loaded chunks and inspect terrain or individual blocks as needed.
 - Ask the AI to remember a named point and guide you there. **Guide** selects a destination. The overlay shows XYZ and the remaining offset in the matching dimension. Use separate points for each side of a portal and for the Nether roof.
-- A generated schematic appears in its request dimension. Ask to list, move, rotate, hide, restore or unload specific Litematica placements, including ones loaded outside the chat. **Schematics** shows this chat’s saved builds. Unloading a placement leaves its file intact.
-- In private single-player Creative, select **Creative** and allow block placement for one request. Ask the AI to place the build. It can place the latest visible chat schematic into air. **Creative** also offers **Undo** for edits in this chat and dimension during this connection. Undo checks block types and refuses filled containers. It cannot reverse fluid spread or other secondary effects. Direct placement uses block states only. Entities and block entity data require separate handling.
+- Open **Schematics** in the sidebar to browse Litematica files and generated builds. Use **New Folder** and **Move** to organize files. **Loaded** lists placements in the current dimension. Select one to move, rotate, disable or unload it. Unloading preserves the file.
+- AI requests to load, unload, enable, disable, move or rotate a placement or place blocks wait for **Confirm** in the requesting chat. An exclamation point marks a waiting chat. **Cancel** declines that action. The gear beside **New Chat** opens **Settings**. **Bypass permissions** skips these prompts across chats and worlds in this instance. It defaults to off. Minecraft game rules and Litematica locks still apply.
+- In private single-player Creative, ask the AI to place its latest enabled build into air. **Undo** applies to edits in this chat and dimension during this connection. Undo checks block types and refuses filled containers. It cannot reverse fluid spread or other secondary effects. Direct placement uses block states only. Entities and block entity data require separate handling.
 - Survival and remote servers use holograms. A remote server controls which blocks and entities the client receives. The inventory query requires single-player.
 
 Codex lists models from its local cache. Claude Code uses model aliases. Antigravity queries its CLI for available models and defaults to Gemini 4 Neon High. Select **CLI Default** to let the tool choose.
 
 ## Optional world copy
 
-In single-player, request a full world copy in chat or click **Copy**, then **Confirm**. Minecraft saves the world and the mod copies the save into the workspace. Allow enough free space for the snapshot and a temporary working copy. Saving and copying can briefly freeze play. Each snapshot stays on disk until you remove it. Copy again to refresh the snapshot after changing the world.
+In single-player, request a full world copy in chat or run `./mcai game snapshot` in the chat workspace. Minecraft saves the world and the mod copies the save into the workspace. Allow enough free space for the snapshot and a temporary working copy. Saving and copying can briefly freeze play. Each snapshot stays on disk until you remove it. Copy again to refresh the snapshot after changing the world.
 
 Ask the agent to use the world copy for an experiment. The simulator loads a fresh duplicate at the original coordinates and dimension using the vanilla 26.3 server. It force-loads the selected chunks. Players, client mods and modded server behavior are absent. Player-dependent farms can behave differently. A region-only experiment uses a flat test world and omits surrounding terrain, scheduled ticks and biome context. Multiplayer captures are limited to what the client can see.
 
 ## From a terminal
 
-**Folder** opens the active chat’s workspace. The instance's `minecraft-ai/current.txt` also contains its path. Open your coding agent there, or run these commands there while Minecraft is unpaused. Keep that chat selected for terminal requests.
+The instance’s `minecraft-ai/current.txt` contains the active chat’s workspace path. Open your coding agent there, or run these commands there while Minecraft is unpaused. Keep that chat selected for terminal requests.
 
 ```sh
 ./mcai game help

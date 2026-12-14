@@ -111,7 +111,7 @@ final class Preview {
         }
         var fit = fit(level, target, size, blocks, plan);
         int occupied = conflicts(level, blocks, fit.origin, fit.turn, 1);
-        hide();
+        if (placement != null) throw new IOException("Placement already loaded");
         dimensions = size;
         material = blocks;
         schematic = next;

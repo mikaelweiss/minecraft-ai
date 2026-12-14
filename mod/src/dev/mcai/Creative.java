@@ -16,17 +16,15 @@ final class Creative {
         var mc = s.mc;
         var server = mc.getSingleplayerServer();
         String here = Area.dimension(mc);
-        if (editing || server == null || !mc.player.isCreative() || (undo ? !canUndo(here) : !s.allowBuild || !s.talking()))
-            throw new IllegalStateException("Enable Build for this request in single-player Creative.");
+        if (editing || server == null || !mc.player.isCreative() || (undo ? !canUndo(here) : !s.talking()))
+            throw new IllegalStateException("A running request in private Creative is required.");
         var preview = s.placements.latest();
-        if (!undo && preview == null) throw new IllegalStateException("Show a preview first");
+        if (!undo && (preview == null || !preview.placement.isEnabled() || !Placements.loaded().contains(preview.placement))) throw new IllegalStateException("Show a preview first");
         var edits = history.computeIfAbsent(here, ignored -> new ArrayDeque<>());
         var states = undo ? edits.getFirst() : preview.blocks();
-        var placementId = undo ? null : preview.placement.getHashId();
         var key = mc.level.dimension();
         var id = mc.player.getUUID();
         editing = true;
-        if (!undo) s.allowBuild = false;
         server.execute(() -> {
             var level = server.getLevel(key);
             var player = server.getPlayerList().getPlayer(id);
@@ -58,7 +56,6 @@ final class Creative {
                     if (undo) edits.removeFirst();
                     else edits.addFirst(states);
                     s.status = (undo ? "Removed " : "Placed ") + states.size() + " blocks";
-                    if (!undo) s.hide(placementId);
                     Workspace.reply(s.dir, req.id(), true, s.status);
                 });
             } catch (Exception e) {

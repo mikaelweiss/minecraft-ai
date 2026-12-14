@@ -38,7 +38,7 @@ final class Picker extends Screen {
             var option = options.get(page * rows + i);
             button(x + 8, y + 22 + i * 20, w - 16, option.label(), () -> {
                 option.select().run();
-                onClose();
+                if (minecraft.gui.screen() == this) onClose();
             });
         }
         int bottom = y + h - 25;

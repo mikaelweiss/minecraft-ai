@@ -7,12 +7,19 @@ import java.util.*;
 import net.minecraft.client.Minecraft;
 
 final class Chats {
-    record Chat(UUID id, Provider tool, String title, boolean archived) {
+    record Chat(UUID id, Provider tool, String title, boolean archived, boolean named, boolean retained) {
+        Chat(UUID id, Provider tool, String title, boolean archived) {
+            this(id, tool, title, archived, false, true);
+        }
+        Chat title(String name, boolean manual) {
+            return new Chat(id, tool, name, archived, manual, retained);
+        }
         Path dir() { return Workspace.ROOT.resolve(id.toString()); }
     }
 
     static final class Settings {
         Provider tool;
+        boolean bypass;
         Map<Provider, Models.Choice> choices = new EnumMap<>(Provider.class);
         Settings() { choices.put(Provider.AGY, new Models.Choice("gemini-4-neon", "high")); }
         Models.Choice choice(Provider provider) { return choices.getOrDefault(provider, Models.Choice.DEFAULT); }
@@ -44,7 +51,7 @@ final class Chats {
             var dimensions = new LinkedHashSet<>(List.of(Area.dimension(mc), "minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"));
             for (var dimension : dimensions) importDimension(Workspace.world(mc, dimension));
         }
-        for (var chat : chats) if (!chat.archived() && Files.isDirectory(chat.dir().resolve("placements")))
+        for (var chat : chats) if ((!chat.archived() || chat.retained()) && Files.isDirectory(chat.dir().resolve("placements")))
             session(chat);
         var current = chats.stream().filter(c -> !c.archived()).findFirst();
         if (current.isPresent()) select(current.get());
@@ -77,7 +84,7 @@ final class Chats {
         return Arrays.asList(Workspace.JSON.fromJson(Files.readString(path), Agent.Message[].class));
     }
 
-    private Session session(Chat chat) {
+    Session session(Chat chat) {
         return sessions.computeIfAbsent(chat.id(), id -> new Session(this, chat));
     }
 
@@ -102,16 +109,21 @@ final class Chats {
         }
     }
 
+    void rename(Session s, String name, boolean manual) throws IOException {
+        if (name.isBlank() || !manual && s.chat.named()) return;
+        var renamed = s.chat.title(name.strip(), manual);
+        update(renamed);
+        s.chat = renamed;
+    }
+
     void archive(Chat chat) {
         var s = sessions.get(chat.id());
-        if (s != null && s.busy) return;
-        var updated = new Chat(chat.id(), chat.tool(), chat.title(), !chat.archived());
+        if (s != null && (s.busy || s.pending != null || s.creative.editing)) return;
+        var updated = new Chat(chat.id(), chat.tool(), chat.title(), !chat.archived(), chat.named(), true);
         try {
+            if (s != null && chat.archived() && !chat.retained()) s.placements.persist();
             update(updated);
-            if (s != null) {
-                s.chat = updated;
-                if (updated.archived()) s.suspend();
-            }
+            if (s != null) s.chat = updated;
             if (!updated.archived()) select(updated);
             else if (active == s) chats.stream().filter(c -> !c.archived()).findFirst().ifPresentOrElse(this::select, this::create);
         } catch (IOException e) { active.status = e.getMessage(); }

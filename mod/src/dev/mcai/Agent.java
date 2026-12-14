@@ -42,10 +42,13 @@ final class Agent {
             out/placement.json optionally specifies {"x":0,"y":64,"z":0,"rotation":0} for its absolute
             minimum corner after clockwise rotation (0/90/180/270). Otherwise the preview fits automatically.
             Use ./mcai game preview [X Y Z ROTATION] to show requested builds in the request dimension.
-            Successful builds in out/ also preview automatically. Run ./mcai game schematics for placement IDs.
+            Successful builds in out/ also request a preview automatically. Run ./mcai game schematics for placement IDs.
             Use move ID DX DY DZ, rotate ID DEGREES, hide ID, show ID, unload ID. Keep unrelated placements.
             Use library and load for saved schematics. conversation.json has earlier messages in this chat.
-            Only use ./mcai game place if allowBuild is true and the player asks to place real blocks.
+            Only use ./mcai game place if canBuild is true and the player asks to place real blocks.
+            Placement commands can wait for in-chat permission. Respect cancellation. Never change settings.
+            End your response with a separate line "Chat title: " followed by a short descriptive title
+            for the main project across this conversation. Keep it under 50 characters.
             Preserve build files for revisions. Verify tool results before reporting success.
             """);
         text.append("Current capture: ").append(context).append("\nConversation:\n");
