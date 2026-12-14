@@ -21,6 +21,23 @@ public final class Smoke implements ClientModInitializer {
     Session session;
     Path original;
     Session first;
+    String originalHash;
+    String initialPlacements;
+
+    void checkRevision() throws Exception {
+        var library = new Library();
+        var path = library.root.resolve("Minecraft AI/Compact Item Filter.litematic");
+        if (session.pending!=null || Placements.loaded().size()!=4 || session.placements.plans.size()!=3 ||
+                library.list(library.root,true).stream().filter(Library::schematic).count()!=2)
+            throw new AssertionError("Unexpected update count " + session.status);
+        for (var view : session.placements.shown.values()) {
+            var p = view.placement;
+            if (!p.getName().equals("Compact Item Filter") || !p.getSchematic().getMetadata().getName().equals("Compact Item Filter")
+                    || Files.mismatch(path,p.getSchematic().getFile())!=-1 || view.blocks().size()!=85
+                    || !view.blocks().get(p.getOrigin()).is(Blocks.EMERALD_BLOCK))
+                throw new AssertionError("Wrong updated material or identity " + p.getName());
+        }
+    }
     BlockPos origin;
     long startTime, tickStart, longestTick, maxServerTick, peakHeap, fakeStart;
     int lowestFps = Integer.MAX_VALUE;
@@ -184,6 +201,7 @@ public final class Smoke implements ClientModInitializer {
                         throw new AssertionError("Restart placements: " + Placements.list());
                     if (Placements.loaded().stream().noneMatch(p -> p.getOrigin().equals(new BlockPos(2,88,3))
                             && p.getRotation().ordinal()==1)) throw new AssertionError("Lost library placement");
+                    checkRevision();
                     click(mc,"Unarchive");
                     if (Placements.loaded().size()!=4) throw new AssertionError("Duplicate placement");
                     Files.writeString(mc.gameDirectory.toPath().resolve("reopened"), "pass");
@@ -305,7 +323,9 @@ public final class Smoke implements ClientModInitializer {
                     if (!library.toAbsolutePath().normalize().startsWith(mc.gameDirectory.toPath().toAbsolutePath().normalize()))
                         throw new AssertionError("Library outside test");
                     Files.createDirectories(library);
-                    Files.copy(original.resolve("out/build.litematic"), library.resolve("test.litematic"));
+                    var otherBuild = net.minecraft.nbt.NbtIo.readCompressed(original.resolve("out/build.litematic"),net.minecraft.nbt.NbtAccounter.uncompressedQuota());
+                    otherBuild.getCompoundOrEmpty("Metadata").putString("Name","Unrelated");
+                    net.minecraft.nbt.NbtIo.writeCompressed(otherBuild,library.resolve("test.litematic"));
                     var lib = new Library();
                     var folder = lib.folder(lib.root,"Farms");
                     lib.move(library.resolve("test.litematic"),folder,"Test Farm");
@@ -501,8 +521,63 @@ public final class Smoke implements ClientModInitializer {
                     if (!session.chat.title().equals("Manual title")) throw new AssertionError("Lost manual title");
                     request(mc,"hide",session.placements.latest().placement.getHashId().toString());
                     request(mc,"load","Sorters/Splitter.litematic","2","88","3","90");
-                    click(mc,"Archive");
                     System.out.println("PROBE creative placement and undo PASS");
+                    var target = session.placements.latest().placement;
+                    var ref = target.getHashId().toString();
+                    var path = new Library().root.resolve("Minecraft AI/Compact Item Filter.litematic");
+                    originalHash = Library.hash(path);
+                    var req = new Session.Request("update",null,System.currentTimeMillis(),List.of(ref));
+                    session.command(req);
+                    if (session.pending==null) throw new AssertionError("No update card: "+session.status);
+                    click(mc,"Cancel");
+                    if (!Library.hash(path).equals(originalHash)) throw new AssertionError("Canceled update");
+                    session.command(req);
+                    Placements.manage(session,"rotate",List.of(ref,"90"));
+                    click(mc,"Confirm");
+                    if (!session.status.contains("changed") || !Library.hash(path).equals(originalHash)) throw new AssertionError("Stale request");
+                    Placements.manage(session,"rotate",List.of(ref,"-90"));
+                    var source = original.resolve("out/build.litematic");
+                    byte[] valid = Files.readAllBytes(source);
+                    session.command(req);
+                    Files.writeString(source,"invalid draft");
+                    click(mc,"Confirm");
+                    if (!session.status.contains("changed") || !Library.hash(path).equals(originalHash))
+                        throw new AssertionError("Draft changed after permission");
+                    request(mc,"update",ref);
+                    if (!Library.hash(path).equals(originalHash) || Placements.loaded().size()!=4)
+                        throw new AssertionError("Damaged placement on invalid draft");
+                    Files.write(source,valid);
+                    target.toggleLocked();
+                    session.command(req);
+                    if (session.pending!=null || !session.status.contains("locked")) throw new AssertionError("Updated locked placement");
+                    target.toggleLocked();
+                    Files.writeString(original.resolve("revise"),ref);
+                    initialPlacements = Workspace.JSON.toJson(Placements.list());
+                    session.send("Update the schematic");
+                    stage = 48;
+                } else if (stage == 48 && session.pending!=null) {
+                    var permission = session.pending;
+                    if (!permission.question().equals("Update schematic?") || permission.update().placements().size()!=3)
+                        throw new AssertionError("Wrong permission "+permission.question());
+                    var path = new Library().root.resolve("Minecraft AI/Compact Item Filter.litematic");
+                    if (!Library.hash(path).equals(originalHash)) throw new AssertionError("Update before consent");
+                    click(mc,"Confirm");
+                    stage = 49;
+                } else if (stage == 48 && !session.busy) {
+                    throw new AssertionError(session.history.getLast().text());
+                } else if (stage == 49 && !session.busy) {
+                    checkReply("Revised in place");
+                    if (!initialPlacements.equals(Workspace.JSON.toJson(Placements.list()))) throw new AssertionError("Placement settings changed");
+                    checkRevision();
+                    var nativeFile = new Library().root.resolve("Sorters/Splitter.litematic");
+                    var nativeHash = Library.hash(nativeFile);
+                    if (nativeHash.equals(Library.hash(new Library().root.resolve("Minecraft AI/Compact Item Filter.litematic"))))
+                        throw new AssertionError("Updated unrelated file");
+                    request(mc,"update","Sorters/Splitter.litematic");
+                    if (Library.hash(nativeFile).equals(nativeHash) || !initialPlacements.equals(Workspace.JSON.toJson(Placements.list())))
+                        throw new AssertionError("Native update failed: "+session.status);
+                    System.out.println("PROBE single approval, update, cancel, lock, stale draft and native placement PASS");
+                    click(mc,"Archive");
                     if (System.getenv("MCAI_LIVE") != null) {
                         click(mc, "New Chat");
                         session = first.book.active;

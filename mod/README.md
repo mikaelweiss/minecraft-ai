@@ -21,7 +21,7 @@ Press Esc to keep playing. Minecraft chat shows up to 240 characters of a backgr
 - Open **Schematics** in the sidebar. Click a folder or **Open** to browse it. Search includes subfolders. Click the path to go back. The icon beside **Done** switches between previews and columns.
 - Drag files or folders onto a folder, a parent column or the path above the grid. Right-click for **Rename** and **Move**. Unload linked Litematica files before moving them or their folders.
 - **Loaded** lists placements in the current dimension. Select one to move, rotate, disable or unload it. **Unload** preserves the file. If a file has multiple placements, choose one by its coordinates and ID.
-- AI requests to load, unload, enable, disable, move or rotate a placement or place blocks wait for **Confirm** in the requesting chat. An exclamation point marks a waiting chat. **Cancel** declines that action. The gear beside **New Chat** opens **Settings**. **Bypass permissions** skips these prompts across chats and worlds in this instance. It defaults to off. Minecraft game rules and Litematica locks still apply.
+- AI requests to update a schematic, load, unload, enable, disable, move or rotate a placement or place blocks wait for **Confirm** in the requesting chat. An exclamation point marks a waiting chat. **Cancel** declines that action. The gear beside **New Chat** opens **Settings**. **Bypass permissions** skips these prompts across chats and worlds in this instance. It defaults to off. Minecraft game rules and Litematica locks still apply.
 - In private single-player Creative, ask the AI to place its latest enabled build into air. **Undo** applies to edits in this chat and dimension during this connection. Undo checks block types and refuses filled containers. It cannot reverse fluid spread or other secondary effects. Direct placement uses block states only. Entities and block entity data require separate handling.
 - Survival and remote servers use holograms. A remote server controls which blocks and entities the client receives. The inventory query requires single-player.
 
@@ -49,7 +49,9 @@ The instance’s `minecraft-ai/current.txt` contains the active chat’s workspa
 ./mcai game schematics
 ```
 
-The build command writes a draft in `out/`. Save it with a descriptive name before requesting a preview. The mod writes the schematic to `schematics/Minecraft AI/`. If a name is taken anywhere in the library, retry the save with another name.
+To revise a schematic, build the draft in `out/` and run `./mcai game update ID` with the placement ID from `./mcai game schematics`. You can also pass a library path. One confirmation replaces the file and refreshes linked placements in place. A locked placement or unsaved Litematica edits block the update.
+
+For a separate schematic, build a draft in `out/`. Save it with a descriptive name before requesting a preview. The mod writes the schematic to `schematics/Minecraft AI/`. If a name is taken anywhere in the library, retry the save with another name.
 
 For programmable queries, import `{ game }` from `"./world"` in a workspace TypeScript file and call `await game("find", "sugar_cane")`. Use `bun` to run the file. The first page includes the total count. Pass an offset to read more matches. Only an explicit capture writes `area.nbt` and `capture.json`. Capture and region queries accept up to 262,144 block positions per request. The generated preview fitter accepts a single zero-based region of that volume. Loaded chunk search works across the client’s loaded chunks.
 

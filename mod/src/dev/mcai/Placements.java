@@ -25,12 +25,17 @@ final class Placements {
 
     void load(boolean dormant) throws IOException {
         var path = root.resolve("plans.json");
-        if (Files.exists(path)) for (var plan : Workspace.JSON.fromJson(Files.readString(path), Plan[].class))
-            plans.put(plan.id, dormant ? plan.update(plan.pose, true) : plan);
+        if (!Files.exists(path)) return;
+        boolean missing = false;
+        for (var plan : Workspace.JSON.fromJson(Files.readString(path), Plan[].class)) {
+            if (plan.hidden && Files.notExists(file(plan.id))) missing = true;
+            else plans.put(plan.id, dormant ? plan.update(plan.pose, true) : plan);
+        }
+        if (missing) persist();
     }
 
     void persist() throws IOException {
-        if (!plans.isEmpty()) Workspace.write(root.resolve("plans.json"), Workspace.JSON.toJson(plans.values()));
+        if (Files.isDirectory(root)) Workspace.write(root.resolve("plans.json"), Workspace.JSON.toJson(plans.values()));
     }
 
     private void save(Plan plan) throws IOException {
@@ -48,7 +53,7 @@ final class Placements {
         var result = new ArrayList<Object>();
         for (var p : loaded()) result.add(Map.of("id", p.getHashId(), "name", p.getName(), "origin", Area.xyz(p.getOrigin()),
             "rotation", p.getRotation().ordinal()*90, "mirror", p.getMirror().toString(), "locked", p.isLocked(),
-            "enabled", p.isEnabled(), "regions", p.getSchematic().getSubRegionCount()));
+            "enabled", p.isEnabled(), "update", "./mcai game update " + p.getHashId(), "regions", p.getSchematic().getSubRegionCount()));
         return result;
     }
 

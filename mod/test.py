@@ -73,6 +73,14 @@ test "$1 $2 $3 $4" = "exec --model test-model -c"
 test "$5" = 'model_reasoning_effort="high"'
 while [ "$1" != --output-last-message ]; do shift; done
 test -s context.json
+if [ -f revise ]; then
+    ./mcai build "$MCAI_REVISION" --out out
+    ./mcai game update "$(cat revise)"
+    if ./mcai game preview >/dev/null 2>&1; then exit 53; fi
+    if ./mcai game save "Accidental Copy" >/dev/null 2>&1; then exit 54; fi
+    printf 'Revised in place' > "$2"
+    exit
+fi
 if [ -f creative ]; then
     ./mcai game preview 0 100 0 0
     ./mcai game place
@@ -97,6 +105,7 @@ printf 'fixture ready\nChat title: Item Sorter\n' > "$2"
 env = dict(os.environ, HOME=str(game), MCAI_TEST_HOME=str(game),
            PATH=str(fake) + ":" + ":".join(p for p in os.environ["PATH"].split(":") if not p.startswith(str(Path.home()))),
            MCAI_QUERIES=str(mod / "test/queries.ts"),
+           MCAI_REVISION=str(mod / "test/Revision.ts"),
            MCAI_FIXTURE=str(root / "builds/item_splitter.ts"), MCAI_MINECRAFT_VERSION="26.3",
            MCAI_RUN_DIR=str(game / "runs"))
 env.pop("CODEX_HOME", None)

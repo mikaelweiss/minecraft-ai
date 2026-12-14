@@ -95,25 +95,38 @@ final class Preview {
         return best;
     }
 
+    void refresh() throws IOException {
+        read(schematic);
+    }
+
+    static void validate(LitematicaSchematic schematic) throws IOException {
+        if (schematic == null || schematic.getSubRegionCount() != 1) throw new IOException("Expected a single-region mcai schematic.");
+        String region = schematic.getAreaPositions().keySet().iterator().next();
+        var container = schematic.getSubRegionContainer(region);
+        if (container == null) throw new IOException("Missing schematic blocks");
+        var size = container.getSize();
+        if (!BlockPos.ZERO.equals(schematic.getSubRegionPosition(region)) || (long)size.getX() * size.getY() * size.getZ() > 262144)
+            throw new IOException("Preview needs a zero-based schematic up to 262,144 blocks.");
+    }
+
+    private void read(LitematicaSchematic schematic) throws IOException {
+        validate(schematic);
+        var container = schematic.getSubRegionContainer(schematic.getAreaPositions().keySet().iterator().next());
+        dimensions = BlockPos.ZERO.offset(container.getSize());
+        material = new ArrayList<>();
+        for (var p : BlockPos.betweenClosed(BlockPos.ZERO, dimensions.offset(-1, -1, -1))) {
+            var state = container.get(p.getX(), p.getY(), p.getZ());
+            if (!state.isAir()) material.add(new Block(p.immutable(),state));
+        }
+    }
+
     String show(Level level, Path file, BlockPos target, Pose plan, java.util.UUID id, String name) throws IOException {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("No schematic yet. Ask for a build.");
         var next = LitematicaSchematic.createFromFile(file.getParent(), file.getFileName().toString());
-        if (next == null || next.getSubRegionCount() != 1) throw new IOException("Expected a single-region mcai schematic.");
-        String region = next.getAreaPositions().keySet().iterator().next();
-        var container = next.getSubRegionContainer(region);
-        var size = BlockPos.ZERO.offset(container.getSize());
-        if (!BlockPos.ZERO.equals(next.getSubRegionPosition(region)) || (long)size.getX() * size.getY() * size.getZ() > 262144)
-            throw new IOException("Preview needs a zero-based schematic up to 262,144 blocks.");
-        var blocks = new ArrayList<Block>();
-        for (var p : BlockPos.betweenClosed(BlockPos.ZERO, size.offset(-1, -1, -1))) {
-            var state = container.get(p.getX(), p.getY(), p.getZ());
-            if (!state.isAir()) blocks.add(new Block(p.immutable(), state));
-        }
-        var fit = fit(level, target, size, blocks, plan);
-        int occupied = conflicts(level, blocks, fit.origin, fit.turn, 1);
         if (placement != null) throw new IOException("Placement already loaded");
-        dimensions = size;
-        material = blocks;
+        read(next);
+        var fit = fit(level, target, dimensions, material, plan);
+        int occupied = conflicts(level, material, fit.origin, fit.turn, 1);
         schematic = next;
         SchematicHolder.getInstance().addSchematic(next, true);
         placement = SchematicPlacement.createFor(next, fit.origin, name, true, true, id);

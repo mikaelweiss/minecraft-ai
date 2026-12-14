@@ -187,6 +187,11 @@ final class LibraryScreen extends Screen {
         } catch (Exception ex) { status = ex.getMessage(); }
     }
 
+    void updated() {
+        previews.close(minecraft);
+        refresh();
+    }
+
     @Override public void tick() {
         if (contents != null && ++ticks%10==0 && contents.updateLoaded()) refresh();
     }

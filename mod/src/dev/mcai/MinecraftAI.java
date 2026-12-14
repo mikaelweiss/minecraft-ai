@@ -91,6 +91,7 @@ final class Session {
     private BlockPos target;
     private String jobDimension;
     private boolean published;
+    private Library.Saved updated;
     private boolean handled;
     WorldQuery.Search search;
     record Point(String dimension, int[] pos) {}
@@ -228,6 +229,7 @@ final class Session {
         jobDimension = Area.dimension(mc);
         handled = false;
         published = false;
+        updated = null;
         var selected = tool;
         var choice = book.settings.choice(tool);
         history.add(new Agent.Message("You", question));
@@ -333,12 +335,12 @@ final class Session {
     BlockPos anchor() { return pendingAnchor; }
 
     private void request(Request req, String dimension, BlockPos anchor) throws IOException {
-        if (req.action.equals("preview")) handled = true;
+        if (req.action.equals("preview") || req.action.equals("update")) handled = true;
         if (pending != null) throw new IOException("Another action is awaiting confirmation");
         pendingAnchor = anchor;
         var permission = Permission.prepare(this, req, dimension);
         if (book.settings.bypass) {
-            execute(req, dimension);
+            perform(permission);
             return;
         }
         pending = permission;
@@ -356,8 +358,19 @@ final class Session {
             if (closed || chat.archived() || System.currentTimeMillis() >= permission.expires()
                     || !permission.equals(Permission.prepare(this, req, permission.dimension())))
                 throw new IOException("Request expired or placement changed");
-            execute(req, permission.dimension());
+            perform(permission);
         } catch (Exception ex) { error(req, ex); }
+    }
+
+    private void perform(Permission permission) throws IOException {
+        if (permission.update()==null) {
+            execute(permission.request(),permission.dimension());
+            return;
+        }
+        permission.update().apply(this);
+        updated = new Library.Saved(permission.name(),permission.update().draft());
+        status = "Updated " + permission.name();
+        reply(permission.request(),status + ". The file and linked placements are up to date.");
     }
 
     private void deny(String message) {
@@ -387,6 +400,10 @@ final class Session {
         try {
             if (chat.archived() || closed) throw new IOException("Chat is closed");
             String dimension = talking() && req.id != null ? jobDimension : Area.dimension(mc);
+            if (talking() && updated!=null && (req.action.equals("preview") || req.action.equals("save"))
+                    && updated.digest().equals(Library.hash(dir.resolve("out/build.litematic")))) {
+                throw new IOException("Already updated " + updated.name() + ". No new file or placement needed.");
+            }
             if (Permission.ACTIONS.contains(req.action))
                 request(req, dimension, talking() ? target : Area.focus(mc));
             else execute(req, dimension);

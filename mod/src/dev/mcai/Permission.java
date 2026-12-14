@@ -7,14 +7,19 @@ import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import net.minecraft.core.BlockPos;
 
 record Permission(Session.Request request, String dimension, String question, String name, String details,
-                  SchematicPlacement placement, String fingerprint, long expires) {
-    static final Set<String> ACTIONS = Set.of("preview","load","move","rotate","hide","show","unload","place");
+                  SchematicPlacement placement, String fingerprint, long expires, SchematicUpdate update) {
+    static final Set<String> ACTIONS = Set.of("update","preview","load","move","rotate","hide","show","unload","place");
 
     static Permission prepare(Session s, Session.Request req, String dimension) throws IOException {
         var args = req.args();
         String action = req.action();
         String here = Area.dimension(s.mc);
         if (!action.equals("preview") && !dimension.equals(here)) throw new IOException("Switch back to " + dimension);
+        if (action.equals("update")) {
+            var update = SchematicUpdate.prepare(s,args);
+            return new Permission(req,dimension,"Update schematic?",update.name(),update.details(),
+                update.target(),update.before(),req.time()+590000,update);
+        }
         String question = switch (action) {
             case "preview", "load" -> "Load schematic?";
             case "place" -> "Place blocks?";
@@ -76,7 +81,7 @@ record Permission(Session.Request request, String dimension, String question, St
 
     private static Permission create(Session.Request req, String dimension, String question, String name,
                                      String details, SchematicPlacement p, String fingerprint) {
-        return new Permission(req, dimension, question, name, details, p, fingerprint, req.time() + 590000);
+        return new Permission(req, dimension, question, name, details, p, fingerprint, req.time() + 590000, null);
     }
 
     String location() {

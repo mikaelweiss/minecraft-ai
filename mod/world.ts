@@ -9,7 +9,9 @@ snapshot [RADIUS | X Y Z X2 Y2 Z2] saves a full single-player copy. Only on expl
 mark NAME [X Y Z [DIMENSION]] saves a point. guide NAME displays it. guide without a name clears guidance.
 schematics lists all Litematica placements by ID and this chat's saved plans. library lists files.
 load FILE X Y Z [ROTATION] loads a library placement at its origin.
-save "Descriptive name" saves out/build.litematic to the library before preview. Choose another name if taken.
+update ID_OR_FILE revises a schematic in place from out/build.litematic. Use a placement ID or relative library path.
+For edits, build the draft and call update directly. It saves and refreshes linked placements with one approval.
+save "Descriptive name" creates a separate schematic. Only use save and preview for new builds or additional copies.
 preview [X Y Z [ROTATION]] adds out/build.litematic at its minimum corner or fits it near the original target.
 move ID DX DY DZ | rotate ID DEGREES | hide ID | show ID | unload ID
 place requests the latest enabled preview from this chat in empty space in private Creative.
@@ -24,7 +26,7 @@ export async function game(action: string, ...args: (string | number)[]) {
   const response = "responses/" + id + ".json";
   writeFileSync(request + ".tmp", JSON.stringify({ action, args: args.map(String), id, time: Date.now() }));
   renameSync(request + ".tmp", request + ".json");
-  const permission = ["preview", "load", "show", "hide", "move", "rotate", "unload", "place"].includes(action);
+  const permission = ["update", "preview", "load", "show", "hide", "move", "rotate", "unload", "place"].includes(action);
   const end = Date.now() + (permission ? 600000 : 60000);
   while (!existsSync(response)) {
     if (Date.now() > end) {

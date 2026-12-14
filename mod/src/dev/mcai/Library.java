@@ -102,7 +102,7 @@ final class Library {
         String file = name+EXT;
         for (var p : list(root,true)) {
             if (key(p.getFileName().toString()).equals(key(file)))
-                throw new IOException("A schematic named \""+name+"\" already exists at "+root.relativize(p)+". Choose a different name.");
+                throw new IOException("A schematic named \""+name+"\" already exists at "+root.relativize(p)+". Choose a different name for a new schematic. For an edit use ./mcai game update with its placement ID or library path.");
         }
         var source = workspace.resolve("out/build.litematic");
         if (!schematic(source)) throw new IOException("Build out/build.litematic first");
