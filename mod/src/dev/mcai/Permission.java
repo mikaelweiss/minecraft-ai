@@ -28,11 +28,11 @@ record Permission(Session.Request request, String dimension, String question, St
         String name, details, fingerprint;
         SchematicPlacement p = null;
         if (action.equals("preview")) {
-            var file = s.dir.resolve("out/build.litematic");
-            name = s.chat.title();
+            var saved = Library.saved(s.dir);
+            name = saved.name();
             var pose = Placements.pose(s.dir, args);
             details = pose == null ? "Near " + s.anchor().toShortString() : pose.pos().toShortString() + " · " + pose.rotation() + "°";
-            fingerprint = Library.hash(file);
+            fingerprint = saved.digest();
         } else if (action.equals("load")) {
             Path file = Placements.libraryFile(args.getFirst());
             name = file.getFileName().toString();

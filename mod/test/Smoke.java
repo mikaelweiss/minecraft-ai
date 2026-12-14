@@ -101,11 +101,36 @@ public final class Smoke implements ClientModInitializer {
         input.setValue(value);
     }
 
-    void tile(Minecraft mc) {
+    net.minecraft.client.input.MouseButtonEvent mouse(int x,int y,int button) {
+        return new net.minecraft.client.input.MouseButtonEvent(x,y,new net.minecraft.client.input.MouseButtonInfo(button,0));
+    }
+
+    void tap(Minecraft mc,int x,int y,int button) {
         var screen = mc.gui.screen();
-        var event = new net.minecraft.client.input.MouseButtonEvent((screen.width-Math.min(screen.width-12,660))/2+30,
-            (screen.height-Math.min(screen.height-12,420))/2+58,new net.minecraft.client.input.MouseButtonInfo(0,0));
-        if (!screen.mouseClicked(event,false)) throw new AssertionError("Missing library tile");
+        var event = mouse(x,y,button);
+        if (!screen.mouseClicked(event,false)) throw new AssertionError("Click missed at " + x + "," + y);
+        if (mc.gui.screen()==screen) screen.mouseReleased(event);
+    }
+
+    void tile(Minecraft mc) {
+        var s = mc.gui.screen();
+        tap(mc,(s.width-Math.min(s.width-12,700))/2+24,(s.height-Math.min(s.height-12,440))/2+72,InputConstants.MOUSE_BUTTON_LEFT);
+    }
+
+    void drag(Minecraft mc,int x,int y,int toX,int toY) {
+        var screen = mc.gui.screen();
+        if (!screen.mouseClicked(mouse(x,y,InputConstants.MOUSE_BUTTON_LEFT),false) || !screen.mouseDragged(mouse(toX,toY,InputConstants.MOUSE_BUTTON_LEFT),toX-x,toY-y)
+            || !screen.mouseReleased(mouse(toX,toY,InputConstants.MOUSE_BUTTON_LEFT))) throw new AssertionError("Drag failed from "+x+", "+y+" to "+toX+", "+toY);
+    }
+
+    List<Button> buttons(Minecraft mc,String label) {
+        return mc.gui.screen().children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+            .filter(b -> b.getMessage().getString().equals(label)).toList();
+    }
+
+    void tapAction(Minecraft mc,String label) {
+        var b = buttons(mc,label).getFirst();
+        tap(mc,b.getX()+4,b.getY()+4,InputConstants.MOUSE_BUTTON_LEFT);
     }
 
     void request(Minecraft mc, String action, String... args) {
@@ -151,7 +176,7 @@ public final class Smoke implements ClientModInitializer {
                         stage = 32;
                     } else stage = 1;
                 } else if (stage == 32 && session.ready && ticks % 50 == 0) {
-                    if (!session.chat.archived() || session.book.settings.bypass ||
+                    if (!session.chat.archived() || session.book.settings.bypass || !session.book.settings.libraryColumns ||
                         !session.book.settings.choice(Agent.Provider.CLAUDE).effort().equals("medium") ||
                         !session.marks().containsAll(List.of("roof","base"))) throw new AssertionError("Missing archive settings");
                     if (session.placements.shown.size()!=3 || Placements.loaded().size()!=4 ||
@@ -263,6 +288,10 @@ public final class Smoke implements ClientModInitializer {
                     if (session.tool != Agent.Provider.CODEX) throw new AssertionError("Unlocked saved tool");
                     mc.gui.setScreen(new ChatPanel(session));
                     var old = session.placements.latest();
+                    if (!old.placement.getName().equals("Compact Item Filter") ||
+                        !old.placement.getSchematic().getMetadata().getName().equals("Compact Item Filter"))
+                        throw new AssertionError("Name lost");
+                    if (!Session.notice("x".repeat(300)).equals("x".repeat(239)+"…")) throw new AssertionError("Notice length");
                     var id = old.placement.getHashId();
                     var start = old.placement.getOrigin();
                     request(mc,"preview","15","64","0","90");
@@ -345,6 +374,13 @@ public final class Smoke implements ClientModInitializer {
                     stage = 41;
                 } else if (stage == 41) {
                     click(mc,"All");
+                    if (!buttons(mc,"Load").isEmpty() || buttons(mc,"Open").size()!=2) throw new AssertionError("Nested entries at root");
+                    tapAction(mc,"Open");
+                    if (buttons(mc,"Load").size()!=1) throw new AssertionError("Open button");
+                    click(mc,"All");
+                    tile(mc);
+                    if (buttons(mc,"Load").size()!=1) throw new AssertionError("Folder click");
+                    click(mc,"All");
                     click(mc,"New Folder");
                     text(mc,"Sorters");
                     click(mc,"Save");
@@ -361,14 +397,63 @@ public final class Smoke implements ClientModInitializer {
                     click(mc,"Move Here");
                     var lib = new Library();
                     if (!Files.exists(lib.root.resolve("Sorters/Splitter.litematic"))) throw new AssertionError("UI move failed");
+                    tapAction(mc,"Load");
+                    if (Placements.loaded().size()!=3) throw new AssertionError("UI load failed");
+                    try {
+                        lib.move(lib.root.resolve("Sorters"),lib.root,"Moved");
+                        throw new AssertionError("Moved loaded folder");
+                    } catch (java.io.IOException expected) {
+                        if (!expected.getMessage().contains("Unload")) throw expected;
+                    }
                     tile(mc);
                     click(mc,"Load Schematic");
-                    if (Placements.loaded().size()!=3) throw new AssertionError("UI load failed");
+                    if (Placements.loaded().size()!=4) throw new AssertionError("Second placement");
+                    tapAction(mc,"Unload");
+                    if (!(mc.gui.screen() instanceof Picker)) throw new AssertionError("Missing placement picker");
+                    var choice = mc.gui.screen().children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+                        .filter(b -> b.getMessage().getString().contains(" · ")).findFirst().orElseThrow();
+                    choice.onPress(null);
+                    if (Placements.loaded().size()!=3) throw new AssertionError("Wrong number of unloads");
                     click(mc,"Loaded");
                     text(mc,"Splitter");
                     tile(mc);
                     click(mc,"Unload");
                     if (Placements.loaded().size()!=2) throw new AssertionError("UI unload failed");
+                    click(mc,"All");
+                    var view = mc.gui.screen();
+                    int w = Math.min(700,view.width-12), h = Math.min(440,view.height-12);
+                    int left = (view.width-w)/2, top = (view.height-h)/2;
+                    int cell = (w-16)/Math.max(2,(w-16)/96);
+                    drag(mc,left+20+2*cell,top+70,left+20,top+70);
+                    Path nested = lib.root.resolve("Farms/Sorters");
+                    if (!Files.exists(nested.resolve("Splitter.litematic"))) throw new AssertionError("Grid folder drop");
+                    tapAction(mc,"Open");
+                    tap(mc,left+24,top+72,InputConstants.MOUSE_BUTTON_RIGHT);
+                    click(mc,"Rename");
+                    text(mc,"Storage");
+                    click(mc,"Save");
+                    if (!Files.exists(lib.root.resolve("Farms/Storage"))) throw new AssertionError("Rename folder");
+                    tap(mc,left+w-76,top+10,InputConstants.MOUSE_BUTTON_LEFT);
+                    int col = (w-16)/Math.max(2,(w-16)/120);
+                    tap(mc,left+col+25,top+75,InputConstants.MOUSE_BUTTON_LEFT);
+                    confirmed = ticks;
+                    stage = 46;
+                } else if (stage == 46 && ticks-(int)confirmed>5) {
+                    net.minecraft.client.Screenshot.grab(mc,false);
+                    stage = 47;
+                } else if (stage == 47) {
+                    var lib = new Library();
+                    var view = mc.gui.screen();
+                    int w = Math.min(700,view.width-12), h = Math.min(440,view.height-12);
+                    int left = (view.width-w)/2, top = (view.height-h)/2;
+                    int col = (w-16)/Math.max(2,(w-16)/120);
+                    drag(mc,left+2*col+20,top+75,left+col+20,top+55);
+                    if (!Files.exists(lib.root.resolve("Farms/Splitter.litematic"))) throw new AssertionError("Column parent drop");
+                    drag(mc,left+col+20,top+95,left+col+20,top+75);
+                    if (!Files.exists(lib.root.resolve("Farms/Storage/Splitter.litematic"))) throw new AssertionError("Column folder drop");
+                    drag(mc,left+col+20,top+75,left+22,top+55);
+                    if (!Files.exists(lib.root.resolve("Storage/Splitter.litematic"))) throw new AssertionError("Column root drop");
+                    lib.move(lib.root.resolve("Storage"),lib.root,"Sorters");
                     click(mc,"Done");
                     click(mc,"Rename");
                     text(mc,"Manual title");

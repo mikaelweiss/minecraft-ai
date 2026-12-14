@@ -9,6 +9,7 @@ snapshot [RADIUS | X Y Z X2 Y2 Z2] saves a full single-player copy. Only on expl
 mark NAME [X Y Z [DIMENSION]] saves a point. guide NAME displays it. guide without a name clears guidance.
 schematics lists all Litematica placements by ID and this chat's saved plans. library lists files.
 load FILE X Y Z [ROTATION] loads a library placement at its origin.
+save "Descriptive name" saves out/build.litematic to the library before preview. Choose another name if taken.
 preview [X Y Z [ROTATION]] adds out/build.litematic at its minimum corner or fits it near the original target.
 move ID DX DY DZ | rotate ID DEGREES | hide ID | show ID | unload ID
 place requests the latest enabled preview from this chat in empty space in private Creative.

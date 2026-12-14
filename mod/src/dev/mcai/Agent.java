@@ -41,8 +41,11 @@ final class Agent {
             For a schematic use ./mcai build build.ts --out out to produce out/build.litematic.
             out/placement.json optionally specifies {"x":0,"y":64,"z":0,"rotation":0} for its absolute
             minimum corner after clockwise rotation (0/90/180/270). Otherwise the preview fits automatically.
+            Before previewing or finishing, save each finished schematic with ./mcai game save "Descriptive name".
+            Name the structure and its distinguishing feature. Omit the chat title, folder and extension.
+            If the name is taken, choose a different descriptive name and retry the save.
             Use ./mcai game preview [X Y Z ROTATION] to show requested builds in the request dimension.
-            Successful builds in out/ also request a preview automatically. Run ./mcai game schematics for placement IDs.
+            Saved builds also request a preview automatically. Run ./mcai game schematics for placement IDs.
             Use move ID DX DY DZ, rotate ID DEGREES, hide ID, show ID, unload ID. Keep unrelated placements.
             Use library and load for saved schematics. conversation.json has earlier messages in this chat.
             Only use ./mcai game place if canBuild is true and the player asks to place real blocks.

@@ -279,7 +279,7 @@ final class ChatPanel extends Screen {
     }
 
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && maxScroll() > 0 && event.x() >= x+w-18 && event.x() < x+w-6
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && maxScroll() > 0 && event.x() >= x+w-18 && event.x() < x+w-6
                 && event.y() >= y+67 && event.y() < y+67+viewHeight()) {
             dragOffset = event.y() - thumbTop();
             if (dragOffset < 0 || dragOffset > thumbHeight()) dragOffset = thumbHeight()/2.0;

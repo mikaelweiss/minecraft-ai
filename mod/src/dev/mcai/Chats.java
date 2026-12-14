@@ -20,6 +20,7 @@ final class Chats {
     static final class Settings {
         Provider tool;
         boolean bypass;
+        boolean libraryColumns;
         Map<Provider, Models.Choice> choices = new EnumMap<>(Provider.class);
         Settings() { choices.put(Provider.AGY, new Models.Choice("gemini-4-neon", "high")); }
         Models.Choice choice(Provider provider) { return choices.getOrDefault(provider, Models.Choice.DEFAULT); }

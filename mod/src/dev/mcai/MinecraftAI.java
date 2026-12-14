@@ -21,9 +21,13 @@ public final class MinecraftAI implements ClientModInitializer {
     private Chats book;
     private int ticks;
     private boolean failed;
+    private static KeyMapping chat;
+
+    static String chatKey() { return "[" + chat.getTranslatedKeyMessage().getString() + "]"; }
 
     @Override public void onInitializeClient() {
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mcai.chat", InputConstants.KEY_Y, KeyMapping.Category.MISC));
+        chat = open;
         ClientPlayConnectionEvents.JOIN.register((listener, sender, mc) -> {
             if (open.isUnbound()) return;
             mc.gui.hud.getChat().addClientSystemMessage(Component.empty()
@@ -86,7 +90,7 @@ final class Session {
     private Agent job;
     private BlockPos target;
     private String jobDimension;
-    private long buildTime;
+    private boolean published;
     private boolean handled;
     WorldQuery.Search search;
     record Point(String dimension, int[] pos) {}
@@ -197,11 +201,6 @@ final class Session {
         deny("World changed");
     }
 
-    private long built() {
-        try { return Files.getLastModifiedTime(dir.resolve("out/build.litematic")).to(java.util.concurrent.TimeUnit.NANOSECONDS); }
-        catch (IOException ex) { return 0; }
-    }
-
     private Map<String,Object> context() throws IOException {
         var info = new LinkedHashMap<String,Object>();
         info.put("dimension", Area.dimension(mc));
@@ -228,7 +227,7 @@ final class Session {
         target = Area.focus(mc);
         jobDimension = Area.dimension(mc);
         handled = false;
-        buildTime = built();
+        published = false;
         var selected = tool;
         var choice = book.settings.choice(tool);
         history.add(new Agent.Message("You", question));
@@ -269,21 +268,20 @@ final class Session {
         boolean failed = author.equals("Error");
         status = failed ? "Request failed" : "Reply ready";
         history.add(new Agent.Message(author, text));
-        if (!failed && built() != 0 && built() != buildTime) {
-            var title = chat.title();
-            Thread.startVirtualThread(() -> {
-                try { Library.publish(dir.resolve("out/build.litematic"),title); }
-                catch (IOException ex) { mc.execute(() -> status = "Cannot save to library: " + ex.getMessage()); }
-            });
-        }
-        if (!failed && !handled && built() != 0 && built() != buildTime) {
+        if (!failed && published && !handled) {
             try { request(new Request("preview"), jobDimension, target); }
             catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
         }
         save();
-        unread = book.active != this || !(mc.gui.screen() instanceof ChatPanel);
+        unread = !(mc.gui.screen() instanceof ChatPanel panel && panel.session == this);
         if (unread && mc.player != null)
-            mc.player.sendSystemMessage(Component.literal("Minecraft AI · " + chat.title() + " · " + status));
+            mc.player.sendSystemMessage(Component.literal("Minecraft AI: " + notice(text)));
+    }
+
+    static String notice(String message) {
+        String compact = message.strip().replaceAll("\\s+"," ");
+        return compact.codePointCount(0,compact.length())<=240 ? compact
+            : compact.substring(0,compact.offsetByCodePoints(0,239))+"…";
     }
 
     boolean talking() { return job != null; }
@@ -321,7 +319,7 @@ final class Session {
     }
 
     private String show(String dimension, BlockPos anchor, Preview.Pose pose) throws IOException {
-        var id = placements.submit(dir, chat.title(), dimension, anchor, pose);
+        var id = placements.submit(dir, Library.saved(dir).name(), dimension, anchor, pose);
         handled = true;
         String result = mc.level != null && dimension.equals(Area.dimension(mc)) ? placements.restore(this) : null;
         return (result == null ? "Preview queued for " + dimension + " at " + anchor.toShortString() : result) + " · " + id;
@@ -344,8 +342,9 @@ final class Session {
             return;
         }
         pending = permission;
-        if (book.active != this || !(mc.gui.screen() instanceof ChatPanel))
-            mc.player.sendSystemMessage(Component.literal("Minecraft AI · " + chat.title() + " · " + pending.question()));
+        if (!(mc.gui.screen() instanceof ChatPanel panel && panel.session == this))
+            mc.player.sendSystemMessage(Component.literal("Minecraft AI: " + pending.question() + " " +
+                pending.name() + " · " + pending.location() + " · " + MinecraftAI.chatKey()));
     }
 
     void decide(Permission permission, boolean approved) {
@@ -416,6 +415,13 @@ final class Session {
                     }
                     Workspace.write(dir.resolve("guide.json"), Workspace.JSON.toJson(guide));
                     reply(req, guide);
+                }
+                case "save" -> {
+                    if (args.size()!=1) throw new IOException("Use ./mcai game save \"Descriptive name\"");
+                    var file = new Library().save(dir,args.getFirst());
+                    published = true;
+                    handled = false;
+                    reply(req,file.toString());
                 }
                 case "preview" -> {
                     status = show(dimension, anchor(), Placements.pose(dir,args));

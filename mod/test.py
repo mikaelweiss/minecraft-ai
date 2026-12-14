@@ -84,6 +84,11 @@ fi
 bun "$MCAI_QUERIES"
 test -s area.nbt
 ./mcai build "$MCAI_FIXTURE" --out out
+if ./mcai game save >/dev/null 2>&1; then exit 50; fi
+if ./mcai game preview >/dev/null 2>&1; then exit 51; fi
+./mcai game save "Compact Item Filter"
+if ./mcai game save "compact ITEM filter" >conflict.txt 2>&1; then exit 52; fi
+grep -q "Choose a different name" conflict.txt
 touch waiting
 while [ ! -f release ]; do sleep 0.2; done
 printf 'fixture ready\nChat title: Item Sorter\n' > "$2"
@@ -122,6 +127,8 @@ subprocess.run(cmd, env=dict(env, HOME=str(launcher_home)), cwd=game, timeout=38
 assert (game / "success").read_text() == "pass"
 chat = (game / "logs/latest.log").read_text().splitlines()
 assert sum(line.endswith("[CHAT] Minecraft AI: Press [Y]") for line in chat) == 1
+assert any("[CHAT] Minecraft AI: fixture ready" in line for line in chat)
+assert any("[CHAT] Minecraft AI: Load schematic? Compact Item Filter" in line for line in chat)
 workspace = next((game / "minecraft-ai").glob("*/snapshot.txt")).parent
 assert json.loads((workspace / "search.json").read_text())["total"] >= 168
 assert json.loads((workspace / "block.json").read_text())["id"] == "minecraft:stone_bricks"

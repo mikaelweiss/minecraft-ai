@@ -5,11 +5,13 @@ import fi.dy.masa.litematica.data.SchematicHolder;
 import java.io.IOException;
 import java.nio.file.*;
 import java.security.*;
+import java.text.Normalizer;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import java.util.*;
 
 final class Library {
     static final String EXT = ".litematic";
-    private final Map<String,Path> byHash = new HashMap<>();
     final Path root;
 
     Library() throws IOException {
@@ -54,60 +56,86 @@ final class Library {
         return Files.createDirectory(destination(dir, name));
     }
 
-    void move(Path file, Path dir, String name) throws IOException {
-        if (!schematic(file) || !file.toRealPath().startsWith(root)) throw new IOException("Choose a library schematic");
+    boolean canDrop(Path source, Path folder) {
+        return folder != null && source.startsWith(root) && !source.equals(root) && folder.startsWith(root)
+            && !folder.startsWith(source) && !source.getParent().equals(folder)
+            && !Files.exists(folder.resolve(source.getFileName()), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    Path move(Path file, Path dir, String name) throws IOException {
+        boolean folder = Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS);
+        if ((!folder && !schematic(file)) || !file.toRealPath().startsWith(root) || Files.isSameFile(file,root))
+            throw new IOException("Choose a library file or folder");
+        Path dest = destination(dir,folder || name.endsWith(EXT) ? name : name + EXT);
+        if (dest.startsWith(file.toRealPath())) throw new IOException("Choose a folder outside this one");
         for (var schematic : SchematicHolder.getInstance().getAllSchematics()) {
             var source = schematic.getFile();
-            if (source != null && Files.exists(source) && Files.isSameFile(source,file))
-                throw new IOException("Unload this schematic in Litematica before moving or renaming it");
+            if (source != null && Files.exists(source) && (folder ? source.toRealPath().startsWith(file.toRealPath())
+                    : Files.isSameFile(source,file)))
+                throw new IOException("Unload " + source.getFileName() + " before moving or renaming");
         }
-        Files.move(file, destination(dir, name.endsWith(EXT) ? name : name + EXT));
+        return Files.move(file,dest);
     }
 
-    static synchronized void publish(Path file, String name) throws IOException {
-        var library = new Library();
-        library.index();
-        library.save(file, name);
+    record Saved(String name, String digest) {}
+
+    static Saved saved(Path workspace) throws IOException {
+        var path = workspace.resolve("out/saved.json");
+        if (Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS)) {
+            var saved = Workspace.JSON.fromJson(Files.readString(path),Saved.class);
+            if (saved!=null && hash(workspace.resolve("out/build.litematic")).equals(saved.digest)) return saved;
+        }
+        throw new IOException("Save this build first with ./mcai game save \"Descriptive name\"");
     }
 
-    private void index() throws IOException {
-        for (Path p : list(root,true)) if (schematic(p)) byHash.put(hash(p),p);
+    private static String key(String name) {
+        return Normalizer.normalize(name,Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
     }
 
-    private void save(Path source, String title) throws IOException {
-        String digest = hash(source);
-        if (byHash.containsKey(digest)) return;
-        String name = title.replaceAll("[^\\p{L}\\p{N} _-]+"," ").strip();
-        if (name.isEmpty()) name = "Build";
+    Path save(Path workspace,String requested) throws IOException {
+        String name = requested.strip().replaceAll("(?i)\\.litematic$","").strip();
+        if (name.isBlank() || name.matches("(?i)(build|main|schematic|untitled|mcai_build|new chat)([ _-]*\\d*)")
+                || name.matches("(?i)minecraft ai\\b.*") || name.codePoints().noneMatch(Character::isLetterOrDigit))
+            throw new IOException("Give the schematic a descriptive name without a Minecraft AI prefix");
+        if (name.startsWith(".") || name.contains("/") || name.contains("\\") || name.contains(":")
+                || name.codePoints().anyMatch(Character::isISOControl)) throw new IOException("Invalid schematic name");
+        String file = name+EXT;
+        for (var p : list(root,true)) {
+            if (key(p.getFileName().toString()).equals(key(file)))
+                throw new IOException("A schematic named \""+name+"\" already exists at "+root.relativize(p)+". Choose a different name.");
+        }
+        var source = workspace.resolve("out/build.litematic");
+        if (!schematic(source)) throw new IOException("Build out/build.litematic first");
+        var data = NbtIo.readCompressed(source,NbtAccounter.uncompressedQuota());
+        var metadata = data.getCompound("Metadata").orElseThrow(() -> new IOException("Missing schematic metadata"));
+        metadata.putString("Name",name);
         var dir = root.resolve("Minecraft AI");
         if (!Files.exists(dir)) folder(root,"Minecraft AI");
-        String base = name.substring(0,Math.min(55,name.length()));
-        String filename = base + EXT;
-        if (Files.exists(dir.resolve(filename))) filename = base + " " + digest.substring(0,8) + EXT;
-        var dest = destination(dir,filename);
-        Files.copy(source,dest);
-        byHash.put(digest,dest);
+        var dest = destination(dir,file);
+        var temp = Files.createTempFile(source.getParent(),".named-",".tmp");
+        try {
+            NbtIo.writeCompressed(data,temp);
+            var receipt = new Saved(name,hash(temp));
+            Files.copy(temp,dest);
+            Files.move(temp,source,StandardCopyOption.REPLACE_EXISTING);
+            Workspace.write(workspace.resolve("out/saved.json"),Workspace.JSON.toJson(receipt));
+            return root.relativize(dest);
+        } finally { Files.deleteIfExists(temp); }
     }
 
-    static synchronized void importBuilds(List<Chats.Chat> chats) throws IOException {
-        new Library().collect(chats);
-    }
-
-    private void collect(List<Chats.Chat> chats) throws IOException {
-        index();
-        var titles = new HashMap<Path,String>();
-        for (var chat : chats) titles.put(chat.dir(),chat.title());
-        try (var dirs = Files.list(Workspace.ROOT)) {
-            for (Path dir : dirs.filter(p -> p.getFileName().toString().matches("[a-f0-9-]{36}")
-                    && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
-                var title = titles.getOrDefault(dir,"Build");
-                try (var files = Files.walk(dir,4)) {
-                    for (var p : files.filter(Library::schematic).filter(path -> {
-                        String parent = path.getParent().getFileName().toString();
-                        return parent.equals("placements") || parent.equals("out");
-                    }).toList()) save(p,title);
-                }
-            }
+    Map<Path,Path> copies(List<Path> sources) throws IOException {
+        var matches = new HashMap<Path,Path>();
+        if (sources.isEmpty()) return matches;
+        var index = new HashMap<String,Path>();
+        var ambiguous = new HashSet<String>();
+        for (var path : list(root,true)) if (schematic(path)) {
+            var digest = hash(path);
+            if (index.put(digest,path)!=null) ambiguous.add(digest);
         }
+        for (var source : sources) if (schematic(source)) {
+            var digest = hash(source);
+            if (!ambiguous.contains(digest) && index.containsKey(digest)) matches.put(source,index.get(digest));
+        }
+        return matches;
     }
 }
