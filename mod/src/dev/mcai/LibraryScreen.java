@@ -10,11 +10,10 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
-final class LibraryScreen extends Screen {
+final class LibraryScreen extends McaiScreen {
     private record Box(int x, int y, int w, int h) {
         boolean contains(double mx,double my) { return mx>=x && mx<x+w && my>=y && my<y+h; }
         void fill(GuiGraphicsExtractor g,int color) { g.fill(x,y,x+w,y+h,color); }
@@ -41,7 +40,7 @@ final class LibraryScreen extends Screen {
     private double downX, downY;
 
     LibraryScreen(ChatPanel parent) {
-        super(Component.literal("Schematics"));
+        super(Component.literal("Schematics"), false);
         this.parent = parent;
         columnView = parent.session.book.settings.libraryColumns;
     }
@@ -443,7 +442,6 @@ final class LibraryScreen extends Screen {
         else minecraft.gui.setScreen(parent);
     }
     @Override public boolean isPauseScreen() { return false; }
-    @Override public void extractBackground(GuiGraphicsExtractor g,int mx,int my,float delta) {}
 
     private void drawItem(GuiGraphicsExtractor g,Item item,int mx,int my,Path target) {
         var b = item.box;
@@ -473,7 +471,7 @@ final class LibraryScreen extends Screen {
             g.setTooltipForNextFrame(font,Component.literal(e.name()+" · "+item.detail+(e.folder() ? " · Right-click for options" : "")),mx,my);
     }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta) {
+    @Override void draw(GuiGraphicsExtractor g, int mx, int my) {
         g.fill(x,y,x+w,y+h,0xf509101a);
         Path target = null;
         if (pressed!=null && isDragging()) {
@@ -507,7 +505,7 @@ final class LibraryScreen extends Screen {
         String message = status.isBlank() ? footer : status;
         g.text(font,fit(message,w-122),x+9,y+h-18,status.isBlank() ? 0xffa6bbd2 : 0xffffc080);
         if (my>=y+h-25 && !status.isBlank()) g.setTooltipForNextFrame(font,Component.literal(status),mx,my);
-        super.extractRenderState(g,mx,my,delta);
+        drawWidgets(g, mx, my);
         if (toggle!=null) {
             int a = toggle.getX()+4, b = toggle.getY()+4;
             if (columnView) {

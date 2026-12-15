@@ -7,7 +7,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 
-final class TextPrompt extends Screen {
+final class TextPrompt extends McaiScreen {
     interface Save { void accept(String value) throws Exception; }
     private final Screen parent;
     private final String initial;
@@ -16,7 +16,7 @@ final class TextPrompt extends Screen {
     private String error = "";
 
     TextPrompt(Screen parent, String title, String initial, Save save) {
-        super(Component.literal(title));
+        super(Component.literal(title), true);
         this.parent = parent;
         this.initial = initial;
         this.save = save;
@@ -47,8 +47,8 @@ final class TextPrompt extends Screen {
 
     @Override public void onClose() { minecraft.gui.setScreen(parent); }
     @Override public boolean isPauseScreen() { return false; }
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
-        super.extractRenderState(g,mx,my,delta);
+    @Override void draw(GuiGraphicsExtractor g, int mx, int my) {
+        drawWidgets(g, mx, my);
         g.text(font,title.getString(),width/2-130,height/2-36,0xff91ffda);
         g.text(font,font.plainSubstrByWidth(error,260),width/2-130,height/2+5,0xffff9999);
     }

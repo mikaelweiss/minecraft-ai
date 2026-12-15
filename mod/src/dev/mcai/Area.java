@@ -5,6 +5,9 @@ import java.nio.file.*;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+//? if >=26.4 {
+import net.minecraft.core.Vec3i;
+//?}
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.MinecraftServer;
@@ -66,20 +69,41 @@ record Area(BlockPos min, BlockPos size, BlockPos target, BlockPos player, Strin
     }
 
     String context(boolean local, String snapshot) {
-        return Workspace.JSON.toJson(new Context("26.3", dimension, xyz(min), xyz(size), xyz(target),
+        return Workspace.JSON.toJson(new Context(Workspace.minecraft(), dimension, xyz(min), xyz(size), xyz(target),
             xyz(player), facing, radius, local, System.currentTimeMillis(), snapshot));
     }
 
     void capture(Level level, Path dir) throws IOException {
         var end = min.offset(size).offset(-1, -1, -1);
         if (!level.hasChunksAt(min, end)) throw new IOException("Move closer so the entire area is loaded.");
-        var template = new StructureTemplate();
+        //? if >=26.4 {
+        var template = fillFromClient(level);
+        //?} else {
+        /*var template = new StructureTemplate();
         template.fillFromWorld(level, min, size, true, List.of());
+        *///?}
         var tag = template.save(new CompoundTag());
         Path file = dir.resolve("area.tmp");
         NbtIo.writeCompressed(tag, file);
         Files.move(file, dir.resolve("area.nbt"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
+
+    //? if >=26.4 {
+    // 26.4 only exposes createFromWorld, which needs a ServerLevel. Captures read the client level so they work on remote servers.
+    private StructureTemplate fillFromClient(Level level) throws IOException {
+        try {
+            var constructor = StructureTemplate.class.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            var template = constructor.newInstance();
+            var fill = StructureTemplate.class.getDeclaredMethod("fillFromWorld", Level.class, BlockPos.class, Vec3i.class, boolean.class, List.class);
+            fill.setAccessible(true);
+            fill.invoke(template, level, min, size, true, List.of());
+            return template;
+        } catch (ReflectiveOperationException e) {
+            throw new IOException("Minecraft could not capture the area.", e);
+        }
+    }
+    //?}
 
     String snapshot(MinecraftServer server, Path workspace) throws IOException {
         Path world = server.getWorldPath(LevelResource.ROOT).toRealPath();

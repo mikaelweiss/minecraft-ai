@@ -13,7 +13,6 @@ if (args[0] === "game") {
     process.exitCode = 1;
   }
 } else {
-  process.env.MCAI_MINECRAFT_VERSION = "26.3";
   process.env.MCAI_AUTO_UPDATE = "0";
   process.env.MCAI_RUN_DIR = join(cwd, ".trials");
   process.env.MCAI_CACHE_DIR = join(import.meta.dir, "../../cache");

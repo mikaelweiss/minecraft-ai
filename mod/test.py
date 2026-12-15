@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,12 +8,19 @@ import sys
 import tempfile
 import zipfile
 
+from chisel import chisel
+
 root = Path(__file__).resolve().parents[1]
 mod = root / "mod"
 out = root / "out/mod"
 app = Path(os.getenv("MODRINTH_HOME", Path.home() / "Library/Application Support/ModrinthApp"))
 source = app / "profiles" / os.getenv("MCAI_PROFILE", "Main") / "mods"
-subprocess.run([sys.executable, mod / "build.py"], check=True)
+minecraft = next((arg for arg in sys.argv[1:] if re.fullmatch(r"\d+(\.\d+)+", arg)), "26.4")
+launcher = app / "meta/versions" / f"{minecraft}-0.20.1"
+asset_index = json.loads((launcher / f"{minecraft}-0.20.1.json").read_text())["assetIndex"]["id"]
+with zipfile.ZipFile(launcher / f"{minecraft}-0.20.1.jar") as client:
+    world_version = json.loads(client.read("version.json"))["world_version"]
+subprocess.run([sys.executable, mod / "build.py", minecraft], check=True)
 game = Path(tempfile.mkdtemp(prefix="test-", dir=out))
 mods = game / "mods"
 mods.mkdir()
@@ -21,14 +29,17 @@ if "--profile-mods" in sys.argv:
         if not jar.name.startswith("minecraft-ai-"):
             shutil.copy(jar, mods)
 else:
-    for pattern in ["fabric-api-*.jar", "malilib-fabric-*.jar", "litematica-fabric-*.jar"]:
-        shutil.copy(next(source.glob(pattern)), mods)
-shutil.copy(out / "minecraft-ai-26.3.jar", mods)
+    for pattern in [f"fabric-api-*+{minecraft}.jar", f"malilib-fabric-{minecraft}-*.jar", f"litematica-fabric-{minecraft}-*.jar"]:
+        shutil.copy(max((app / "profiles").glob("*/mods/" + pattern), key=lambda f: f.stat().st_mtime), mods)
+shutil.copy(out / f"minecraft-ai-{minecraft}.jar", mods)
 cp = (out / "client.cp").read_text()
 test = game / "classes"
 test.mkdir()
+smoke = game / "Smoke.java"
+smoke.write_text(chisel((mod / "test/Smoke.java").read_text(), minecraft, "Smoke.java"))
 subprocess.run(["javac", "-proc:none", "-d", test, "-cp", cp + ":" + str(out / "classes-mod") +
-                ":" + str(out / "META-INF/jars/*") + ":" + str(mods / "*"), mod / "test/Smoke.java"], check=True)
+                ":" + str(out / "META-INF/jars/*") + ":" + str(mods / "*"),
+                smoke], check=True)
 with zipfile.ZipFile(mods / "smoke.jar", "w") as jar:
     for item in test.rglob("*.class"):
         jar.write(item, item.relative_to(test))
@@ -135,7 +146,7 @@ env = dict(os.environ, HOME=str(game), MCAI_TEST_HOME=str(game),
            PATH=str(fake) + ":" + ":".join(p for p in os.environ["PATH"].split(":") if not p.startswith(str(Path.home()))),
            MCAI_QUERIES=str(mod / "test/queries.ts"),
            MCAI_REVISION=str(mod / "test/Revision.ts"),
-           MCAI_FIXTURE=str(root / "builds/item_splitter.ts"), MCAI_MINECRAFT_VERSION="26.3",
+           MCAI_FIXTURE=str(root / "builds/item_splitter.ts"), MCAI_MINECRAFT_VERSION=minecraft,
            MCAI_RUN_DIR=str(game / "runs"))
 env.pop("CODEX_HOME", None)
 env.pop("MCAI_LIVE", None)
@@ -152,7 +163,7 @@ subprocess.run(["bun", root / "src/cli.ts", "experiment", trial, "place", "--bui
                env=env, check=True, cwd=game)
 shutil.copytree(next((game / "runs/experiments").glob("*/worlds/test")), game / "saves/Fixture",
                 ignore=shutil.ignore_patterns("session.lock"))
-(game / "options.txt").write_text("""version:5023
+(game / "options.txt").write_text(f"""version:{world_version}
 onboardAccessibility:false
 showWelcome:false
 pauseOnLostFocus:false
@@ -163,8 +174,8 @@ maxFps:30
 """)
 cmd = ["java", "-Dmcai.test=" + str(game), "-XstartOnFirstThread", "-Xmx2300m",
        "-Duser.home=" + str(launcher_home), "-cp", cp, "net.fabricmc.loader.impl.launch.knot.KnotClient",
-       "--gameDir", game, "--assetsDir", app / "meta/assets", "--assetIndex", "34",
-       "--version", "26.3", "--username", "Fixture", "--accessToken", "0",
+       "--gameDir", game, "--assetsDir", app / "meta/assets", "--assetIndex", asset_index,
+       "--version", minecraft, "--username", "Fixture", "--accessToken", "0",
        "--uuid", "00000000-0000-4000-8000-000000000001", "--offlineDeveloperMode",
        "--quickPlaySingleplayer", "Fixture"]
 subprocess.run(cmd, env=dict(env, HOME=str(launcher_home)), cwd=game, timeout=380, check=True)

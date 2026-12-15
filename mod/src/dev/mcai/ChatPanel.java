@@ -8,12 +8,11 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
-final class ChatPanel extends Screen {
+final class ChatPanel extends McaiScreen {
     Session session;
     private MultiLineEditBox input;
     private Button archive, provider, model, effort, send, retry, guide, undo, gear;
@@ -27,7 +26,7 @@ final class ChatPanel extends Screen {
     private int count = -1;
 
     ChatPanel(Session session) {
-        super(Component.literal("Minecraft AI"));
+        super(Component.literal("Minecraft AI"), false);
         this.session = session;
         session.unread = false;
     }
@@ -204,7 +203,8 @@ final class ChatPanel extends Screen {
         }
         archive.active = idle;
         boolean writable = !session.chat.archived();
-        input.visible = send.visible = writable;
+        show(input, writable);
+        show(send, writable);
         input.active = writable && card == null;
         idle &= writable;
         provider.active = idle && session.history.isEmpty() && session.providers.size() > 1;
@@ -217,11 +217,14 @@ final class ChatPanel extends Screen {
             .orElse(choice.model().isEmpty() ? "CLI Default" : choice.model())));
         effort.active = model.active && selected.filter(m -> !m.efforts().isEmpty()).isPresent();
         effort.setMessage(Component.literal(choice.effort().isEmpty() ? "Default" : choice.effort()));
-        guide.visible = guide.active = writable && card == null && !session.marks().isEmpty();
-        undo.visible = undo.active = idle && session.canBuild() && session.creative.canUndo(Area.dimension(minecraft));
-        undo.setX(x+w-(guide.visible ? 121 : 59));
-        retry.visible = retry.active = session.canRetry();
-        retry.setX(undo.getX() - (undo.visible ? 54 : 0));
+        guide.active = writable && card == null && !session.marks().isEmpty();
+        show(guide, guide.active);
+        undo.active = idle && session.canBuild() && session.creative.canUndo(Area.dimension(minecraft));
+        show(undo, undo.active);
+        undo.setX(x+w-(shown(guide) ? 121 : 59));
+        retry.active = session.canRetry();
+        show(retry, retry.active);
+        retry.setX(undo.getX() - (shown(undo) ? 54 : 0));
         send.setMessage(Component.literal(session.talking() ? "Stop" : "Send"));
         send.active = session.talking() || session.canSend() && !input.getValue().isBlank();
     }
@@ -315,13 +318,12 @@ final class ChatPanel extends Screen {
     }
 
     @Override public boolean isPauseScreen() { return false; }
-    @Override public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float delta) {}
 
     private void line(String text, int color) {
         for (var part : font.split(Component.literal(text), w - 34)) lines.add(new Line(part, color));
     }
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+    @Override void draw(GuiGraphicsExtractor g, int mx, int my) {
         g.fill(left, y, x, y + h, 0xf509101a);
         g.fill(left, y, x, y + 2, 0xff72e5bc);
         g.text(font, archived ? "Archived" : "Chats", left + 8, y + 25, 0xff91ffda);
@@ -373,10 +375,10 @@ final class ChatPanel extends Screen {
             g.text(font,font.plainSubstrByWidth(card.location(), w-24),x+12,row-34,0xffd2e5fa);
             if (card.placement()!=null) g.text(font,card.placement().getHashId().toString().substring(0,8),x+12,row-17,0xffa6bbd2);
         } else if (!session.chat.archived()) {
-            int room = w-22-(guide.visible ? 62 : 0)-(undo.visible ? 54 : 0)-(retry.visible ? 54 : 0);
+            int room = w-22-(shown(guide) ? 62 : 0)-(shown(undo) ? 54 : 0)-(shown(retry) ? 54 : 0);
             g.text(font,font.plainSubstrByWidth(session.status,room),x+10,row-15,0xfff5d390);
         }
-        super.extractRenderState(g, mx, my, delta);
+        drawWidgets(g, mx, my);
         int[] teeth = {0x030,0x132,0x1fe,0x0cc,0x387,0x387,0x0cc,0x1fe,0x132,0x030};
         for (int j=0;j<10;j++) for (int i=0;i<10;i++) if ((teeth[j] & (1<<i))!=0) {
             int gx = gear.getX()+4+i, gy = gear.getY()+4+j;

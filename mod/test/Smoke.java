@@ -16,6 +16,14 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.world.level.block.Blocks;
 
 public final class Smoke implements ClientModInitializer {
+    static KeyEvent key(int key, int keycode, int modifiers) {
+        //? if >=26.4 {
+        return new KeyEvent(key, keycode, modifiers, false);
+        //?} else {
+        /*return new KeyEvent(key, keycode, modifiers);
+        *///?}
+    }
+
     int ticks, stage;
     Object confirmed;
     Session session;
@@ -122,18 +130,18 @@ public final class Smoke implements ClientModInitializer {
         var originalClipboard = field.get(mc.keyboardHandler);
         try {
             field.set(mc.keyboardHandler, new Clipboard());
-            panel.keyPressed(new KeyEvent(InputConstants.KEY_V, 'v', InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER));
+            panel.keyPressed(key(InputConstants.KEY_V, 'v', InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER));
         } finally {
             field.set(mc.keyboardHandler, originalClipboard);
         }
         if (!session.draft.equals(DICTATION)) throw new AssertionError("Paste length " + session.draft.length());
-        panel.keyPressed(new KeyEvent(InputConstants.KEY_RETURN,13, InputConstants.MOD_SHIFT));
+        panel.keyPressed(key(InputConstants.KEY_RETURN,13, InputConstants.MOD_SHIFT));
         if (!session.draft.equals(DICTATION + "\n") || session.busy) throw new AssertionError("Shift+Enter");
         var input = (MultiLineEditBox)panel.getFocused();
         input.setScrollAmount(0);
         panel.mouseScrolled(input.getX()+4, input.getY()+4, 0,-0.5);
         if (input.scrollAmount()!=2.5 || panel.scroll!=0) throw new AssertionError("Draft scroll");
-        panel.keyPressed(new KeyEvent(InputConstants.KEY_RETURN,13,0));
+        panel.keyPressed(key(InputConstants.KEY_RETURN,13,0));
         if (!session.busy || !session.history.getFirst().text().equals(DICTATION)) throw new AssertionError("Enter");
     }
 
@@ -145,10 +153,10 @@ public final class Smoke implements ClientModInitializer {
         if (panel.scroll != 2.5) throw new AssertionError("Fractional trackpad: " + panel.scroll);
         panel.mouseScrolled(x,y,0,100);
         if (panel.scroll != 24.5) throw new AssertionError("Large scroll");
-        panel.keyPressed(new KeyEvent(InputConstants.KEY_PAGEUP,0,0));
+        panel.keyPressed(key(InputConstants.KEY_PAGEUP,0,0));
         if (panel.scroll <= 24.5) throw new AssertionError("Page Up");
         panel.mouseScrolled(input.getX()+4,input.getY()+4,0,5);
-        panel.keyPressed(new KeyEvent(InputConstants.KEY_PAGEDOWN,0,0));
+        panel.keyPressed(key(InputConstants.KEY_PAGEDOWN,0,0));
         if (panel.scroll != 24.5) throw new AssertionError("Page Down");
         System.out.println("PROBE paste, multiline, trackpad, paging PASS length " + DICTATION.length());
     }

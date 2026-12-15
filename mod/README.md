@@ -1,6 +1,6 @@
-# Minecraft AI for Fabric 26.3
+# Minecraft AI for Fabric 26.3 and 26.4
 
-The client mod requires Fabric API, Litematica and MaLiLib. Sign in to Codex, Claude Code or Antigravity CLI on the same computer. The jar includes its own mcai runtime for Minecraft Java 26.3. You can keep a different mcai version on your PATH.
+The client mod requires Fabric API, Litematica and MaLiLib. Sign in to Codex, Claude Code or Antigravity CLI on the same computer. The jar includes its own mcai runtime for the game's Minecraft version. You can keep a different mcai version on your PATH.
 
 ## In game
 
@@ -31,7 +31,7 @@ Codex lists models from its local cache. Claude Code uses model aliases. Antigra
 
 In single-player, request a full world copy in chat or run `./mcai game snapshot` in the chat workspace. Minecraft saves the world and the mod copies the save into the workspace. Allow enough free space for the snapshot and a temporary working copy. Saving and copying can briefly freeze play. Each snapshot stays on disk until you remove it. Copy again to refresh the snapshot after changing the world.
 
-Ask the agent to use the world copy for an experiment. The simulator loads a fresh duplicate at the original coordinates and dimension using the vanilla 26.3 server. It force-loads the selected chunks. Players, client mods and modded server behavior are absent. Player-dependent farms can behave differently. A region-only experiment uses a flat test world and omits surrounding terrain, scheduled ticks and biome context. Multiplayer captures are limited to what the client can see.
+Ask the agent to use the world copy for an experiment. The simulator loads a fresh duplicate at the original coordinates and dimension using the vanilla server for the game's version. It force-loads the selected chunks. Players, client mods and modded server behavior are absent. Player-dependent farms can behave differently. A region-only experiment uses a flat test world and omits surrounding terrain, scheduled ticks and biome context. Multiplayer captures are limited to what the client can see.
 
 ## From a terminal
 
@@ -69,8 +69,10 @@ The workspace stores chat history, builds, the latest capture and any snapshots 
 
 ## Build and test on macOS
 
-Use the Modrinth Main profile with Fabric Loader 0.20.1, Fabric API, Litematica 0.29.2 and MaLiLib 0.30.3. Install Bun, JDK 25 and Python 3. From the checkout run `bun install` then `python3 mod/build.py`. Copy `out/mod/minecraft-ai-26.3.jar` into the profile's mods folder and restart the game. Set `MODRINTH_HOME` or `MCAI_PROFILE` for another install location or profile.
+Install Fabric Loader 0.20.1 for the target Minecraft version in the Modrinth App, and Fabric API, Litematica and MaLiLib for that version in any profile. Install Bun, JDK 25 and Python 3. From the checkout run `bun install` then `python3 mod/build.py 26.4` or `python3 mod/build.py 26.3`. Copy `out/mod/minecraft-ai-<version>.jar` into the profile's mods folder and restart the game. Set `MODRINTH_HOME` for another install location.
 
-`python3 mod/test.py` opens an isolated offline test client with a generated save and stand-in CLIs. Add `--profile-mods` to include the profile's other mods. Test files stay in `out/mod`.
+Sources are in their 26.4 form. Code that differs in 26.3 sits behind Stonecutter-style `//? if` comments, which `mod/chisel.py` resolves before javac runs. `McaiScreen` holds the screen calls that differ.
+
+`python3 mod/test.py 26.4` opens an isolated offline test client with a generated save and stand-in CLIs. It defaults to 26.4. Add `--profile-mods` to include the other mods of the profile named by `MCAI_PROFILE`, which defaults to Main. Test files stay in `out/mod`.
 
 `python3 mod/test.py --neon-revision` asks Gemini 4 Neon to build a floor and change its material. It checks the approval, saved file, placement and blocks. `python3 mod/test.py --profile-mods --neon` includes a live farm request. `python3 mod/test/formats.py` uses six live requests to compare input formats on the same fixture. These commands use Antigravity account quota.

@@ -7,14 +7,14 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-final class Picker extends Screen {
+final class Picker extends McaiScreen {
     record Option(String label, Runnable select) {}
     private final Screen parent;
     private final List<Option> options;
     private int x, y, w, h, page, rows;
 
     Picker(Screen parent, String title, List<Option> options) {
-        super(Component.literal(title));
+        super(Component.literal(title), false);
         this.parent = parent;
         this.options = options;
     }
@@ -49,14 +49,13 @@ final class Picker extends Screen {
 
     @Override public void onClose() { minecraft.gui.setScreen(parent); }
     @Override public boolean isPauseScreen() { return false; }
-    @Override public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float delta) {}
 
-    @Override public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
+    @Override void draw(GuiGraphicsExtractor g, int mx, int my) {
         g.fill(x, y, x + w, y + h, 0xf2131922);
         g.fill(x, y, x + w, y + 2, 0xff72e5bc);
         g.text(font, title.getString(), x + 10, y + 8, 0xff91ffda);
         if (options.size() > rows) g.text(font, (page + 1) + " / " + ((options.size() + rows - 1) / rows),
             x + w - 46, y + 8, 0xffa6bbd2);
-        super.extractRenderState(g, mx, my, delta);
+        drawWidgets(g, mx, my);
     }
 }
