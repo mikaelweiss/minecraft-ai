@@ -121,8 +121,7 @@ final class Agent {
         }
         if (exit != 0 || result.isEmpty()) {
             String message = provider.label + " exited with code " + exit + (exit == 0 ? " without a reply." : ".");
-            String detail = errors.toString().strip();
-            if (detail.isEmpty()) detail = output.toString().strip();
+            String detail = (errors.toString().strip() + "\n" + output.toString().strip()).strip();
             if (detail.isEmpty()) detail = result;
             if (detail.length() > ERROR_LIMIT) detail = detail.substring(detail.length() - ERROR_LIMIT);
             throw new IOException(detail.isEmpty() ? message : message + "\n" + detail);
