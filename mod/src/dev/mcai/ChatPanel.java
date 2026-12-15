@@ -16,7 +16,7 @@ import net.minecraft.util.FormattedCharSequence;
 final class ChatPanel extends Screen {
     Session session;
     private MultiLineEditBox input;
-    private Button archive, provider, model, effort, send, guide, undo, gear;
+    private Button archive, provider, model, effort, send, retry, guide, undo, gear;
     private Permission card;
     private Agent.Provider shownTool;
     private int x, y, w, h, extra;
@@ -173,6 +173,12 @@ final class ChatPanel extends Screen {
             pick("Guide",options);
         });
         undo = button(x+w-121,row-22,51,"Undo",() -> session.command(new Session.Request("undo")));
+        retry = button(x+w-59,row-22,51,"Retry",() -> {
+            session.retry();
+            count = -1;
+            scroll = 0;
+            setFocused(input);
+        });
         input = addRenderableWidget(MultiLineEditBox.builder().setX(x+8).setY(row)
             .setPlaceholder(Component.literal("Ask about your world…")).setShowDecorations(false)
             .build(font, w-80, 20+extra, Component.literal("Message")));
@@ -214,13 +220,15 @@ final class ChatPanel extends Screen {
         guide.visible = guide.active = writable && card == null && !session.marks().isEmpty();
         undo.visible = undo.active = idle && session.canBuild() && session.creative.canUndo(Area.dimension(minecraft));
         undo.setX(x+w-(guide.visible ? 121 : 59));
+        retry.visible = retry.active = session.canRetry();
+        retry.setX(undo.getX() - (undo.visible ? 54 : 0));
         send.setMessage(Component.literal(session.talking() ? "Stop" : "Send"));
-        send.active = session.talking() || idle && session.providers.contains(session.tool) && !input.getValue().isBlank();
+        send.active = session.talking() || session.canSend() && !input.getValue().isBlank();
     }
 
     private void submit() {
         if (session.talking()) { session.cancel(); return; }
-        if (session.chat.archived() || session.pending != null || session.busy || session.creative.editing || !session.ready || !session.providers.contains(session.tool) || input.getValue().isBlank()) return;
+        if (!session.canSend() || input.getValue().isBlank()) return;
         session.send(input.getValue().strip());
         if (session.busy) input.setValue("");
         scroll = 0;
@@ -365,7 +373,7 @@ final class ChatPanel extends Screen {
             g.text(font,font.plainSubstrByWidth(card.location(), w-24),x+12,row-34,0xffd2e5fa);
             if (card.placement()!=null) g.text(font,card.placement().getHashId().toString().substring(0,8),x+12,row-17,0xffa6bbd2);
         } else if (!session.chat.archived()) {
-            int room = w-22-(guide.visible ? 62 : 0)-(undo.visible ? 54 : 0);
+            int room = w-22-(guide.visible ? 62 : 0)-(undo.visible ? 54 : 0)-(retry.visible ? 54 : 0);
             g.text(font,font.plainSubstrByWidth(session.status,room),x+10,row-15,0xfff5d390);
         }
         super.extractRenderState(g, mx, my, delta);

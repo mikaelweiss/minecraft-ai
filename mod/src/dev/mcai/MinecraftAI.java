@@ -167,7 +167,7 @@ final class Session {
 
     private boolean save() {
         try {
-            if (history.size() == 1) {
+            if (history.size() == 1 && chat.tool() == null) {
                 chat = new Chats.Chat(chat.id(), tool, chat.named() ? chat.title() : Chats.title(history), false, chat.named(), true);
                 book.update(chat);
                 book.settings.tool = tool;
@@ -218,8 +218,40 @@ final class Session {
         return info;
     }
 
+    boolean canSend() {
+        return ready && !closed && !chat.archived() && pending == null && !busy && !capturing
+            && !creative.editing && providers.contains(tool);
+    }
+
+    boolean canRetry() {
+        return canSend() && history.size() >= 2 && history.getLast().author().equals("Error")
+            && history.get(history.size() - 2).author().equals("You");
+    }
+
+    void retry() {
+        if (!canRetry()) return;
+        String context;
+        try {
+            context = Files.readString(dir.resolve("context.json"));
+            var saved = Workspace.JSON.fromJson(context, Area.Context.class);
+            if (saved == null || saved.dimension() == null || saved.target() == null || saved.target().length != 3)
+                throw new IOException("Invalid request location.");
+            target = new BlockPos(saved.target()[0], saved.target()[1], saved.target()[2]);
+            jobDimension = saved.dimension();
+        } catch (IOException | RuntimeException ex) {
+            status = "Cannot retry. " + ex.getMessage();
+            return;
+        }
+        var error = history.removeLast();
+        if (!save()) {
+            history.add(error);
+            return;
+        }
+        start(context);
+    }
+
     void send(String question) {
-        if (chat.archived() || pending != null || !ready || busy || capturing || creative.editing || !providers.contains(tool) || question.isBlank()) return;
+        if (!canSend() || question.isBlank()) return;
         String context;
         try {
             context = Workspace.JSON.toJson(context());
@@ -227,17 +259,21 @@ final class Session {
         } catch (IOException ex) { status = ex.getMessage(); return; }
         target = Area.focus(mc);
         jobDimension = Area.dimension(mc);
-        handled = false;
-        published = false;
-        updated = null;
-        var selected = tool;
-        var choice = book.settings.choice(tool);
         history.add(new Agent.Message("You", question));
         if (!save()) {
             history.removeLast();
             draft = question;
             return;
         }
+        start(context);
+    }
+
+    private void start(String context) {
+        handled = false;
+        published = false;
+        updated = null;
+        var selected = tool;
+        var choice = book.settings.choice(tool);
         var task = new Agent();
         job = task;
         busy = true;

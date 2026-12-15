@@ -259,6 +259,11 @@ public final class Smoke implements ClientModInitializer {
                     click(mc, "Test Model");
                     click(mc, "Default");
                     click(mc, "high");
+                    if (System.getenv("MCAI_RETRY") != null) {
+                        session.send("Show the floor");
+                        stage = 50;
+                        return;
+                    }
                     var area = Area.current(mc, 12);
                     origin = mc.player.blockPosition();
                     var server = mc.getSingleplayerServer();
@@ -270,6 +275,26 @@ public final class Smoke implements ClientModInitializer {
                     click(mc, "New Chat");
                     session = first.book.active;
                     stage = 6;
+                } else if (stage >= 50 && stage <= 52 && !session.busy) {
+                    switch (stage) {
+                        case 50 -> { checkReply("code 17"); checkReply("Connection interrupted"); }
+                        case 51 -> { checkReply("code 18"); checkReply("Service unavailable"); }
+                        case 52 -> checkReply("code 0 without a reply");
+                    }
+                    if (session.history.getLast().text().contains("sign-in")) throw new AssertionError(session.history);
+                    var input = mc.gui.screen().children().stream().filter(MultiLineEditBox.class::isInstance)
+                        .map(MultiLineEditBox.class::cast).findFirst().orElseThrow();
+                    input.setValue("Next question");
+                    click(mc, "Retry");
+                    if (!session.busy || session.canRetry() || session.history.size() != 1 ||
+                        !input.getValue().equals("Next question")) throw new AssertionError(session.history);
+                    stage++;
+                } else if (stage == 53 && !session.busy) {
+                    checkReply("Recovered");
+                    if (session.canRetry() || session.history.size() != 2 ||
+                        !session.history.getFirst().text().equals("Show the floor") ||
+                        !Chats.history(session.dir).equals(session.history)) throw new AssertionError(session.history);
+                    done(mc);
                 } else if (stage == 6 && session.ready) {
                     if (session.dir.equals(original) || !session.history.isEmpty() || !first.busy) throw new AssertionError("Chat leaked");
                     click(mc, "Codex");

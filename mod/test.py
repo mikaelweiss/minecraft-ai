@@ -73,6 +73,28 @@ test "$1 $2 $3 $4" = "exec --model test-model -c"
 test "$5" = 'model_reasoning_effort="high"'
 while [ "$1" != --output-last-message ]; do shift; done
 test -s context.json
+case "$3" in *"not a Git repository"*) ;; *) exit 57 ;; esac
+if [ -n "${MCAI_RETRY:-}" ]; then
+    if [ ! -f prompt ]; then
+        printf '%s' "$3" > prompt
+        printf '%02000d\n' 0 >&2
+        echo 'Connection interrupted' >&2
+        exit 17
+    fi
+    printf '%s' "$3" | cmp prompt -
+    if [ ! -f second ]; then
+        touch second
+        : > "$2"
+        echo 'Service unavailable'
+        exit 18
+    fi
+    if [ ! -f third ]; then
+        touch third
+        exit 0
+    fi
+    printf 'Recovered' > "$2"
+    exit
+fi
 case "$3" in *"game update ID_OR_FILE"*"save --new"*) ;; *) exit 55 ;; esac
 for guide in AGENTS.md CLAUDE.md GEMINI.md; do
     grep -q 'game update ID_OR_FILE' "$guide"
@@ -117,6 +139,9 @@ env = dict(os.environ, HOME=str(game), MCAI_TEST_HOME=str(game),
            MCAI_RUN_DIR=str(game / "runs"))
 env.pop("CODEX_HOME", None)
 env.pop("MCAI_LIVE", None)
+env.pop("MCAI_RETRY", None)
+if "--retry" in sys.argv:
+    env["MCAI_RETRY"] = "1"
 revision = "--neon-revision" in sys.argv
 if "--neon" in sys.argv or revision:
     env.update(MCAI_LIVE=shutil.which("agy"), MCAI_LOGIN=str(Path.home()))
@@ -144,6 +169,9 @@ cmd = ["java", "-Dmcai.test=" + str(game), "-XstartOnFirstThread", "-Xmx2300m",
        "--quickPlaySingleplayer", "Fixture"]
 subprocess.run(cmd, env=dict(env, HOME=str(launcher_home)), cwd=game, timeout=380, check=True)
 assert (game / "success").read_text() == "pass"
+if "--retry" in sys.argv:
+    print("Minecraft AI retry checks passed")
+    sys.exit(0)
 if revision:
     print("Live schematic revision passed")
     sys.exit(0)
