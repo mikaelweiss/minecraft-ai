@@ -24,6 +24,47 @@ public final class Smoke implements ClientModInitializer {
     String originalHash;
     String initialPlacements;
 
+    void checkFloor(net.minecraft.world.level.block.Block material) throws Exception {
+        var library = new Library();
+        var view = session.placements.latest();
+        if (session.pending != null || session.placements.plans.size() != 1 || Placements.loaded().size() != 1
+                || library.list(library.root,true).stream().filter(Library::schematic).count() != 1
+                || view == null || !view.placement.isEnabled() || view.blocks().size() != 25
+                || view.blocks().values().stream().anyMatch(state -> !state.is(material)))
+            throw new AssertionError("Unexpected floor: " + session.history.getLast());
+        var file = library.root.resolve("Minecraft AI").resolve(view.placement.getName() + Library.EXT);
+        if (Files.mismatch(file,view.placement.getSchematic().getFile()) != -1) throw new AssertionError("Stale file");
+    }
+
+    void liveRevision(Minecraft mc) throws Exception {
+        if (stage == 1 && session.ready) {
+            session.choose(Agent.Provider.AGY);
+            session.configure(new Models.Choice("gemini-4-neon","high"));
+            session.send("Show me a 5 by 5 stone floor schematic, one block thick, at 0 100 0.");
+            stage = 2;
+        } else if (session.pending != null) {
+            String action = session.pending.request().action();
+            if (!(stage == 2 && action.equals("preview") || stage == 4 && action.equals("update")))
+                throw new AssertionError("Unexpected permission: " + action);
+            System.out.println("PROBE live permission " + action);
+            click(mc,"Confirm");
+            stage++;
+        } else if (!session.busy && stage > 1) {
+            if (stage == 3) {
+                checkFloor(Blocks.STONE);
+                initialPlacements = Workspace.JSON.toJson(Placements.list());
+                session.send("That looks too gray. Make it dark oak planks.");
+                stage = 4;
+            } else if (stage == 5) {
+                checkFloor(Blocks.DARK_OAK_PLANKS);
+                if (!initialPlacements.equals(Workspace.JSON.toJson(Placements.list())))
+                    throw new AssertionError("Placement changed");
+                System.out.println("PROBE live floor revision in place PASS");
+                done(mc);
+            } else throw new AssertionError("Missing permission: " + session.history.getLast());
+        }
+    }
+
     void checkRevision() throws Exception {
         var library = new Library();
         var path = library.root.resolve("Minecraft AI/Compact Item Filter.litematic");
@@ -181,7 +222,9 @@ public final class Smoke implements ClientModInitializer {
                 if (mc.getFps() > 0) lowestFps = Math.min(lowestFps, mc.getFps());
             }
             try {
-                if (stage == 0 && mc.gui.screen() == null) {
+                if (System.getenv("MCAI_LIVE_REVISION") != null && session != null) {
+                    liveRevision(mc);
+                } else if (stage == 0 && mc.gui.screen() == null) {
                     net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.y"));
                     stage = 5;
                 } else if (stage == 5 && mc.gui.screen() instanceof ChatPanel panel) {

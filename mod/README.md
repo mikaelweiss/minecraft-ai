@@ -44,14 +44,14 @@ The instance’s `minecraft-ai/current.txt` contains the active chat’s workspa
 ./mcai game capture
 ./mcai inspect area.nbt
 ./mcai build build.ts --out out
-./mcai game save "Overflow Item Sorter"
+./mcai game save --new "Overflow Item Sorter"
 ./mcai game preview
 ./mcai game schematics
 ```
 
 To revise a schematic, build the draft in `out/` and run `./mcai game update ID` with the placement ID from `./mcai game schematics`. You can also pass a library path. One confirmation replaces the file and refreshes linked placements in place. A locked placement or unsaved Litematica edits block the update.
 
-For a separate schematic, build a draft in `out/`. Save it with a descriptive name before requesting a preview. The mod writes the schematic to `schematics/Minecraft AI/`. If a name is taken anywhere in the library, retry the save with another name.
+Use `save --new` only for a new design or a separate copy. The mod writes the schematic to `schematics/Minecraft AI/`. If a name is taken anywhere in the library, choose another descriptive name.
 
 For programmable queries, import `{ game }` from `"./world"` in a workspace TypeScript file and call `await game("find", "sugar_cane")`. Use `bun` to run the file. The first page includes the total count. Pass an offset to read more matches. Only an explicit capture writes `area.nbt` and `capture.json`. Capture and region queries accept up to 262,144 block positions per request. The generated preview fitter accepts a single zero-based region of that volume. Loaded chunk search works across the client’s loaded chunks.
 
@@ -73,4 +73,4 @@ Use the Modrinth Main profile with Fabric Loader 0.20.1, Fabric API, Litematica 
 
 `python3 mod/test.py` opens an isolated offline test client with a generated save and stand-in CLIs. Add `--profile-mods` to include the profile's other mods. Test files stay in `out/mod`.
 
-`python3 mod/test.py --profile-mods --neon` also runs a live Gemini 4 Neon request using your local Antigravity account. `python3 mod/test/formats.py` uses six live requests to compare input formats on the same fixture. Both commands use account quota.
+`python3 mod/test.py --neon-revision` asks Gemini 4 Neon to build a floor and change its material. It checks the approval, saved file, placement and blocks. `python3 mod/test.py --profile-mods --neon` includes a live farm request. `python3 mod/test/formats.py` uses six live requests to compare input formats on the same fixture. These commands use Antigravity account quota.

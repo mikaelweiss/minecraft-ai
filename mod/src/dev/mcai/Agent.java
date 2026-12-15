@@ -18,6 +18,15 @@ final class Agent {
 
     record Message(String author, String text) {}
 
+    static final String SCHEMATICS = """
+        Build the draft with ./mcai build build.ts --out out.
+        For revisions, including changes to a preview, use ./mcai game update ID_OR_FILE directly.
+        Find the placement ID with ./mcai game schematics or the relative path with ./mcai game library.
+        Update refreshes the existing placements. Never save, preview, hide or unload to replace a design.
+        If the target is unclear, ask which schematic. If an update fails or is canceled, never create a fallback copy.
+        Only for a new design or an explicitly requested separate copy, use ./mcai game save --new "Descriptive name".
+        """;
+
     static List<Provider> installed() {
         return Arrays.stream(Provider.values()).filter(p -> Cli.tool(p.command) != null).toList();
     }
@@ -38,14 +47,12 @@ final class Agent {
             If snapshot is present, --world <snapshot> runs a disposable copy of that save at original
             coordinates. Its own mcai.json records the captured area. No players or Fabric mods are simulated.
             Only report measurements actually taken, including test conditions and limitations.
-            For a schematic use ./mcai build build.ts --out out to produce out/build.litematic.
+            """).append(SCHEMATICS).append("""
+            For new schematics, name the structure and its distinguishing feature. Omit the chat title, folder and extension.
+            If the name is taken, choose a different descriptive name and retry the save.
+            A new save requests a preview automatically. Use ./mcai game preview X Y Z ROTATION for a specific location.
             out/placement.json optionally specifies {"x":0,"y":64,"z":0,"rotation":0} for its absolute
             minimum corner after clockwise rotation (0/90/180/270). Otherwise the preview fits automatically.
-            Before previewing or finishing, save each finished schematic with ./mcai game save "Descriptive name".
-            Name the structure and its distinguishing feature. Omit the chat title, folder and extension.
-            If the name is taken, choose a different descriptive name and retry the save.
-            Use ./mcai game preview [X Y Z ROTATION] to show requested builds in the request dimension.
-            Saved builds also request a preview automatically. Run ./mcai game schematics for placement IDs.
             Use move ID DX DY DZ, rotate ID DEGREES, hide ID, show ID, unload ID. Keep unrelated placements.
             Use library and load for saved schematics. conversation.json has earlier messages in this chat.
             Only use ./mcai game place if canBuild is true and the player asks to place real blocks.

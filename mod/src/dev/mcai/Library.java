@@ -85,7 +85,7 @@ final class Library {
             var saved = Workspace.JSON.fromJson(Files.readString(path),Saved.class);
             if (saved!=null && hash(workspace.resolve("out/build.litematic")).equals(saved.digest)) return saved;
         }
-        throw new IOException("Save this build first with ./mcai game save \"Descriptive name\"");
+        throw new IOException("For revisions use ./mcai game update ID_OR_FILE. For a new schematic use ./mcai game save --new \"Descriptive name\" before preview.");
     }
 
     private static String key(String name) {

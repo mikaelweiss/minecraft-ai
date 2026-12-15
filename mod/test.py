@@ -73,11 +73,18 @@ test "$1 $2 $3 $4" = "exec --model test-model -c"
 test "$5" = 'model_reasoning_effort="high"'
 while [ "$1" != --output-last-message ]; do shift; done
 test -s context.json
+case "$3" in *"game update ID_OR_FILE"*"save --new"*) ;; *) exit 55 ;; esac
+for guide in AGENTS.md CLAUDE.md GEMINI.md; do
+    grep -q 'game update ID_OR_FILE' "$guide"
+    grep -q 'game save --new' "$guide"
+done
 if [ -f revise ]; then
     ./mcai build "$MCAI_REVISION" --out out
+    if ./mcai game save "Accidental Copy" >revision.txt 2>&1; then exit 56; fi
+    grep -q 'game update ID_OR_FILE' revision.txt
     ./mcai game update "$(cat revise)"
     if ./mcai game preview >/dev/null 2>&1; then exit 53; fi
-    if ./mcai game save "Accidental Copy" >/dev/null 2>&1; then exit 54; fi
+    if ./mcai game save --new "Accidental Copy" >/dev/null 2>&1; then exit 54; fi
     printf 'Revised in place' > "$2"
     exit
 fi
@@ -94,8 +101,8 @@ test -s area.nbt
 ./mcai build "$MCAI_FIXTURE" --out out
 if ./mcai game save >/dev/null 2>&1; then exit 50; fi
 if ./mcai game preview >/dev/null 2>&1; then exit 51; fi
-./mcai game save "Compact Item Filter"
-if ./mcai game save "compact ITEM filter" >conflict.txt 2>&1; then exit 52; fi
+./mcai game save --new "Compact Item Filter"
+if ./mcai game save --new "compact ITEM filter" >conflict.txt 2>&1; then exit 52; fi
 grep -q "Choose a different name" conflict.txt
 touch waiting
 while [ ! -f release ]; do sleep 0.2; done
@@ -110,8 +117,11 @@ env = dict(os.environ, HOME=str(game), MCAI_TEST_HOME=str(game),
            MCAI_RUN_DIR=str(game / "runs"))
 env.pop("CODEX_HOME", None)
 env.pop("MCAI_LIVE", None)
-if "--neon" in sys.argv:
+revision = "--neon-revision" in sys.argv
+if "--neon" in sys.argv or revision:
     env.update(MCAI_LIVE=shutil.which("agy"), MCAI_LOGIN=str(Path.home()))
+if revision:
+    env["MCAI_LIVE_REVISION"] = "1"
 trial = mod / "test/Trial.java"
 subprocess.run(["bun", root / "src/cli.ts", "experiment", trial, "place", "--build", env["MCAI_FIXTURE"]],
                env=env, check=True, cwd=game)
@@ -134,6 +144,9 @@ cmd = ["java", "-Dmcai.test=" + str(game), "-XstartOnFirstThread", "-Xmx2300m",
        "--quickPlaySingleplayer", "Fixture"]
 subprocess.run(cmd, env=dict(env, HOME=str(launcher_home)), cwd=game, timeout=380, check=True)
 assert (game / "success").read_text() == "pass"
+if revision:
+    print("Live schematic revision passed")
+    sys.exit(0)
 chat = (game / "logs/latest.log").read_text().splitlines()
 assert sum(line.endswith("[CHAT] Minecraft AI: Press [Y]") for line in chat) == 1
 assert any("[CHAT] Minecraft AI: fixture ready" in line for line in chat)
@@ -147,6 +160,22 @@ print("Query times in ms", json.loads((workspace / "timings.json").read_text()))
 for args in [["place", "--build", "area.nbt"], ["--world", (workspace / "snapshot.txt").read_text()]]:
     subprocess.run([workspace / "mcai", "experiment", trial, *args], cwd=workspace, env=env, check=True)
 if "--neon" not in sys.argv:
+    guides = {
+        "AGENTS.md": 'Use ./mcai game save "Descriptive name" before preview.',
+        "CLAUDE.md": "Use ./mcai game preview for a hologram.",
+        "GEMINI.md": "The player can click Preview\nor request ./mcai game preview and ./mcai game hide.",
+    }
+    for name, instruction in guides.items():
+        (workspace / name).write_text(f"./mcai build build.ts exports out/build.litematic. {instruction}\nKeep this note.\n")
+    template = game / "minecraft-ai/runtime-fixture/mod/world.ts"
+    template.parent.mkdir(parents=True)
+    template.write_text("export const help = 'save before preview';\n")
+    shutil.copy(template, workspace / "world.ts")
     subprocess.run(cmd, env=dict(env, HOME=str(launcher_home), MCAI_REOPEN="1"), cwd=game, timeout=160, check=True)
     assert (game / "reopened").read_text() == "pass"
+    for name, instruction in guides.items():
+        guide = (workspace / name).read_text()
+        assert guide.count("game update ID_OR_FILE") == 1 and "game save --new" in guide
+        assert instruction not in guide and "Keep this note." in guide
+    assert (workspace / "world.ts").read_bytes() == (mod / "world.ts").read_bytes()
 print("Minecraft AI checks passed")

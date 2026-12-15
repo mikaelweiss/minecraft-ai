@@ -11,7 +11,8 @@ schematics lists all Litematica placements by ID and this chat's saved plans. li
 load FILE X Y Z [ROTATION] loads a library placement at its origin.
 update ID_OR_FILE revises a schematic in place from out/build.litematic. Use a placement ID or relative library path.
 For edits, build the draft and call update directly. It saves and refreshes linked placements with one approval.
-save "Descriptive name" creates a separate schematic. Only use save and preview for new builds or additional copies.
+save --new "Descriptive name" creates a separate schematic. Only for a new design or an explicitly requested copy.
+Never replace an existing design with save, preview, hide or unload, even if update fails or is canceled.
 preview [X Y Z [ROTATION]] adds out/build.litematic at its minimum corner or fits it near the original target.
 move ID DX DY DZ | rotate ID DEGREES | hide ID | show ID | unload ID
 place requests the latest enabled preview from this chat in empty space in private Creative.

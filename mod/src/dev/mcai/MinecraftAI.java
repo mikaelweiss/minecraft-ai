@@ -434,8 +434,14 @@ final class Session {
                     reply(req, guide);
                 }
                 case "save" -> {
-                    if (args.size()!=1) throw new IOException("Use ./mcai game save \"Descriptive name\"");
-                    var file = new Library().save(dir,args.getFirst());
+                    boolean separate = args.size() == 2 && args.getFirst().equals("--new");
+                    if (!separate && (args.size() != 1 || args.getFirst().equals("--new")))
+                        throw new IOException("Use ./mcai game save --new \"Descriptive name\" for a new schematic");
+                    if (!separate && (!placements.plans.isEmpty() || !Placements.loaded().isEmpty()
+                            || Files.exists(dir.resolve("out/saved.json"))))
+                        throw new IOException("For a revision use ./mcai game update ID_OR_FILE. Find IDs with ./mcai game schematics. "
+                            + "Use save --new only for a new design or a separate copy requested by the player.");
+                    var file = new Library().save(dir,args.getLast());
                     published = true;
                     handled = false;
                     reply(req,file.toString());
