@@ -20,6 +20,8 @@ final class Cli {
         var builder = new ProcessBuilder(args);
         builder.environment().put("PATH", PATH);
         builder.environment().put("HOME", HOME.toString());
+        builder.environment().put("USER", System.getProperty("user.name"));
+        builder.environment().put("LOGNAME", System.getProperty("user.name"));
         builder.environment().remove("CLAUDECODE");
         return builder;
     }
