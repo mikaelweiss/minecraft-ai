@@ -67,12 +67,8 @@ For Java tests, see `./mcai experiment --help`. Use `--build area.nbt` to place 
 
 The workspace stores chat history, builds, the latest capture and any snapshots locally. The selected CLI receives your prompt, recent conversation, coordinates, guide points and placement metadata. Long prompts can be stored in .mcai-request.txt for the tool to read. It can read the workspace, including inventory contents and any snapshots, and send data to its provider. The CLI can execute generated code under its permissions. Treat these sessions as trusted coding sessions. The mod uses local files for controls and opens no network listener.
 
-## Build and test on macOS
+## Build on macOS
 
 Install Fabric Loader 0.20.1 for the target Minecraft version in the Modrinth App, and Fabric API, Litematica and MaLiLib for that version in any profile. Install Bun, JDK 25 and Python 3. From the checkout run `bun install` then `python3 mod/build.py 26.4` or `python3 mod/build.py 26.3`. Copy `out/mod/minecraft-ai-<version>.jar` into the profile's mods folder and restart the game. Set `MODRINTH_HOME` for another install location.
 
 Sources are in their 26.4 form. Code that differs in 26.3 sits behind Stonecutter-style `//? if` comments, which `mod/chisel.py` resolves before javac runs. `McaiScreen` holds the screen calls that differ.
-
-`python3 mod/test.py 26.4` opens an isolated offline test client with a generated save and stand-in CLIs. It defaults to 26.4. Add `--profile-mods` to include the other mods of the profile named by `MCAI_PROFILE`, which defaults to Main. Test files stay in `out/mod`.
-
-`python3 mod/test.py --neon-revision` asks Gemini 4 Neon to build a floor and change its material. It checks the approval, saved file, placement and blocks. `python3 mod/test.py --profile-mods --neon` includes a live farm request. `python3 mod/test/formats.py` uses six live requests to compare input formats on the same fixture. These commands use Antigravity account quota.

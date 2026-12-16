@@ -46,8 +46,6 @@ bun install
 
 The first render downloads the client jar from Mojang and keeps its block models and textures. Source lookup, experiments and simulation share the server bundle. `mcai sim start --carpet` adds Fabric and Carpet.
 
-`bun run tests/install.ts` tests installation, source lookup, skill registration, an export and a Minecraft trial in a temporary home.
-
 To publish a stable release, set `version` in `package.json`, commit it and push a matching `vX.Y.Z` tag. The release workflow checks the version and publishes the installer archive and its SHA-256 checksum.
 
 ## Usage
@@ -57,8 +55,6 @@ bun run mcai            # list commands
 bun run mcai sim        # list simulation subcommands
 bun run mcai api        # print the SDK reference
 ```
-
-Examples live in `examples/` and `builds/`.
 
 ## Experiments
 

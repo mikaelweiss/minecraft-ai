@@ -7,8 +7,7 @@
     "mcai": "./src/cli.ts"
   },
   "scripts": {
-    "mcai": "bun run src/cli.ts",
-    "test": "bun test"
+    "mcai": "bun run src/cli.ts"
   },
   "dependencies": {
     "fflate": "^0.8.4",
