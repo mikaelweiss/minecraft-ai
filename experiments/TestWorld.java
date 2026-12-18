@@ -121,7 +121,6 @@ final class TestWorld {
             !level.isPositionTickingWithEntitiesLoaded(chunk.pack()))) {
             check(elapsed(start) < 15000, "Chunk never started ticking");
             step();
-            while (level.getChunkSource().pollTask()) {}
             Thread.sleep(1);
         }
     }
@@ -136,6 +135,15 @@ final class TestWorld {
     void step() throws Throwable {
         tick.invokeExact(NO_IDLE_TIME);
         drain.invokeExact();
+        // Back-to-back ticks leave no idle time for portal chunks to load.
+        for (var dimension : level.getServer().getAllLevels()) {
+            var chunks = dimension.getChunkSource();
+            if (chunks.getPendingTasksCount() == 0) {
+                chunks.getLightEngine().tryScheduleUpdate();
+                continue;
+            }
+            while (chunks.pollTask()) {}
+        }
     }
 
     void step(int ticks) throws Throwable {

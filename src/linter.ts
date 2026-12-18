@@ -1,4 +1,5 @@
 import type { SymmetryDecl } from "./sdk";
+import { supportsRedstone } from "./redstone";
 import {
   type Direction,
   VoxelGrid,
@@ -6,7 +7,6 @@ import {
   isDirectionalRedstoneId,
   isDoorId,
   isFloorSupportedRedstoneId,
-  isOpaqueBlockId,
   isStairsId,
   keyOf,
 } from "./voxel";
@@ -140,15 +140,20 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
     }
   }
 
-  // 2. Floor-mounted redstone support check (dust, repeaters, comparators, rails pop off over air)
   {
     const unsupported: [number, number, number][] = [];
+    const onPistons: [number, number, number][] = [];
     for (const e of grid.entries()) {
-      if (!isFloorSupportedRedstoneId(e.block.id)) continue;
       if (e.y === bounds.minY) continue;
+      const { id, states } = e.block;
+      const floorSwitch = states?.face === "floor" && (id === "lever" || id.endsWith("_button"));
+      if (!isFloorSupportedRedstoneId(id) && !floorSwitch) continue;
       const below = grid.get(e.x, e.y - 1, e.z);
-      if (!below || !isOpaqueBlockId(below.id)) {
+      if (!below || !supportsRedstone(id, below)) {
         unsupported.push([e.x, e.y, e.z]);
+      } else if (below.id === "piston" || below.id === "sticky_piston") {
+        const extended = { ...below, states: { ...below.states, extended: "true" } };
+        if (!supportsRedstone(id, extended)) onPistons.push([e.x, e.y, e.z]);
       }
     }
     if (unsupported.length > 0) {
@@ -156,7 +161,15 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
         severity: "error",
         category: "redstone_support",
         coords: unsupported.slice(0, 8),
-        message: `${unsupported.length} floor-mounted redstone block(s) have no solid supporting block below (first at ${unsupported[0].join(", ")}).`,
+        message: `${unsupported.length} floor-mounted redstone block(s) lack support below (first at ${unsupported[0].join(", ")}).`,
+      });
+    }
+    if (onPistons.length > 0) {
+      issues.push({
+        severity: "warning",
+        category: "redstone_support",
+        coords: onPistons.slice(0, 8),
+        message: `${onPistons.length} floor-mounted redstone block(s) will lose support when the piston below extends (first at ${onPistons[0].join(", ")}).`,
       });
     }
   }
@@ -229,7 +242,6 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
         id.endsWith("_carpet") ||
         id === "torch" ||
         id === "soul_torch" ||
-        id.endsWith("_pressure_plate") ||
         id === "flower_pot"
       ) {
         if (e.y > bounds.minY && !grid.has(e.x, e.y - 1, e.z)) {
@@ -294,7 +306,7 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
     for (const e of grid.entries()) {
       if (isStairsId(e.block.id) && !e.block.states?.facing) {
         missingStairs.push([e.x, e.y, e.z]);
-      } else if (isDirectionalRedstoneId(e.block.id) && !e.block.states?.facing) {
+      } else if (isDirectionalRedstoneId(e.block.id) && !e.block.states?.[e.block.id === "crafter" ? "orientation" : "facing"]) {
         missingRedstone.push([e.x, e.y, e.z]);
       }
     }
@@ -311,7 +323,7 @@ export function lintGrid(grid: VoxelGrid, options?: LintOptions): LintReport {
         severity: "error",
         category: "orientation",
         coords: missingRedstone.slice(0, 6),
-        message: `${missingRedstone.length} directional redstone block(s) have no explicit facing state (first at ${missingRedstone[0].join(", ")}).`,
+        message: `${missingRedstone.length} directional redstone block(s) lack a facing or orientation state (first at ${missingRedstone[0].join(", ")}).`,
       });
     }
   }
