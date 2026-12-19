@@ -1,7 +1,9 @@
 package dev.mcai;
 
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -18,6 +20,22 @@ abstract class McaiScreen extends Screen {
     }
 
     abstract void draw(GuiGraphicsExtractor g, int mx, int my);
+
+    final Font uiFont() {
+        return Ui.font(font);
+    }
+
+    final Ui.Btn btn(int left, int top, int width, int height, String label, Ui.Kind kind, Runnable action) {
+        return addRenderableWidget(new Ui.Btn(font, left, top, width, height, label, kind, action));
+    }
+
+    final Ui.Btn btn(int left, int top, int width, String label, Ui.Kind kind, Runnable action) {
+        return btn(left, top, width, 18, label, kind, action);
+    }
+
+    static Tooltip tip(String text) {
+        return Tooltip.create(Ui.text(text));
+    }
 
     //? if >=26.4 {
     @Override public void extractBackground(GuiGraphicsExtractor g) {
