@@ -6,8 +6,15 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.npc.villager.VillagerDataHolder;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -17,10 +24,14 @@ import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 
 final class WorldQuery {
     static final Map<ClientLevel, Set<ChunkPos>> loaded = new WeakHashMap<>();
     private static final int PAGE = 512;
+    private static final int ENTITY_LIMIT = 128;
+    private static final int DEFAULT_ENTITY_RADIUS = 32;
+    private static final int MAX_ENTITY_RADIUS = 512;
 
     static BlockPos pos(List<String> args, int start) {
         return new BlockPos(Integer.parseInt(args.get(start)), Integer.parseInt(args.get(start+1)), Integer.parseInt(args.get(start+2)));
@@ -153,9 +164,115 @@ final class WorldQuery {
                 }
                 session.reply(req, Map.of("counts", counts, "blocks", blocks, "total", count, "offset", offset));
             }
+            case "entities" -> session.reply(req, entities(mc, args));
             default -> throw new IllegalArgumentException("Unknown action");
         }
     }
+
+    static Map<String,Object> entities(Minecraft mc, List<String> args) {
+        if (mc.level == null || mc.player == null) throw new IllegalStateException("World unavailable");
+        if (args.size() > 2) throw new IllegalArgumentException("Use: entities [RADIUS] [TYPE]");
+        int radius = DEFAULT_ENTITY_RADIUS;
+        String filterKey = null;
+        EntityType<?> filter = null;
+        if (args.size() == 1) {
+            String first = args.getFirst();
+            if (first.matches("[+-]?\\d+(?:\\.\\d+)?")) radius = parseRadius(first);
+            else {
+                filterKey = entityKey(first);
+                filter = entityType(filterKey);
+            }
+        } else if (args.size() == 2) {
+            radius = parseRadius(args.get(0));
+            filterKey = entityKey(args.get(1));
+            filter = entityType(filterKey);
+        }
+        return collectEntities(mc.level.entitiesForRendering(), mc.player, mc.player.position(), radius, filterKey, filter);
+    }
+
+    private static int parseRadius(String raw) {
+        int radius;
+        try { radius = Integer.parseInt(raw); }
+        catch (NumberFormatException e) { throw new IllegalArgumentException("Choose a radius from 1 to " + MAX_ENTITY_RADIUS + " blocks."); }
+        if (radius < 1 || radius > MAX_ENTITY_RADIUS)
+            throw new IllegalArgumentException("Choose a radius from 1 to " + MAX_ENTITY_RADIUS + " blocks.");
+        return radius;
+    }
+
+    private static String entityKey(String raw) {
+        return raw.contains(":") ? raw : "minecraft:" + raw;
+    }
+
+    private static EntityType<?> entityType(String key) {
+        var id = Identifier.tryParse(key);
+        if (id == null) throw new IllegalArgumentException("Unknown entity type " + key);
+        return BuiltInRegistries.ENTITY_TYPE.getOptional(id)
+            .orElseThrow(() -> new IllegalArgumentException("Unknown entity type " + key));
+    }
+
+    static Map<String,Object> collectEntities(Iterable<? extends Entity> all, Entity self, Vec3 origin,
+            int radius, String filterKey, EntityType<?> filter) {
+        double limitSq = (double) radius * radius;
+        var counts = new TreeMap<String,Integer>();
+        var matches = new ArrayList<Entity>();
+        for (var entity : all) {
+            if (entity == null || entity == self || entity.isRemoved()) continue;
+            if (filter != null && entity.getType() != filter) continue;
+            if (!(entity.distanceToSqr(origin) <= limitSq)) continue;
+            counts.merge(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString(), 1, Integer::sum);
+            matches.add(entity);
+        }
+        matches.sort(Comparator.comparingDouble((Entity e) -> e.distanceToSqr(origin)).thenComparingInt(Entity::getId));
+        int limit = Math.min(matches.size(), ENTITY_LIMIT);
+        var list = new ArrayList<Map<String,Object>>(limit);
+        for (int i = 0; i < limit; i++) list.add(describeEntity(matches.get(i)));
+        var result = new LinkedHashMap<String,Object>();
+        result.put("radius", radius);
+        if (filterKey != null) result.put("type", filterKey);
+        result.put("total", matches.size());
+        if (matches.size() > ENTITY_LIMIT) result.put("truncated", true);
+        result.put("counts", counts);
+        result.put("entities", list);
+        return result;
+    }
+
+    static Map<String,Object> describeEntity(Entity entity) {
+        var info = new LinkedHashMap<String,Object>();
+        info.put("type", BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
+        var p = entity.position();
+        info.put("pos", new double[]{round2(p.x), round2(p.y), round2(p.z)});
+        var custom = entity.getCustomName();
+        if (custom != null) info.put("customName", custom.getString());
+        if (entity instanceof Player player) info.put("name", player.getPlainTextName());
+        if (entity instanceof LivingEntity living && !(living instanceof ArmorStand)) {
+            if (living.isBaby()) info.put("baby", true);
+            float health = living.getHealth(), max = living.getMaxHealth();
+            if (Float.isFinite(health) && health >= 0) {
+                info.put("health", round2(health));
+                if (Float.isFinite(max) && max > 0) info.put("maxHealth", round2(max));
+            }
+        }
+        if (entity instanceof VillagerDataHolder holder) {
+            var data = holder.getVillagerData();
+            if (data != null) {
+                if (data.profession() != null)
+                    data.profession().getRegisteredNameIfPresent().ifPresent(prof -> info.put("profession", prof));
+                info.put("level", data.level());
+                if (data.type() != null)
+                    data.type().getRegisteredNameIfPresent().ifPresent(t -> info.put("villagerType", t));
+            }
+        }
+        if (entity instanceof ItemEntity dropped) {
+            var stack = dropped.getItem();
+            if (!stack.isEmpty()) {
+                info.put("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+                info.put("count", stack.getCount());
+            }
+        }
+        return info;
+    }
+
+    private static double round2(double value) { return Math.round(value * 100.0) / 100.0; }
 
     static final class Search {
         final Session.Request request;

@@ -27,6 +27,9 @@ World inspection (reads live loaded chunks; queries other than status and invent
 - heightmap X Z WIDTH DEPTH [STEP]
   Samples WORLD_SURFACE Y values on a WIDTH x DEPTH grid starting at (X, Z) with spacing STEP (default 1; WIDTH * DEPTH <= 65,536).
   Returns: { surfaceY, step } with null for unloaded chunks.
+- entities [RADIUS] [TYPE]
+  Lists client-tracked entities within RADIUS blocks of the player (default 32, max 512), optionally filtered by entity type ID (minecraft: prefix optional; TYPE may be passed alone). Limited to entities synced by the server within tracking range.
+  Returns: { radius, type?, total, truncated?, counts, entities: [{ type, pos, customName?, name?, baby?, health?, maxHealth?, profession?, level?, villagerType?, item?, count? }] }. Up to 128 nearest entries (truncated: true when capped); counts covers all matches; name is set for players; baby is true for baby mobs; health/maxHealth are for living entities (excluding armor stands); profession/level/villagerType are for villagers and zombie villagers; item/count are for dropped items.
 
 Captures & snapshots:
 - capture [RADIUS | X Y Z X2 Y2 Z2]

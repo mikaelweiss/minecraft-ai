@@ -38,6 +38,7 @@ final class Agent {
         - ./mcai game find BLOCK_ID [OFFSET]: searches loaded chunks for non-air BLOCK_ID (512 matches per page).
         - ./mcai game region X Y Z X2 Y2 Z2 [OFFSET]: returns block counts and non-air blocks in a loaded inclusive box up to 262,144 positions (512 per page).
         - ./mcai game heightmap X Z WIDTH DEPTH [STEP]: returns WORLD_SURFACE Y grid (up to 65,536 samples; null where unloaded).
+        - ./mcai game entities [RADIUS] [TYPE]: lists client-tracked entities within RADIUS blocks (default 32, max 512), optionally filtered by entity TYPE ID (up to 128 nearest with type, pos, customName/name, baby, health/maxHealth, villager profession/level/villagerType, and dropped item/count).
         - ./mcai game capture [RADIUS | X Y Z X2 Y2 Z2]: captures a loaded area (default radius 12, range 1-31, or box up to 262,144 positions) into area.nbt and capture.json.
         - ./mcai game snapshot [RADIUS | X Y Z X2 Y2 Z2]: flushes and copies the full single-player world save into copies/world-* with area.nbt, capture.json, snapshot.txt, and mcai.json. Pauses the game while flushing and copying; waits for in-chat confirmation unless bypass is enabled.
         - ./mcai game mark NAME [X Y Z [DIMENSION]]: saves a named coordinate in guide.json (defaults to player position and dimension).
