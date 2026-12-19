@@ -17,7 +17,7 @@ if (args[0] === "game") {
   process.env.MCAI_RUN_DIR = join(cwd, ".trials");
   process.env.MCAI_CACHE_DIR = join(import.meta.dir, "../../cache");
   mkdirSync(process.env.MCAI_CACHE_DIR, { recursive: true });
-  if (["prepare", "experiment", "source", "sim"].includes(args[0])) {
+  if (["prepare", "experiment", "source", "sim", "check"].includes(args[0])) {
     const { javaBin } = await import("../scripts/jdk");
     process.env.PATH = (await javaBin()) + ":" + process.env.PATH;
   }

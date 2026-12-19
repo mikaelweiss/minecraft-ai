@@ -11,10 +11,12 @@ import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.world.level.gamerules.GameRuleMap;
 import java.util.ArrayList;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.nbt.NbtAccounter;
@@ -113,7 +115,11 @@ final class TestWorld {
     }
 
     private void loadArea() throws Throwable {
-        var chunks = area().intersectingChunks().toList();
+        loadChunks(area());
+    }
+
+    private void loadChunks(BoundingBox box) throws Throwable {
+        var chunks = box.intersectingChunks().toList();
         for (var chunk : chunks) level.setChunkForced(chunk.x(), chunk.z(), true);
         long start = System.nanoTime();
         while (chunks.stream().anyMatch(chunk ->
@@ -123,6 +129,33 @@ final class TestWorld {
             step();
             Thread.sleep(1);
         }
+    }
+
+    void setTime(long ticks) {
+        level.dimensionType().defaultClock().ifPresent(clock ->
+            level.clockManager().setTotalTicks(clock, ticks));
+        level.updateSkyBrightness();
+    }
+
+    void flushLight() throws Throwable {
+        flushLight(16);
+    }
+
+    void flushLight(int margin) throws Throwable {
+        var chunks = level.getChunkSource();
+        var light = chunks.getLightEngine();
+        var box = margin > 0 ? area().inflatedBy(margin, 0, margin) : area();
+        var futures = new ArrayList<CompletableFuture<?>>();
+        box.intersectingChunks().forEach(chunk -> futures.add(light.waitForPendingTasks(chunk.x(), chunk.z())));
+        var all = CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new));
+        long start = System.nanoTime();
+        while (!all.isDone() || light.hasLightWork()) {
+            check(elapsed(start) < 30000, "Light engine never settled");
+            while (chunks.pollTask()) {}
+            light.tryScheduleUpdate();
+            Thread.sleep(1);
+        }
+        all.join();
     }
 
     Iterable<BlockEntity> blockEntities() {
@@ -151,7 +184,11 @@ final class TestWorld {
         for (int i = 0; i < ticks; i++) step();
     }
 
-    void place(Path file) throws Throwable {
+    Vec3i place(Path file) throws Throwable {
+        return place(file, 0);
+    }
+
+    Vec3i place(Path file, int margin) throws Throwable {
         var data = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
         var lookup = level.registryAccess().lookupOrThrow(Registries.BLOCK);
         var load = StructureTemplate.class.getMethod("load", net.minecraft.core.HolderGetter.class, net.minecraft.nbt.CompoundTag.class);
@@ -163,14 +200,14 @@ final class TestWorld {
             template = (StructureTemplate)load.invoke(null, lookup, data);
         }
         var size = template.getSize();
-        var corner = ORIGIN.offset(size.getX() - 1, size.getY() - 1, size.getZ() - 1);
+        var corner = ORIGIN.offset(Math.max(0, size.getX() - 1), Math.max(0, size.getY() - 1), Math.max(0, size.getZ() - 1));
         check(corner.getY() <= level.getMaxY(), "Structure exceeds world height");
-        if (!area().isInside(corner)) {
-            end = BlockPos.max(end, corner);
-            loadArea();
-        }
+        boolean expanded = !area().isInside(corner);
+        if (expanded) end = BlockPos.max(end, corner);
+        if (expanded || margin > 0) loadChunks(margin > 0 ? area().inflatedBy(margin, 0, margin) : area());
         check(template.placeInWorld(level, ORIGIN, ORIGIN, new StructurePlaceSettings(),
             level.getRandom(), Block.UPDATE_CLIENTS), "Placement failed for " + file);
+        return size;
     }
 
     static double elapsed(long start) {

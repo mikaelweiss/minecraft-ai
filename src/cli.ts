@@ -605,6 +605,38 @@ const SIM_COMMANDS: Record<string, Command> = {
   },
 };
 
+const CHECK_COMMANDS: Record<string, Command> = {
+  spawn: {
+    args: "<file>",
+    flags: { time: "night", json: null, dimension: "overworld", world: "snapshot", ...EXPORT },
+    summary: "Report hostile-mob spawnable positions in or on a schematic using the game's spawn rules and light engine",
+    help: `Accepts .litematic, .ts, .schem, .nbt, and .mcfunction.
+--time accepts night (default, 18000), midnight (18000), day (1000), noon (6000), dusk (13000), dawn (23000), or a tick count.
+--dimension selects overworld (default), nether, or end.
+--world <snapshot> runs against a disposable copy of a mod snapshot at its original coordinates and dimension.
+--json prints structured output with per-layer and flat position lists.`,
+    async run(input) {
+      const { checkSpawn, formatSpawnReport, normalizeDimension, parseSpawnTime, SpawnCheckUsageError } = await import(
+        "./check-spawn"
+      );
+      try {
+        parseSpawnTime(input.str("time"));
+        normalizeDimension(input.str("dimension"));
+        const report = await checkSpawn(input.args[0], {
+          time: input.str("time"),
+          dimension: input.str("dimension"),
+          world: input.str("world"),
+          exportName: input.str("export"),
+        });
+        console.log(input.bool("json") ? JSON.stringify(report, null, 2) : formatSpawnReport(report));
+      } catch (err) {
+        if (err instanceof SpawnCheckUsageError) throw new UsageError(err.message);
+        throw err;
+      }
+    },
+  },
+};
+
 const COMMANDS: Record<string, Command> = {
   update: {
     summary: "Install the latest stable release and refresh selected skills",
@@ -672,6 +704,11 @@ const COMMANDS: Record<string, Command> = {
     flags: EXPORT,
     summary: "Run the block physics and redstone linter",
     run: lint,
+  },
+  check: {
+    args: "<subcommand>",
+    summary: "Run simulator checks on schematics and builds",
+    subcommands: CHECK_COMMANDS,
   },
   view: {
     args: "<fileA> [fileB]",

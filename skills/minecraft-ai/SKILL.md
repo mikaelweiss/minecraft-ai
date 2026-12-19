@@ -50,6 +50,14 @@ Renders a first-person perspective PNG from inside or near `<file>`.
 ### `mcai lint <file> [--export name]`
 Runs the static block-physics and redstone linter (`floating`, `redstone_support`, `attachment`, `part_overlap`, `symmetry`, `orientation`). Prints the lint report and exits with code `0` when error-free (including warnings) or `2` when errors are reported.
 
+### `mcai check spawn <file> [--time night] [--dimension overworld] [--world snapshot] [--export name] [--json]`
+Runs `<file>` inside a `GameTestServer` world and reports hostile-mob spawnable positions in and on the build using Minecraft's `SpawnPlacements`, `Monster.isDarkEnoughToSpawn`, `Mob` spawn rules/obstruction checks, and light engine.
+- `--time <spec>`: `night` (default, `18000`), `midnight` (`18000`), `day` (`1000`), `noon` (`6000`), `dusk` (`13000`), `dawn` (`23000`), or a nonnegative tick count.
+- `--dimension <dim>`: `overworld` (default), `nether`, or `end`.
+- `--world <snapshot>`: runs against a disposable copy of a mod world snapshot at its original coordinates and dimension.
+- `--export <name>`: named `part()` export for `.ts` inputs.
+- `--json`: prints structured JSON (`file`, `label`, `time`, `ticks`, `skyDarken`, `dimension`, `size`, `origin`, `count`, `layers`, `positions`) instead of the layer-grouped text summary.
+
 ### `mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]`
 Starts a local HTTP server (default port `3456`) serving an interactive 3D browser viewer for `<fileA>`, or a side-by-side comparison when `[fileB]` is provided.
 
@@ -88,7 +96,9 @@ public class Trial {
 - `TestWorld.launch(world -> { ... })`: boots the server with auto-save off, force-loads the test area, runs the trial, and shuts down. Fresh worlds start with a 16×16×16 area and `ADVANCE_TIME`, `ADVANCE_WEATHER`, and `SPAWN_MOBS` set to `false`.
 - `TestWorld.ORIGIN`: `BlockPos` at `(0, 64, 0)`, or the snapshot's minimum corner when `--world` is set.
 - `world.level`: live `ServerLevel` (Overworld by default, or the snapshot's dimension with `--world`).
-- `world.place(Path file)`: loads and places a structure `.nbt` at `TestWorld.ORIGIN`, expanding and force-loading intersecting chunks as needed.
+- `world.place(Path file)` / `world.place(Path file, int margin)`: loads and places a structure `.nbt` at `TestWorld.ORIGIN`, expanding and force-loading intersecting chunks (plus an optional horizontal block `margin`), and returns its `Vec3i` size.
+- `world.setTime(long ticks)`: sets the dimension's default world clock to `ticks` and updates sky brightness.
+- `world.flushLight()` / `world.flushLight(int margin)`: drains pending light-engine updates across the test area plus an optional horizontal block `margin` (default `16`).
 - `world.step()` / `world.step(int ticks)`: advances the server by 1 or `ticks` game ticks without idle throttling and drains pending chunk/light tasks across dimensions.
 - `world.blockEntities()`: returns `Iterable<BlockEntity>` in chunks intersecting the test area.
 - `world.clearBlocks()`: clears non-air blocks in the test area without side effects.

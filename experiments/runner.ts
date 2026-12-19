@@ -4,7 +4,22 @@ import { basename, delimiter, join, resolve } from "node:path";
 import { unzipSync } from "fflate";
 import { MINECRAFT_VERSION, ensureServerJar } from "../src/mojang";
 
-export async function runExperiment(group: string, main: string, args: string[], prepare?: (cwd: string) => void, snapshot?: string) {
+export interface RunExperimentOptions {
+  quiet?: boolean;
+  props?: string[];
+  cleanup?: boolean;
+  after?: (cwd: string) => void;
+}
+
+export async function runExperiment(
+  group: string,
+  main: string,
+  args: string[],
+  prepare?: (cwd: string) => void,
+  snapshot?: string,
+  options?: RunExperimentOptions,
+): Promise<{ cwd: string; maxRSS: number }> {
+  const quiet = options?.quiet === true;
   const root = resolve(process.env.MCAI_RUN_DIR ?? resolve(import.meta.dir, "../out"), group);
   const cache = resolve(root, "../benchmark");
   const libs = join(cache, "jars");
@@ -23,18 +38,28 @@ export async function runExperiment(group: string, main: string, args: string[],
   });
 
   function run(cmd: string[]) {
-    const result = Bun.spawnSync(cmd, { cwd, stdout: "inherit", stderr: "inherit" });
-    if (!result.success) throw new Error(`${cmd[0]} exited with status ${result.exitCode}`);
+    const result = Bun.spawnSync(cmd, {
+      cwd,
+      stdout: quiet ? "pipe" : "inherit",
+      stderr: quiet ? "pipe" : "inherit",
+    });
+    if (!result.success) {
+      const detail = quiet
+        ? [result.stderr?.toString("utf8").trim(), result.stdout?.toString("utf8").trim()].filter(Boolean).join("\n")
+        : "";
+      throw new Error(detail ? `${cmd[0]} exited with status ${result.exitCode}\n${detail}` : `${cmd[0]} exited with status ${result.exitCode}`);
+    }
     return result.resourceUsage;
   }
 
-  console.log(`Experiment directory: ${cwd}`);
-  prepare?.(cwd);
+  if (!quiet) console.log(`Experiment directory: ${cwd}`);
   const cp = [cwd, ...paths].join(delimiter);
-  run(["javac", "-proc:none", "-cp", cp, "-d", cwd, join(import.meta.dir, "TestWorld.java"), main]);
   const props: string[] = [];
   const target = join(cwd, "worlds/test");
+  let maxRSS = 0;
   try {
+    prepare?.(cwd);
+    run(["javac", "-proc:none", "-cp", cp, "-d", cwd, join(import.meta.dir, "TestWorld.java"), main]);
     if (snapshot) {
       const meta = JSON.parse(readFileSync(join(snapshot, "mcai.json"), "utf8"));
       if (meta.version !== MINECRAFT_VERSION || !existsSync(join(snapshot, "level.dat"))) throw new Error("Expected a matching Minecraft AI world snapshot");
@@ -48,10 +73,15 @@ export async function runExperiment(group: string, main: string, args: string[],
         return true;
       } });
     }
+    if (options?.props?.length) props.push(...options.props);
     const usage = run(["java", ...props, "-Xms512m", "-Xmx2g", "-cp", cp, basename(main, ".java"), ...args]);
-    console.log(`Peak JVM memory: ${(usage.maxRSS / 1024 ** 2).toFixed(1)} MiB`);
+    maxRSS = usage.maxRSS;
+    if (!quiet) console.log(`Peak JVM memory: ${(usage.maxRSS / 1024 ** 2).toFixed(1)} MiB`);
+    options?.after?.(cwd);
   } finally {
     if (snapshot) rmSync(target, { recursive: true, force: true });
+    if (options?.cleanup) rmSync(cwd, { recursive: true, force: true });
   }
-  if (existsSync(join(cwd, "results.csv"))) console.log(`Results: ${join(cwd, "results.csv")}`);
+  if (!quiet && existsSync(join(cwd, "results.csv"))) console.log(`Results: ${join(cwd, "results.csv")}`);
+  return { cwd, maxRSS };
 }
