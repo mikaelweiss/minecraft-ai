@@ -7,8 +7,8 @@ In TypeScript: import { game } from "./world"; await game("block", x, y, z).
 
 World inspection (reads live loaded chunks; queries other than status require the player to remain in the request's original dimension):
 - status
-  Reads live player and world state.
-  Returns: { dimension, player, facing, target, mode, singleplayer, canBuild, guide, schematics, snapshot? }.
+  Reads live player, world, and server state.
+  Returns: { dimension, timeOfDay?, day?, gameTime, player, facing, target, mode, difficulty, hardcore?, mayBuild, singleplayer, multiplayer, canBuild, viewDistance, simulationDistance, server?: { brand?, version?, protocol?, ip?, name?, motd?, lan?, realm? }, guide, schematics, snapshot? }.
 - block X Y Z
   Reads one loaded block at (X, Y, Z).
   Returns: { pos, id, states }.

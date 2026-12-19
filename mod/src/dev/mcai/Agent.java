@@ -31,7 +31,7 @@ final class Agent {
         - ./mcai source [ClassName]: prints the decompiled Minecraft server source directory or matching Java file paths.
         - ./mcai experiment <Trial.java> [--build file] [--world snapshot]: runs a Java trial in an unthrottled TestWorld (no players or Fabric mods). --build provides input.nbt (e.g. area.nbt); --world runs a disposable copy of a snapshot at its original coordinates (its mcai.json records the captured area). ./mcai experiment --help prints the Java API.
         - ./mcai game help: prints the full live-game tool reference and JSON return shapes (also importable in TS from ./world).
-        - ./mcai game status: returns live player position, facing, target block, dimension, mode, singleplayer, canBuild, guide, schematics, and snapshot path.
+        - ./mcai game status: returns live player position, facing, target block, dimension, time, mode, difficulty, build flags (mayBuild, canBuild), singleplayer/multiplayer, view/simulation distance, server info (brand, version, protocol, ip, name, motd, lan/realm), guide, schematics, and snapshot path.
         - ./mcai game block X Y Z: returns {pos, id, states} for a loaded block.
         - ./mcai game inventory X Y Z: returns item counts for a loaded single-player container (refuses unopened loot containers).
         - ./mcai game find BLOCK_ID [OFFSET]: searches loaded chunks for non-air BLOCK_ID (512 matches per page).

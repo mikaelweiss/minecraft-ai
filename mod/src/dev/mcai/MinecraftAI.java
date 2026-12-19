@@ -9,11 +9,15 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
+import net.minecraft.SharedConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import com.mojang.blaze3d.platform.InputConstants;
 
 public final class MinecraftAI implements ClientModInitializer {
@@ -209,18 +213,75 @@ final class Session {
 
     private Map<String,Object> context() throws IOException {
         var info = new LinkedHashMap<String,Object>();
+        var level = mc.level;
+        var local = mc.getSingleplayerServer();
         info.put("dimension", Area.dimension(mc));
+        if (!level.dimensionType().hasFixedTime() && level.dimensionType().defaultClock().isPresent()) {
+            long clock = level.getDefaultClockTime();
+            info.put("timeOfDay", Math.floorMod(clock, SharedConstants.TICKS_PER_GAME_DAY));
+            info.put("day", Math.floorDiv(clock, SharedConstants.TICKS_PER_GAME_DAY));
+        }
+        info.put("gameTime", level.getGameTime());
         info.put("player", Area.xyz(mc.player.blockPosition()));
         info.put("facing", mc.player.getDirection().getName());
         info.put("target", Area.xyz(Area.focus(mc)));
-        info.put("mode", mc.player.gameMode().getName());
-        info.put("singleplayer", mc.getSingleplayerServer() != null);
+        var mode = mc.gameMode != null ? mc.gameMode.getPlayerMode() : null;
+        if (mode == null) mode = mc.player.gameMode();
+        if (mode != null) info.put("mode", mode.getName());
+        info.put("difficulty", level.getDifficulty().getSerializedName());
+        if (level.getLevelData().isHardcore()) info.put("hardcore", true);
+        info.put("mayBuild", mc.player.mayBuild());
+        info.put("singleplayer", local != null);
+        info.put("multiplayer", mc.isMultiplayerServer());
         info.put("canBuild", canBuild());
+        info.put("viewDistance", mc.options.getEffectiveRenderDistance());
+        int sim = level.getServerSimulationDistance();
+        info.put("simulationDistance", sim > 0 ? sim : mc.options.simulationDistance().get());
+        var server = serverInfo(mc, local);
+        if (!server.isEmpty()) info.put("server", server);
         info.put("guide", guide);
         info.put("schematics", Placements.list());
         Path snapshot = dir.resolve("snapshot.txt");
         if (Files.exists(snapshot)) info.put("snapshot", Files.readString(snapshot));
         return info;
+    }
+
+    static Map<String,Object> serverInfo(Minecraft mc, MinecraftServer local) {
+        var server = new LinkedHashMap<String,Object>();
+        ClientPacketListener conn = mc.getConnection();
+        String brand = clean(conn != null ? conn.serverBrand() : null);
+        if (brand == null && local != null) brand = clean(local.getServerModName());
+        if (brand != null) server.put("brand", brand);
+        if (local != null) {
+            var current = SharedConstants.getCurrentVersion();
+            server.put("version", current.name());
+            server.put("protocol", current.protocolVersion());
+            if (local.isPublished()) server.put("lan", true);
+            return server;
+        }
+        ServerData data = conn != null ? conn.getServerData() : null;
+        if (data != null) {
+            if (data.ip != null && !data.ip.isBlank()) server.put("ip", data.ip.strip());
+            String name = clean(data.name);
+            if (name != null && !name.equals(server.get("ip"))) server.put("name", name);
+            String version = clean(data.version);
+            if (version != null) server.put("version", version);
+            if (data.protocol > 0) server.put("protocol", data.protocol);
+            String motd = clean(data.motd);
+            if (motd != null) server.put("motd", motd);
+            if (data.isLan()) server.put("lan", true);
+            else if (data.isRealm()) server.put("realm", true);
+        }
+        return server;
+    }
+
+    static String clean(Component component) {
+        return component == null ? null : clean(component.getString());
+    }
+
+    static String clean(String text) {
+        text = ChatFormatting.stripFormatting(text);
+        return text == null || text.isBlank() ? null : text.strip();
     }
 
     boolean canSend() {
