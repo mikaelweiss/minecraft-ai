@@ -110,7 +110,7 @@ final class Placements {
         return id;
     }
 
-    private static Rotation rotation(int degrees) {
+    static Rotation rotation(int degrees) {
         if (degrees % 90 != 0) throw new IllegalArgumentException("Use multiples of 90 degrees");
         return Rotation.values()[Math.floorMod(degrees, 360)/90];
     }

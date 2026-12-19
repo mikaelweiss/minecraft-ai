@@ -92,6 +92,11 @@ final class Session {
     private String jobDimension;
     private boolean published;
     private Library.Saved updated;
+    private final Set<String> canceled = new HashSet<>();
+    private String abortedUpdate;
+    private String abortedUpdateDraft;
+    private boolean abortedUpdateCanceled;
+    private final Set<UUID> abortedUpdateTargets = new HashSet<>();
     private boolean handled;
     WorldQuery.Search search;
     record Point(String dimension, int[] pos) {}
@@ -272,6 +277,8 @@ final class Session {
         handled = false;
         published = false;
         updated = null;
+        canceled.clear();
+        clearAbortedUpdate();
         var selected = tool;
         var choice = book.settings.choice(tool);
         var task = new Agent();
@@ -330,6 +337,8 @@ final class Session {
         var server = mc.getSingleplayerServer();
         if (copy && server == null) throw new IllegalStateException("Full copies require single-player.");
         var args = request.args();
+        if (args.size() != 0 && args.size() != 1 && args.size() != 6)
+            throw new IllegalArgumentException("Specify a radius (1-31) or box corners X Y Z X2 Y2 Z2.");
         var area = args.size() == 6 ? Area.box(mc, WorldQuery.pos(args,0), WorldQuery.pos(args,3))
             : Area.current(mc, args.isEmpty() ? 12 : Integer.parseInt(args.getFirst()));
         capturing = true;
@@ -386,9 +395,90 @@ final class Session {
                 pending.name() + " · " + pending.location() + " · " + MinecraftAI.chatKey()));
     }
 
+    private static String cancelKey(Request req) {
+        return switch (req.action) {
+            case "snapshot", "preview", "place" -> req.action;
+            default -> req.action + ":" + (req.args.isEmpty() ? "" : req.args.getFirst());
+        };
+    }
+
+    private void recordAbortedUpdate(SchematicUpdate update, boolean wasCanceled) {
+        abortedUpdate = update.name();
+        abortedUpdateDraft = update.draft();
+        abortedUpdateCanceled = abortedUpdateCanceled || wasCanceled;
+        for (var p : update.placements()) abortedUpdateTargets.add(p.id());
+    }
+
+    private void recordFailedUpdate(Request req) {
+        if (abortedUpdate == null) abortedUpdate = req.args.isEmpty() ? "schematic" : req.args.getFirst();
+        if (!req.args.isEmpty()) {
+            try { abortedUpdateTargets.add(UUID.fromString(req.args.getFirst())); }
+            catch (IllegalArgumentException ignored) {}
+        }
+        Path draft = dir.resolve("out/build.litematic");
+        if (Library.schematic(draft)) {
+            try { abortedUpdateDraft = Library.hash(draft); }
+            catch (IOException ignored) {}
+        }
+    }
+
+    private void clearAbortedUpdate() {
+        abortedUpdate = null;
+        abortedUpdateDraft = null;
+        abortedUpdateCanceled = false;
+        abortedUpdateTargets.clear();
+    }
+
+    private UUID targetId(Request req) {
+        if (req.args.isEmpty()) {
+            var latest = placements.latest();
+            return latest == null ? null : latest.placement.getHashId();
+        }
+        try { return UUID.fromString(req.args.getFirst()); }
+        catch (IllegalArgumentException ignored) { return null; }
+    }
+
+    private void checkGuardrails(Request req) throws IOException {
+        if (canceled.contains(cancelKey(req)) || (req.args.isEmpty() && placements.latest() != null
+                && canceled.contains(req.action + ":" + placements.latest().placement.getHashId())))
+            throw new IOException(req.action + " was canceled by the player.");
+        Path draft = dir.resolve("out/build.litematic");
+        if (updated != null && (req.action.equals("preview") || req.action.equals("save"))
+                && Library.schematic(draft) && updated.digest().equals(Library.hash(draft)))
+            throw new IOException("Already updated " + updated.name() + ". No new file or placement needed.");
+        if (abortedUpdate == null) return;
+        String reason = abortedUpdateCanceled ? "was canceled by the player" : "failed";
+        if (req.action.equals("save") || req.action.equals("preview")) {
+            boolean sameDraft = abortedUpdateDraft != null && Library.schematic(draft)
+                && abortedUpdateDraft.equals(Library.hash(draft));
+            if (abortedUpdateCanceled || sameDraft)
+                throw new IOException("Update of " + abortedUpdate + " " + reason
+                    + "; cannot save or preview a fallback copy in this turn.");
+        }
+        if ((req.action.equals("hide") || req.action.equals("unload")) && !abortedUpdateTargets.isEmpty()) {
+            UUID id = targetId(req);
+            if (id != null && abortedUpdateTargets.contains(id))
+                throw new IOException("Update of " + abortedUpdate + " " + reason
+                    + "; cannot " + req.action + " its placement in this turn.");
+        }
+    }
+
     void decide(Permission permission, boolean approved) {
         if (permission == null || permission != pending) return;
-        if (!approved) { deny("Canceled"); return; }
+        if (!approved) {
+            if (talking()) {
+                canceled.add(cancelKey(permission.request()));
+                if (permission.placement() != null)
+                    canceled.add(permission.request().action() + ":" + permission.placement().getHashId());
+                if (permission.update() != null) {
+                    canceled.add("update:" + permission.name());
+                    for (var p : permission.update().placements()) canceled.add("update:" + p.id());
+                    recordAbortedUpdate(permission.update(), true);
+                }
+            }
+            deny("Canceled");
+            return;
+        }
         pending = null;
         var req = permission.request();
         try {
@@ -404,7 +494,13 @@ final class Session {
             execute(permission.request(),permission.dimension());
             return;
         }
-        permission.update().apply(this);
+        try {
+            permission.update().apply(this);
+        } catch (Exception ex) {
+            if (talking()) recordAbortedUpdate(permission.update(), false);
+            throw ex;
+        }
+        clearAbortedUpdate();
         updated = new Library.Saved(permission.name(),permission.update().draft());
         status = "Updated " + permission.name();
         reply(permission.request(),status + ". The file and linked placements are up to date.");
@@ -412,6 +508,7 @@ final class Session {
 
     private void deny(String message) {
         if (pending == null) return;
+        if (talking() && pending.update() != null) recordAbortedUpdate(pending.update(), false);
         var req = pending.request();
         pending = null;
         error(req, new IOException(message));
@@ -426,6 +523,7 @@ final class Session {
     }
 
     void error(Request request, Exception ex) {
+        if (talking() && "update".equals(request.action())) recordFailedUpdate(request);
         String message = Objects.toString(ex.getMessage(), "Check command arguments");
         if (request.id == null) status = message;
         Workspace.reply(dir, request.id, false, message);
@@ -437,10 +535,7 @@ final class Session {
         try {
             if (chat.archived() || closed) throw new IOException("Chat is closed");
             String dimension = talking() && req.id != null ? jobDimension : Area.dimension(mc);
-            if (talking() && updated!=null && (req.action.equals("preview") || req.action.equals("save"))
-                    && updated.digest().equals(Library.hash(dir.resolve("out/build.litematic")))) {
-                throw new IOException("Already updated " + updated.name() + ". No new file or placement needed.");
-            }
+            if (talking()) checkGuardrails(req);
             if (Permission.ACTIONS.contains(req.action))
                 request(req, dimension, talking() ? target : Area.focus(mc));
             else execute(req, dimension);

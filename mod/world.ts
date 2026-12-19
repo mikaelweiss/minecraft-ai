@@ -1,24 +1,81 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 
 export const help = `./mcai game ACTION [ARGS]
-status | block X Y Z | inventory X Y Z (single-player)
-find BLOCK_ID [OFFSET] searches loaded chunks. region X Y Z X2 Y2 Z2 [OFFSET] returns counts and non-air blocks. Pages contain up to 512 matches.
-heightmap X Z WIDTH DEPTH [STEP] returns surface Y rows, null where unloaded.
-capture [RADIUS | X Y Z X2 Y2 Z2] writes area.nbt and capture.json for simulation.
-snapshot [RADIUS | X Y Z X2 Y2 Z2] saves a full single-player copy. Only on explicit player request. Can pause play.
-mark NAME [X Y Z [DIMENSION]] saves a point. guide NAME displays it. guide without a name clears guidance.
-schematics lists all Litematica placements by ID and this chat's saved plans. library lists files.
-load FILE X Y Z [ROTATION] loads a library placement at its origin.
-update ID_OR_FILE revises a schematic in place from out/build.litematic. Use a placement ID or relative library path.
-For edits, build the draft and call update directly. It saves and refreshes linked placements with one approval.
-save --new "Descriptive name" creates a separate schematic. Only for a new design or an explicitly requested copy.
-Never replace an existing design with save, preview, hide or unload, even if update fails or is canceled.
-preview [X Y Z [ROTATION]] adds out/build.litematic at its minimum corner or fits it near the original target.
-move ID DX DY DZ | rotate ID DEGREES | hide ID | show ID | unload ID
-place requests the latest enabled preview from this chat in empty space in private Creative.
-Placement changes wait for in-chat permission unless bypass is enabled.
-Use absolute XYZ, dimension IDs and clockwise multiples of 90 degrees. Results are JSON.
-In TypeScript import {game} from "./world" and await game("block", x, y, z).`;
+IPC bridge to the running Minecraft client. Results are JSON (or plain strings for status replies).
+Coordinates are absolute world XYZ integers unless noted; dimensions are namespaced IDs (e.g. minecraft:overworld); rotations are clockwise multiples of 90 degrees (0, 90, 180, 270).
+In TypeScript: import { game } from "./world"; await game("block", x, y, z).
+
+World inspection (reads live loaded chunks; queries other than status require the player to remain in the request's original dimension):
+- status
+  Reads live player and world state.
+  Returns: { dimension, player, facing, target, mode, singleplayer, canBuild, guide, schematics, snapshot? }.
+- block X Y Z
+  Reads one loaded block at (X, Y, Z).
+  Returns: { pos, id, states }.
+- inventory X Y Z
+  Reads item counts in a loaded container at (X, Y, Z). Requires single-player; refuses unopened loot containers.
+  Returns: { [itemId]: count }.
+- find BLOCK_ID [OFFSET]
+  Scans all loaded chunks for non-air BLOCK_ID (minecraft: prefix optional). Paginated in pages of 512.
+  Returns: { block, positions, total, offset, chunks, unloaded }.
+- region X Y Z X2 Y2 Z2 [OFFSET]
+  Reads all non-air blocks in the inclusive loaded box (up to 262,144 positions). Paginated in pages of 512.
+  Returns: { counts, blocks, total, offset }.
+- heightmap X Z WIDTH DEPTH [STEP]
+  Samples WORLD_SURFACE Y values on a WIDTH x DEPTH grid starting at (X, Z) with spacing STEP (default 1; WIDTH * DEPTH <= 65,536).
+  Returns: { surfaceY, step } with null for unloaded chunks.
+
+Captures & snapshots:
+- capture [RADIUS | X Y Z X2 Y2 Z2]
+  Captures loaded blocks and entities in a box (radius 1-31 around player, default 12, or explicit corners up to 262,144 positions) to area.nbt and capture.json for offline inspection or ./mcai experiment --build area.nbt.
+  Returns: capture context JSON.
+- snapshot [RADIUS | X Y Z X2 Y2 Z2]
+  Flushes and copies the entire single-player world save into copies/world-* alongside area.nbt, capture.json, snapshot.txt, and <snapshot>/mcai.json for ./mcai experiment --world <snapshot>.
+  Pauses the game while flushing and copying the save. Requires single-player and in-chat confirmation (unless bypass is enabled).
+  Returns: capture context JSON with the relative snapshot path.
+
+Marks & HUD guide:
+- mark NAME [X Y Z [DIMENSION]]
+  Saves a named coordinate in guide.json (persists across dimensions and messages). Defaults to the player's current position and dimension.
+  Returns: { marks, active }.
+- guide [NAME]
+  Displays a saved mark's coordinates and live delta on the player's actionbar HUD while in that dimension, or clears the active guide when NAME is omitted.
+  Returns: { marks, active }.
+
+Schematics & Litematica placements (actions requiring confirmation pause up to 10 minutes for in-chat approval unless bypass is enabled):
+- schematics
+  Lists all loaded Litematica placements (with UUIDs, origins, rotations, mirror, locked/enabled state, region count), loaded schematic files, and saved placement plans across open chats.
+  Returns: { loaded, schematics, saved }.
+- library
+  Lists all .litematic files in the Litematica schematics directory.
+  Returns: sorted array of relative .litematic paths.
+- save [--new] NAME
+  Saves out/build.litematic as <library>/Minecraft AI/<NAME>.litematic and records out/saved.json. Rejects generic names, path separators, and names already in the library; requires --new when any placement, saved plan, or out/saved.json exists; refuses fallback saves after a failed or canceled update in the same turn. When a reply finishes after save with no subsequent preview, update, hide, or unload, the mod automatically requests a preview.
+  Returns: relative library path string.
+- update ID_OR_FILE
+  Replaces an existing library schematic (and matching workspace preview copies) in place from out/build.litematic, preserving its metadata name and reloading all linked Litematica placements. ID_OR_FILE is a placement UUID from schematics or a relative path from library. Requires matching region names, unlocked placements, no unsaved Litematica edits, and in-chat confirmation (unless bypass is enabled).
+  Returns: status string.
+- preview [X Y Z [ROTATION]]
+  Loads out/build.litematic (matching out/saved.json, single-region, zero-based, up to 262,144 blocks) as a Litematica placement. Places its post-rotation minimum corner at X Y Z with clockwise ROTATION, or reads out/placement.json ({"x":0,"y":64,"z":0,"rotation":0}), or auto-fits near the request's target block. Requires in-chat confirmation (unless bypass is enabled).
+  Returns: status string with origin, rotation, conflict count, and placement UUID.
+- load FILE X Y Z [ROTATION]
+  Loads a library .litematic FILE at origin (X, Y, Z) with clockwise ROTATION (default 0). Requires in-chat confirmation (unless bypass is enabled).
+  Returns: new placement UUID string.
+- move ID DX DY DZ
+  Shifts unlocked placement ID by relative integer offset (DX, DY, DZ). Requires in-chat confirmation (unless bypass is enabled).
+  Returns: status string.
+- rotate ID DEGREES
+  Rotates unlocked placement ID clockwise by DEGREES (multiple of 90, added to current rotation). Requires in-chat confirmation (unless bypass is enabled).
+  Returns: status string.
+- hide [ID] | show [ID]
+  Disables or enables unlocked placement ID (defaults to this chat's latest preview; show can restore a hidden saved plan in the current dimension). Requires in-chat confirmation (unless bypass is enabled).
+  Returns: status string.
+- unload [ID]
+  Removes unlocked placement ID (defaults to this chat's latest preview) from Litematica (and unloads its schematic if no other placements remain). Requires in-chat confirmation (unless bypass is enabled).
+  Returns: status string.
+- place
+  Places real blocks for this chat's latest enabled preview into empty (air) loaded space. Requires canBuild (private single-player Creative, not open to LAN) and in-chat confirmation (unless bypass is enabled). Rolls back atomically on conflict; undoable from the chat panel.
+  Returns: status string with placed block count.`;
 
 export async function game(action: string, ...args: (string | number)[]) {
   if (action === "help") return help;
@@ -27,7 +84,7 @@ export async function game(action: string, ...args: (string | number)[]) {
   const response = "responses/" + id + ".json";
   writeFileSync(request + ".tmp", JSON.stringify({ action, args: args.map(String), id, time: Date.now() }));
   renameSync(request + ".tmp", request + ".json");
-  const permission = ["update", "preview", "load", "show", "hide", "move", "rotate", "unload", "place"].includes(action);
+  const permission = ["snapshot", "update", "preview", "load", "show", "hide", "move", "rotate", "unload", "place"].includes(action);
   const end = Date.now() + (permission ? 600000 : 60000);
   while (!existsSync(response)) {
     if (Date.now() > end) {
