@@ -675,6 +675,68 @@ Exits with code 0 when settled with no leaks or hits, or 2 when issues are found
       }
     },
   },
+  layers: {
+    args: "<file>",
+    flags: { ...EXPORT, focus: "path", y: "N", ground: null, all: null, json: null },
+    summary:
+      "Report each layer's disconnected block groups when building bottom-up in survival and the smallest set of temporary bridge positions to connect them",
+    help: `Accepts .litematic, .ts, .schem, .nbt, and .mcfunction.
+--y <N> checks only layer Y (still using all blocks at y <= N).
+--ground assumes flat walkable ground directly beneath the schematic (at minY - 1).
+--all prints connected layers as well as disconnected ones.
+--focus <path> restricts analysis to a component hierarchy path.
+--json prints structured output with per-layer groups and temporary bridge coordinates.`,
+    async run(input) {
+      const { checkLayers, formatLayersReport } = await import("./check-layers");
+      const loaded = await loadBuild(input.args[0], {
+        exportName: input.str("export"),
+        focus: input.str("focus"),
+      });
+      const report = checkLayers(loaded.grid, {
+        y: input.num("y"),
+        ground: input.bool("ground"),
+      });
+      if (input.bool("json")) {
+        console.log(
+          JSON.stringify(
+            {
+              ok: report.ok,
+              label: loaded.label,
+              mode: loaded.mode,
+              blockCount: loaded.grid.size,
+              bounds: report.bounds,
+              totalLayers: report.totalLayers,
+              disconnectedLayers: report.disconnectedLayers,
+              totalBridges: report.totalBridges,
+              layers: report.layers.map((layer) => ({
+                y: layer.y,
+                blockCount: layer.blockCount,
+                connected: layer.connected,
+                groups: layer.groups.map(({ id, blockCount, bounds, sample }) => ({
+                  id,
+                  blockCount,
+                  bounds,
+                  sample,
+                })),
+                bridges: layer.bridges,
+                ...(layer.unreachable ? { unreachable: true } : {}),
+              })),
+            },
+            null,
+            2,
+          ),
+        );
+        return;
+      }
+      console.log(
+        formatLayersReport(report, loaded.label, {
+          mode: loaded.mode,
+          blockCount: loaded.grid.size,
+          showAll: input.bool("all"),
+        }),
+      );
+    },
+  },
 };
 
 const COMMANDS: Record<string, Command> = {
@@ -747,7 +809,7 @@ const COMMANDS: Record<string, Command> = {
   },
   check: {
     args: "<subcommand>",
-    summary: "Run simulator checks on schematics and builds",
+    summary: "Run static and simulator checks on schematics and builds",
     subcommands: CHECK_COMMANDS,
   },
   view: {

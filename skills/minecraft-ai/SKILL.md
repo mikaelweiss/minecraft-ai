@@ -67,6 +67,15 @@ Places `<file>` inside a `GameTestServer` world, steps ticks until scheduled flu
 - `--export <name>`: named `part()` export for `.ts` inputs.
 - `--json`: prints structured JSON (`ok`, `file`, `label`, `dimension`, `origin`, `size`, `settled`, `ticks`, `maxTicks`, `initialFluids`, `finalFluids`, `summary`, `leaks`, `containers`, `redstone`) instead of the text summary.
 
+### `mcai check layers <file> [--y N] [--ground] [--all] [--focus path] [--export name] [--json]`
+Analyzes `<file>` layer by layer from the bottom up and reports groups of blocks on each layer that a player cannot walk between using only already-built blocks (`y <= layer`), along with the smallest set of face-placeable temporary bridge positions to connect them.
+- `--y <N>`: checks only layer `Y` (using all blocks at `y <= Y`).
+- `--ground`: assumes flat walkable ground directly beneath the schematic at `minY - 1`.
+- `--all`: includes connected layers in the text summary.
+- `--focus <path>`: restricts analysis to a component hierarchy path.
+- `--export <name>`: named `part()` export for `.ts` inputs.
+- `--json`: prints structured JSON (`ok`, `label`, `mode`, `blockCount`, `bounds`, `totalLayers`, `disconnectedLayers`, `totalBridges`, `layers`).
+
 ### `mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]`
 Starts a local HTTP server (default port `3456`) serving an interactive 3D browser viewer for `<fileA>`, or a side-by-side comparison when `[fileB]` is provided.
 
