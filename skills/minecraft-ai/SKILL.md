@@ -58,6 +58,15 @@ Runs `<file>` inside a `GameTestServer` world and reports hostile-mob spawnable 
 - `--export <name>`: named `part()` export for `.ts` inputs.
 - `--json`: prints structured JSON (`file`, `label`, `time`, `ticks`, `skyDarken`, `dimension`, `size`, `origin`, `count`, `layers`, `positions`) instead of the layer-grouped text summary.
 
+### `mcai check fluids <file> [--max-ticks 2000] [--pad 16] [--dimension overworld] [--world snapshot] [--export name] [--json]`
+Places `<file>` inside a `GameTestServer` world, steps ticks until scheduled fluid ticks settle (with `random_tick_speed=0`), and reports any water or lava that flowed outside the schematic's intended fluid blocks or reached containers or redstone. Exits with code `0` when settled with no leaks or hits, or `2` when issues are reported.
+- `--max-ticks <N>`: maximum simulation ticks to wait for fluids to settle (default `2000`).
+- `--pad <N>`: horizontal scan margin in blocks around the schematic bounds (default `16`).
+- `--dimension <dim>`: `overworld` (default), `nether`, or `end`.
+- `--world <snapshot>`: runs against a disposable copy of a mod world snapshot at its original coordinates and dimension, treating pre-existing fluids outside the schematic as intended.
+- `--export <name>`: named `part()` export for `.ts` inputs.
+- `--json`: prints structured JSON (`ok`, `file`, `label`, `dimension`, `origin`, `size`, `settled`, `ticks`, `maxTicks`, `initialFluids`, `finalFluids`, `summary`, `leaks`, `containers`, `redstone`) instead of the text summary.
+
 ### `mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]`
 Starts a local HTTP server (default port `3456`) serving an interactive 3D browser viewer for `<fileA>`, or a side-by-side comparison when `[fileB]` is provided.
 

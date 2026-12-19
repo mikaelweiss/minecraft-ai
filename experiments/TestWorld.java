@@ -110,6 +110,10 @@ final class TestWorld {
         loadArea();
     }
 
+    static boolean isCopy() {
+        return COPY;
+    }
+
     private BoundingBox area() {
         return BoundingBox.fromCorners(ORIGIN, end);
     }
@@ -118,7 +122,7 @@ final class TestWorld {
         loadChunks(area());
     }
 
-    private void loadChunks(BoundingBox box) throws Throwable {
+    void loadChunks(BoundingBox box) throws Throwable {
         var chunks = box.intersectingChunks().toList();
         for (var chunk : chunks) level.setChunkForced(chunk.x(), chunk.z(), true);
         long start = System.nanoTime();

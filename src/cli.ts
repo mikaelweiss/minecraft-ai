@@ -635,6 +635,46 @@ const CHECK_COMMANDS: Record<string, Command> = {
       }
     },
   },
+  fluids: {
+    args: "<file>",
+    flags: {
+      json: null,
+      "max-ticks": "2000",
+      pad: "16",
+      dimension: "overworld",
+      world: "snapshot",
+      ...EXPORT,
+    },
+    summary: "Simulate water and lava flow until settled and report leaks or container/redstone hits",
+    help: `Accepts .litematic, .ts, .schem, .nbt, and .mcfunction.
+--max-ticks sets the maximum ticks to step while waiting for fluid ticks to settle (default 2000).
+--pad sets the horizontal scan margin around the schematic bounds in blocks (default 16).
+--dimension selects overworld (default), nether, or end.
+--world <snapshot> runs against a disposable copy of a mod snapshot at its original coordinates and dimension.
+--json prints structured output with leaks, container hits, and redstone hits.
+Exits with code 0 when settled with no leaks or hits, or 2 when issues are found.`,
+    async run(input) {
+      const { checkFluids, formatFluidCheckReport, validateFluidCheckOptions, FluidCheckUsageError } = await import(
+        "./check-fluids"
+      );
+      try {
+        const options = {
+          exportName: input.str("export"),
+          maxTicks: input.num("max-ticks"),
+          pad: input.num("pad"),
+          dimension: input.str("dimension"),
+          world: input.str("world"),
+        };
+        validateFluidCheckOptions(options);
+        const report = await checkFluids(input.args[0], options);
+        console.log(input.bool("json") ? JSON.stringify(report, null, 2) : formatFluidCheckReport(report));
+        process.exit(report.ok ? 0 : 2);
+      } catch (err) {
+        if (err instanceof FluidCheckUsageError) throw new UsageError(err.message);
+        throw err;
+      }
+    },
+  },
 };
 
 const COMMANDS: Record<string, Command> = {

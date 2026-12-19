@@ -20,7 +20,7 @@ jobs:
           sh -n install.sh
           git archive --format=tar.gz -o mcai.tar.gz HEAD -- \
             LICENSE package.json bun.lock install.sh scripts src skills \
-            experiments/runner.ts experiments/TestWorld.java experiments/SpawnCheck.java
+            experiments/runner.ts experiments/TestWorld.java experiments/SpawnCheck.java experiments/FluidCheck.java
           sha256sum mcai.tar.gz > mcai.tar.gz.sha256
       - name: Publish stable release
         env:
