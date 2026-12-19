@@ -3,8 +3,10 @@ package dev.mcai;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
+import java.util.function.Consumer;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -22,7 +24,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 
 public final class MinecraftAI implements ClientModInitializer {
     private ClientLevel level;
-    private Chats book;
+    private volatile Chats book;
     private int ticks;
     private boolean failed;
     private static KeyMapping chat;
@@ -48,10 +50,16 @@ public final class MinecraftAI implements ClientModInitializer {
             if (chunks != null) chunks.remove(chunk.getPos());
         });
         ClientPlayConnectionEvents.DISCONNECT.register((listener, mc) -> {
-            if (book != null) book.sessions.values().forEach(Session::close);
+            var current = book;
+            if (current != null) current.sessions.values().forEach(Session::close);
             book = null;
             failed = false;
             level = null;
+        });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
+            var current = book;
+            if (current != null) current.sessions.values().forEach(Session::close);
+            book = null;
         });
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             ContainerMemory.tick(mc);
@@ -88,12 +96,23 @@ final class Session {
     final Creative creative = new Creative();
     final Map<Agent.Provider,List<Models.Model>> models;
     Agent.Provider tool;
-    String draft = "", status = "Opening chat…";
-    boolean ready, busy, unread, capturing;
+    String draft = "", status = "Opening chat…", activity = "";
+    final StringBuilder streaming = new StringBuilder();
+    int streamVersion;
+    List<Todo> todos = List.of();
+    boolean ready, busy, unread, capturing, stopping;
     Permission pending;
+    record ToolApproval(LiveSession owner, String tool, String detail, Consumer<Boolean> decide) {}
+    ToolApproval pendingTool;
+    private final Deque<ToolApproval> toolQueue = new ArrayDeque<>();
     private BlockPos pendingAnchor;
     volatile boolean closed;
-    private Agent job;
+    private volatile Agent job;
+    private volatile LiveSession live;
+    private Models.Choice liveChoice;
+    private String liveSessionId;
+    private boolean liveResumed, liveCompletedTurn;
+    private String flushedPartial;
     private BlockPos target;
     private String jobDimension;
     private boolean published;
@@ -127,10 +146,15 @@ final class Session {
                 placements.load(chat.archived() && !chat.retained());
                 var path = dir.resolve("guide.json");
                 var saved = Files.exists(path) ? Workspace.JSON.fromJson(Files.readString(path), Guide.class) : guide;
+                var sidPath = dir.resolve("claude-session.txt");
+                String savedSid = Files.isRegularFile(sidPath) ? Files.readString(sidPath).strip() : null;
+                if (savedSid != null && savedSid.isEmpty()) savedSid = null;
+                String sessionId = savedSid;
                 mc.execute(() -> {
                     if (closed) return;
                     history.addAll(messages);
                     guide = saved;
+                    liveSessionId = sessionId;
                     status = tool == null ? "Install Codex, Claude Code or agy."
                         : !providers.contains(tool) ? "Install " + tool.label + " to resume this chat." : "Ready";
                     ready = true;
@@ -168,6 +192,7 @@ final class Session {
     void configure(Models.Choice choice) {
         if (!ready || busy || tool == null) return;
         book.settings.choices.put(tool, choice);
+        if (live != null && !choice.equals(liveChoice)) closeLive();
         saveSettings();
     }
 
@@ -192,19 +217,57 @@ final class Session {
         }
     }
 
+    void closeLive() {
+        denyTools();
+        var current = live;
+        live = null;
+        liveChoice = null;
+        stopping = false;
+        activity = "";
+        if (current != null) {
+            captureSessionId(current);
+            try { current.close(); } catch (Exception ignored) {}
+        }
+    }
+
     void close() {
         closed = true;
         cancel();
+        closeLive();
         suspend();
     }
 
     void cancel() {
         deny("Stopped");
+        denyTools();
         if (job != null) {
             job.stop();
             job = null;
             busy = false;
             status = "Stopped";
+        }
+        if (live != null && busy) {
+            if (stopping) {
+                closeLive();
+                busy = false;
+                stopping = false;
+                activity = "";
+                if (!streaming.isEmpty()) {
+                    String partial = streaming.toString().strip();
+                    streaming.setLength(0);
+                    streamVersion++;
+                    if (!partial.isEmpty()) {
+                        history.add(new Agent.Message(tool.label, partial));
+                        save();
+                    }
+                }
+                status = "Stopped";
+            } else {
+                stopping = true;
+                status = "Stopping…";
+                activity = "Stopping…";
+                live.interrupt();
+            }
         }
     }
 
@@ -286,13 +349,21 @@ final class Session {
         return text == null || text.isBlank() ? null : text.strip();
     }
 
+    boolean liveProvider() { return tool == Agent.Provider.CLAUDE; }
+
+    boolean canSteer() {
+        return liveProvider() && live != null && busy && !stopping && ready && !closed && !chat.archived()
+            && pending == null && pendingTool == null && !capturing && !creative.editing;
+    }
+
     boolean canSend() {
-        return ready && !closed && !chat.archived() && pending == null && !busy && !capturing
-            && !creative.editing && providers.contains(tool);
+        if (canSteer()) return true;
+        return ready && !closed && !chat.archived() && pending == null && pendingTool == null
+            && !busy && !capturing && !creative.editing && providers.contains(tool);
     }
 
     boolean canRetry() {
-        return canSend() && history.size() >= 2 && history.getLast().author().equals("Error")
+        return !busy && canSend() && history.size() >= 2 && history.getLast().author().equals("Error")
             && history.get(history.size() - 2).author().equals("You");
     }
 
@@ -318,22 +389,46 @@ final class Session {
         start(context);
     }
 
-    void send(String question) {
-        if (!canSend() || question.isBlank()) return;
+    boolean send(String question) {
+        if (!canSend() || question.isBlank()) return false;
         String context;
         try {
             context = Workspace.JSON.toJson(context());
             Workspace.write(dir.resolve("context.json"), context);
-        } catch (IOException ex) { status = ex.getMessage(); return; }
+        } catch (IOException ex) { status = ex.getMessage(); return false; }
         target = Area.focus(mc);
         jobDimension = Area.dimension(mc);
+        if (canSteer()) {
+            String partial = streaming.toString().strip();
+            int added = 0;
+            if (!partial.isEmpty()) {
+                history.add(new Agent.Message(tool.label, partial));
+                added++;
+            }
+            history.add(new Agent.Message("You", question));
+            added++;
+            if (!save()) {
+                while (added-- > 0) history.removeLast();
+                draft = question;
+                return false;
+            }
+            if (!streaming.isEmpty()) {
+                streaming.setLength(0);
+                streamVersion++;
+            }
+            flushedPartial = partial.isEmpty() ? null : partial;
+            status = "Steering " + tool.label + "…";
+            live.send(Agent.liveTurn(null, context, question));
+            return true;
+        }
         history.add(new Agent.Message("You", question));
         if (!save()) {
             history.removeLast();
             draft = question;
-            return;
+            return false;
         }
         start(context);
+        return true;
     }
 
     private void start(String context) {
@@ -342,6 +437,10 @@ final class Session {
         updated = null;
         canceled.clear();
         clearAbortedUpdate();
+        if (liveProvider()) {
+            startClaude(context);
+            return;
+        }
         var selected = tool;
         var choice = book.settings.choice(tool);
         var task = new Agent();
@@ -360,21 +459,223 @@ final class Session {
         });
     }
 
+    private void startClaude(String context) {
+        var choice = book.settings.choice(Agent.Provider.CLAUDE);
+        if (live != null && (!choice.equals(liveChoice) || (live instanceof ClaudeSession cs && !cs.alive())))
+            closeLive();
+        if (!todos.isEmpty() && todos.stream().allMatch(t -> "completed".equals(t.status()))) {
+            todos = List.of();
+        }
+        String question = history.getLast().text();
+        boolean seedHistory = false;
+        if (live == null) {
+            boolean resume = liveSessionId != null && !liveSessionId.isBlank();
+            var access = Agent.Access.current(mc);
+            Path workspace = realPath(dir);
+            String sysPrompt = Agent.instructions(workspace, access, false);
+            String titleHint = !chat.named() && !resume && history.size() == 1 ? question : null;
+            seedHistory = !resume && history.size() > 1;
+            ClaudeSession[] ref = new ClaudeSession[1];
+            LiveEvents events = new LiveEvents() {
+                @Override public void text(String delta) {
+                    if (delta == null || delta.isEmpty()) return;
+                    mc.execute(() -> {
+                        if (closed || live != ref[0]) return;
+                        captureSessionId(ref[0]);
+                        streaming.append(delta);
+                        streamVersion++;
+                        if (activity.isEmpty() && busy && !stopping) status = tool.label + " is replying…";
+                    });
+                }
+                @Override public void activity(String line) {
+                    mc.execute(() -> {
+                        if (closed || live != ref[0]) return;
+                        captureSessionId(ref[0]);
+                        activity = line == null ? "" : line;
+                    });
+                }
+                @Override public void todos(List<Todo> items) {
+                    mc.execute(() -> {
+                        if (closed || live != ref[0]) return;
+                        todos = items == null ? List.of() : List.copyOf(items);
+                    });
+                }
+                @Override public void turnDone(String finalText) {
+                    mc.execute(() -> finishLive(ref[0], finalText, null));
+                }
+                @Override public void error(String message) {
+                    mc.execute(() -> finishLive(ref[0], null, message));
+                }
+                @Override public void title(String title) {
+                    if (title == null || title.isBlank()) return;
+                    mc.execute(() -> {
+                        if (closed || live != ref[0]) return;
+                        String clean = title.replaceAll("\\s+", " ").strip();
+                        if (clean.length() > 72) clean = clean.substring(0, 71) + "…";
+                        try { book.rename(Session.this, clean, false); }
+                        catch (IOException ex) { status = ex.getMessage(); }
+                    });
+                }
+            };
+            var cs = new ClaudeSession(dir, choice, access, sysPrompt, resume ? liveSessionId : null, titleHint, events,
+                (toolName, detail, decide) -> mc.execute(() -> requestTool(ref[0], toolName, detail, decide)));
+            ref[0] = cs;
+            live = cs;
+            liveChoice = choice;
+            liveResumed = resume;
+            liveCompletedTurn = false;
+        }
+        busy = true;
+        stopping = false;
+        flushedPartial = null;
+        if (!streaming.isEmpty()) {
+            streaming.setLength(0);
+            streamVersion++;
+        }
+        activity = "";
+        status = Agent.Provider.CLAUDE.label + " is working…";
+        var earlier = seedHistory ? history.subList(0, history.size() - 1) : null;
+        live.send(Agent.liveTurn(earlier, context, question));
+    }
+
+    private static Path realPath(Path path) {
+        try { return path.toRealPath(); }
+        catch (IOException ex) { return path.toAbsolutePath().normalize(); }
+    }
+
+    private void captureSessionId(LiveSession source) {
+        String id = source.sessionId();
+        if (id == null || id.isBlank() || id.equals(liveSessionId)) return;
+        liveSessionId = id;
+        Path file = dir.resolve("claude-session.txt");
+        Thread.startVirtualThread(() -> {
+            try { Workspace.write(file, id); } catch (IOException ignored) {}
+        });
+    }
+
+    private void clearSavedSessionId() {
+        liveSessionId = null;
+        Path file = dir.resolve("claude-session.txt");
+        Thread.startVirtualThread(() -> {
+            try { Files.deleteIfExists(file); } catch (IOException ignored) {}
+        });
+    }
+
+    private void finishLive(LiveSession source, String finalText, String errorMsg) {
+        if (live != source || closed) return;
+        captureSessionId(source);
+        boolean stillBusy = errorMsg == null && source.busy();
+        boolean wasStopping = stopping;
+        String text = finalText != null ? finalText.strip() : "";
+        if (text.isEmpty() && !streaming.isEmpty()) text = streaming.toString().strip();
+        if (!streaming.isEmpty()) {
+            streaming.setLength(0);
+            streamVersion++;
+        }
+        if (stillBusy) {
+            if (flushedPartial != null && text.startsWith(flushedPartial))
+                text = text.substring(flushedPartial.length()).strip();
+            if (!text.isEmpty()) {
+                history.add(new Agent.Message(tool.label, stripTitle(text)));
+                save();
+            }
+            flushedPartial = null;
+            return;
+        }
+        busy = false;
+        stopping = false;
+        activity = "";
+        flushedPartial = null;
+        deny("Request ended");
+        denyTools();
+        if (errorMsg != null) {
+            if (liveResumed && !liveCompletedTurn) clearSavedSessionId();
+            if (source instanceof ClaudeSession cs && !cs.alive()) {
+                live = null;
+                liveChoice = null;
+            }
+            status = "Request failed";
+            history.add(new Agent.Message("Error", errorMsg));
+            save();
+            notifyIfUnread(errorMsg);
+            return;
+        }
+        if (wasStopping) {
+            status = "Stopped";
+            if (!text.isEmpty()) {
+                history.add(new Agent.Message(tool.label, text));
+                save();
+            }
+            return;
+        }
+        liveCompletedTurn = true;
+        text = stripTitle(text);
+        status = "Reply ready";
+        if (!text.isEmpty()) history.add(new Agent.Message(tool.label, text));
+        if (published && !handled) {
+            try { request(new Request("preview"), jobDimension, target); }
+            catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
+        }
+        save();
+        if (!text.isEmpty()) notifyIfUnread(text);
+    }
+
+    private String stripTitle(String text) {
+        int marker = text.lastIndexOf("\nChat title: ");
+        if (marker > 0) {
+            String name = text.substring(marker + 13).strip();
+            if (!name.contains("\n") && !name.isBlank() && name.length() <= 72) {
+                try { book.rename(this, name, false); }
+                catch (IOException ex) { status = ex.getMessage(); }
+                return text.substring(0, marker).strip();
+            }
+        }
+        return text;
+    }
+
+    private void notifyIfUnread(String text) {
+        unread = !(mc.gui.screen() instanceof ChatPanel panel && panel.session == this);
+        if (unread && mc.player != null)
+            mc.player.sendSystemMessage(Component.literal("Minecraft AI: " + notice(text)));
+    }
+
+    private void requestTool(LiveSession owner, String toolName, String detail, Consumer<Boolean> decide) {
+        if (closed || live != owner || chat.archived()) { decide.accept(false); return; }
+        if (book.settings.bypass) { decide.accept(true); return; }
+        var approval = new ToolApproval(owner, toolName, detail, decide);
+        if (pendingTool == null) {
+            pendingTool = approval;
+            if (!(mc.gui.screen() instanceof ChatPanel panel && panel.session == this) && mc.player != null)
+                mc.player.sendSystemMessage(Component.literal("Minecraft AI: Allow " + toolName + "? "
+                    + notice(detail) + " · " + MinecraftAI.chatKey()));
+        } else {
+            toolQueue.addLast(approval);
+        }
+    }
+
+    void decideTool(ToolApproval approval, boolean approved) {
+        if (approval == null || approval != pendingTool) return;
+        pendingTool = toolQueue.pollFirst();
+        if (pendingTool == null && busy && !stopping) activity = "Thinking…";
+        approval.decide().accept(approved);
+    }
+
+    private void denyTools() {
+        if (pendingTool != null) {
+            var current = pendingTool;
+            pendingTool = null;
+            current.decide().accept(false);
+        }
+        while (!toolQueue.isEmpty()) toolQueue.pollFirst().decide().accept(false);
+    }
+
     private void finish(Agent task, String author, String text) {
         if (job != task || closed) return;
         job = null;
         busy = false;
         deny("Request ended");
-        int marker = text.lastIndexOf("\nChat title: ");
-        if (marker > 0 && !author.equals("Error")) {
-            String name = text.substring(marker + 13).strip();
-            if (!name.contains("\n") && !name.isBlank() && name.length() <= 72) {
-                try { book.rename(this, name, false); }
-                catch (IOException ex) { status = ex.getMessage(); }
-                text = text.substring(0, marker).strip();
-            }
-        }
         boolean failed = author.equals("Error");
+        if (!failed) text = stripTitle(text);
         status = failed ? "Request failed" : "Reply ready";
         history.add(new Agent.Message(author, text));
         if (!failed && published && !handled) {
@@ -382,9 +683,7 @@ final class Session {
             catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
         }
         save();
-        unread = !(mc.gui.screen() instanceof ChatPanel panel && panel.session == this);
-        if (unread && mc.player != null)
-            mc.player.sendSystemMessage(Component.literal("Minecraft AI: " + notice(text)));
+        notifyIfUnread(text);
     }
 
     static String notice(String message) {
@@ -393,7 +692,7 @@ final class Session {
             : compact.substring(0,compact.offsetByCodePoints(0,239))+"…";
     }
 
-    boolean talking() { return job != null; }
+    boolean talking() { return job != null || (live != null && busy); }
 
     void capture(boolean copy, Request request) {
         if (capturing || creative.editing) throw new IllegalStateException("A capture or edit is already running");

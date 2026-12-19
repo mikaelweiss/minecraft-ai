@@ -119,12 +119,15 @@ final class Chats {
 
     void archive(Chat chat) {
         var s = sessions.get(chat.id());
-        if (s != null && (s.busy || s.pending != null || s.creative.editing)) return;
+        if (s != null && (s.busy || s.pending != null || s.pendingTool != null || s.creative.editing)) return;
         var updated = new Chat(chat.id(), chat.tool(), chat.title(), !chat.archived(), chat.named(), true);
         try {
             if (s != null && chat.archived() && !chat.retained()) s.placements.persist();
             update(updated);
-            if (s != null) s.chat = updated;
+            if (s != null) {
+                s.chat = updated;
+                if (updated.archived()) s.closeLive();
+            }
             if (!updated.archived()) select(updated);
             else if (active == s) chats.stream().filter(c -> !c.archived()).findFirst().ifPresentOrElse(this::select, this::create);
         } catch (IOException e) { active.status = e.getMessage(); }

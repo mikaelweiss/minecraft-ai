@@ -16,13 +16,14 @@ final class ChatPanel extends McaiScreen {
 
     Session session;
     private MultiLineEditBox input;
-    private Ui.Btn sidebarToggle, rename, archive, more, provider, model, effort, send, retry, undo, gear;
+    private Ui.Btn sidebarToggle, rename, archive, more, provider, model, effort, send, stop, retry, undo, gear;
     private Permission card;
+    private Session.ToolApproval toolCard;
     private Agent.Provider shownTool;
     private boolean sidebarOpen = true, userToggledSidebar;
-    private boolean archived;
-    private int left, total, sidebar, x, y, h, cx, cy, cw, ch, laneX, laneW, composerY, composerH, cardY, viewTop, viewBottom;
-    private int firstChat, revision, builtCount = -1, builtWidth = -1, contentHeight;
+    private boolean archived, todosCollapsed, hasStreamingTurn;
+    private int left, total, sidebar, x, y, h, cx, cy, cw, ch, laneX, laneW, composerY, composerH, cardY, viewTop, baseViewBottom;
+    private int firstChat, revision, builtCount = -1, builtStreamVersion = -1, builtWidth = -1, historyContentHeight, contentHeight;
     private Session builtSession;
     double scroll;
     private double sidebarDelta, dragOffset = -1;
@@ -72,7 +73,7 @@ final class ChatPanel extends McaiScreen {
     }
 
     private boolean canArchive() {
-        return card == null && session.ready && !session.busy && !session.capturing && !session.creative.editing;
+        return card == null && toolCard == null && session.ready && !session.busy && !session.capturing && !session.creative.editing;
     }
 
     private void renameChat() {
@@ -108,7 +109,9 @@ final class ChatPanel extends McaiScreen {
         next.unread = false;
         archived = next.chat.archived();
         scroll = firstChat = 0;
+        todosCollapsed = false;
         builtCount = -1;
+        builtStreamVersion = -1;
         rebuildWidgets();
     }
 
@@ -178,7 +181,7 @@ final class ChatPanel extends McaiScreen {
             b.active = !current;
             b.boldLabel = s != null && !archived && s.unread && !current;
             b.dotColor = s == null || archived ? 0
-                : s.pending != null ? Ui.STATUS_ATTENTION
+                : (s.pending != null || s.pendingTool != null) ? Ui.STATUS_ATTENTION
                 : s.busy ? (pulse ? Ui.STATUS_WORKING : 0x8060a5fa)
                 : s.unread ? Ui.INK : 0;
             b.label(row.title());
@@ -206,6 +209,7 @@ final class ChatPanel extends McaiScreen {
         laneW = Math.min(Math.max(120, cw - sidePad * 2), 460);
         laneX = cx + (cw - laneW) / 2;
         builtCount = -1;
+        builtStreamVersion = -1;
         builtWidth = -1;
 
         buildSidebar();
@@ -232,6 +236,7 @@ final class ChatPanel extends McaiScreen {
         show(rename, wideHeader);
 
         card = session.pending;
+        toolCard = card == null ? session.pendingTool : null;
         int bottomEdge = cy + ch - 7;
         int inputH = ch >= 300 ? 34 : ch >= 230 ? 24 : 18;
         composerH = 6 + inputH + 4 + 22 + 4;
@@ -251,6 +256,10 @@ final class ChatPanel extends McaiScreen {
         send.icon = Ui.Icon.SEND;
         send.setTooltip(tip("Enter sends · Shift+Enter for newline"));
 
+        stop = btn(laneX + laneW - 49, footerY, 20, 20, "", Ui.Kind.DANGER, session::cancel);
+        stop.icon = Ui.Icon.STOP;
+        stop.setTooltip(tip("Stop current turn"));
+
         provider = btn(laneX + 6, footerY + 1, 60, 18, "", Ui.Kind.CHIP, () -> pick("Tool", session.providers.stream()
             .map(p -> new Picker.Option(p.label, () -> session.choose(p))).toList()));
         provider.chevron = true;
@@ -268,17 +277,25 @@ final class ChatPanel extends McaiScreen {
 
         viewTop = cy + HEADER_H + 5;
         if (session.chat.archived()) {
-            viewBottom = bottomEdge - 22;
+            baseViewBottom = bottomEdge - 22;
         } else if (card != null) {
             int cardH = 60;
             cardY = Math.max(cy + HEADER_H + 4, composerY - cardH - 6);
-            viewBottom = Math.max(viewTop + 16, cardY - 6);
+            baseViewBottom = Math.max(viewTop + 16, cardY - 6);
             var permission = card;
             var owner = session;
             btn(laneX + laneW - 118, cardY + cardH - 23, 52, 18, "Cancel", Ui.Kind.GHOST, () -> owner.decide(permission, false));
             btn(laneX + laneW - 62, cardY + cardH - 23, 56, 18, "Confirm", Ui.Kind.PRIMARY, () -> owner.decide(permission, true));
+        } else if (toolCard != null) {
+            int cardH = 60;
+            cardY = Math.max(cy + HEADER_H + 4, composerY - cardH - 6);
+            baseViewBottom = Math.max(viewTop + 16, cardY - 6);
+            var approval = toolCard;
+            var owner = session;
+            btn(laneX + laneW - 118, cardY + cardH - 23, 52, 18, "Cancel", Ui.Kind.GHOST, () -> owner.decideTool(approval, false));
+            btn(laneX + laneW - 62, cardY + cardH - 23, 56, 18, "Confirm", Ui.Kind.PRIMARY, () -> owner.decideTool(approval, true));
         } else {
-            viewBottom = composerY - 22;
+            baseViewBottom = composerY - 22;
         }
 
         int actionY = composerY - 19;
@@ -286,6 +303,7 @@ final class ChatPanel extends McaiScreen {
         retry = btn(laneX + laneW - 44, actionY, 44, 16, "Retry", Ui.Kind.OUTLINE, () -> {
             session.retry();
             builtCount = -1;
+            builtStreamVersion = -1;
             scroll = 0;
             setFocused(input);
         });
@@ -295,11 +313,12 @@ final class ChatPanel extends McaiScreen {
     }
 
     @Override public void tick() {
-        if (revision != session.book.revision || card != session.pending) { rebuildWidgets(); return; }
+        var shownToolCard = session.pending == null ? session.pendingTool : null;
+        if (revision != session.book.revision || card != session.pending || toolCard != shownToolCard) { rebuildWidgets(); return; }
         refreshRows();
         if (minecraft.player == null || minecraft.level == null) return;
         boolean idle = canArchive();
-        if (idle && input.getValue().isEmpty() && !session.draft.isEmpty()) input.setValue(session.draft);
+        if (session.canSend() && input.getValue().isEmpty() && !session.draft.isEmpty()) input.setValue(session.draft);
         if (shownTool != session.tool) {
             shownTool = session.tool;
             session.loadModels();
@@ -310,7 +329,7 @@ final class ChatPanel extends McaiScreen {
         show(send, writable);
         show(provider, writable);
         show(model, writable);
-        input.active = writable && card == null;
+        input.active = writable && card == null && toolCard == null;
         idle &= writable;
 
         provider.active = idle && session.history.isEmpty() && session.providers.size() > 1;
@@ -332,24 +351,37 @@ final class ChatPanel extends McaiScreen {
         effort.label(effortLabel);
         show(effort, writable && (hasEfforts || !choice.effort().isEmpty()));
 
-        undo.active = card == null && idle && session.canBuild() && session.creative.canUndo(Area.dimension(minecraft));
+        undo.active = card == null && toolCard == null && idle && session.canBuild() && session.creative.canUndo(Area.dimension(minecraft));
         show(undo, undo.active);
-        retry.active = card == null && session.canRetry();
+        retry.active = card == null && toolCard == null && session.canRetry();
         show(retry, retry.active);
         undo.setX(laneX + laneW - 44);
         retry.setX(shown(undo) ? undo.getX() - 48 : laneX + laneW - 44);
 
         boolean talking = session.talking();
-        send.kind = talking ? Ui.Kind.DANGER : Ui.Kind.PRIMARY;
-        send.icon = talking ? Ui.Icon.STOP : Ui.Icon.SEND;
-        send.active = talking || (session.canSend() && !input.getValue().isBlank());
-        send.setTooltip(tip(talking ? "Stop" : "Enter sends · Shift+Enter for newline"));
+        boolean liveTalking = session.liveProvider() && talking;
+        if (liveTalking) {
+            show(stop, writable);
+            stop.active = writable;
+            stop.setTooltip(tip(session.stopping ? "Force stop session" : "Stop current turn"));
+            send.kind = Ui.Kind.PRIMARY;
+            send.icon = Ui.Icon.SEND;
+            send.active = session.canSend() && !input.getValue().isBlank();
+            send.setTooltip(tip("Enter steers · Shift+Enter for newline"));
+        } else {
+            show(stop, false);
+            stop.active = false;
+            send.kind = talking ? Ui.Kind.DANGER : Ui.Kind.PRIMARY;
+            send.icon = talking ? Ui.Icon.STOP : Ui.Icon.SEND;
+            send.active = talking || (session.canSend() && !input.getValue().isBlank());
+            send.setTooltip(tip(talking ? "Stop" : "Enter sends · Shift+Enter for newline"));
+        }
 
         if (writable) layoutComposerFooter(toolLabel, modelLabel, effortLabel);
     }
 
     private void layoutComposerFooter(String toolLabel, String modelLabel, String effortLabel) {
-        int right = send.getX() - 6;
+        int right = (shown(stop) ? stop.getX() : send.getX()) - 6;
         int xPos = laneX + 6;
         int gap = 4;
         int avail = Math.max(0, right - xPos);
@@ -379,16 +411,41 @@ final class ChatPanel extends McaiScreen {
     }
 
     private void submit() {
-        if (session.talking()) { session.cancel(); return; }
+        if (!session.liveProvider() && session.talking()) { session.cancel(); return; }
         if (!session.canSend() || input.getValue().isBlank()) return;
-        session.send(input.getValue().strip());
-        if (session.busy) input.setValue("");
+        if (session.send(input.getValue().strip())) input.setValue("");
         scroll = 0;
         setFocused(input);
     }
 
+    private List<Todo> visibleTodos() {
+        if (session.chat.archived() || card != null || toolCard != null || session.todos.isEmpty()) return List.of();
+        if (!session.busy && session.todos.stream().allMatch(t -> "completed".equals(t.status()))) return List.of();
+        return session.todos;
+    }
+
+    private int todoRows(List<Todo> items) {
+        if (items.isEmpty() || todosCollapsed) return 0;
+        int avail = baseViewBottom - viewTop - 60;
+        if (avail < 32) return 0;
+        int maxRows = Math.min(ch >= 300 ? 4 : 2, (avail - 20) / 12);
+        return Math.min(items.size(), Math.max(0, maxRows));
+    }
+
+    private int todoHeight() {
+        var items = visibleTodos();
+        if (items.isEmpty() || baseViewBottom - viewTop < 56) return 0;
+        int rows = todoRows(items);
+        return rows == 0 ? 18 : 20 + rows * 12;
+    }
+
+    private int viewBottom() {
+        int th = todoHeight();
+        return th > 0 ? Math.max(viewTop + 24, baseViewBottom - th - 4) : baseViewBottom;
+    }
+
     private int viewHeight() {
-        return Math.max(24, viewBottom - viewTop);
+        return Math.max(24, viewBottom() - viewTop);
     }
 
     private int maxScroll() {
@@ -408,9 +465,9 @@ final class ChatPanel extends McaiScreen {
     }
 
     @Override public boolean keyPressed(KeyEvent event) {
-        if (card != null && event.isConfirmation()) return true;
+        if ((card != null || toolCard != null) && event.isConfirmation()) return true;
         if (event.isConfirmation() && input.isFocused() && !event.hasShiftDown()) {
-            if (!session.busy) submit();
+            if (session.canSend()) submit();
             return true;
         }
         if (event.key() == InputConstants.KEY_PAGEUP || event.key() == InputConstants.KEY_PAGEDOWN) {
@@ -452,8 +509,19 @@ final class ChatPanel extends McaiScreen {
             dragThumb(event.y());
             return true;
         }
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+            int th = todoHeight();
+            if (th > 0) {
+                int todoY = baseViewBottom - th;
+                if (event.x() >= laneX && event.x() < laneX + laneW && event.y() >= todoY && event.y() < todoY + 18) {
+                    todosCollapsed = !todosCollapsed;
+                    scrollBy(0);
+                    return true;
+                }
+            }
+        }
         if (super.mouseClicked(event, doubleClick)) return true;
-        if (!session.chat.archived() && card == null && event.button() == InputConstants.MOUSE_BUTTON_LEFT
+        if (!session.chat.archived() && card == null && toolCard == null && event.button() == InputConstants.MOUSE_BUTTON_LEFT
                 && event.x() >= laneX && event.x() < laneX + laneW
                 && event.y() >= composerY && event.y() < composerY + composerH - 24) {
             setFocused(input);
@@ -488,6 +556,7 @@ final class ChatPanel extends McaiScreen {
         builtWidth = laneW;
         builtSession = session;
         turns.clear();
+        hasStreamingTurn = false;
         int curY = 8;
         int maxBubbleInner = Math.max(60, (int) (laneW * 0.80) - 18);
         String prevAuthor = null;
@@ -513,8 +582,36 @@ final class ChatPanel extends McaiScreen {
             }
             prevAuthor = msg.author();
         }
-        contentHeight = turns.isEmpty() ? 0 : curY + 4;
+        historyContentHeight = curY;
+        applyStreamingTurn();
         if (preserve) scroll += maxScroll() - oldMax;
+    }
+
+    private void updateStreamingTurn() {
+        int oldMax = maxScroll();
+        boolean preserve = scroll > 0;
+        if (hasStreamingTurn && !turns.isEmpty()) {
+            turns.removeLast();
+            hasStreamingTurn = false;
+        }
+        applyStreamingTurn();
+        if (preserve) scroll += maxScroll() - oldMax;
+    }
+
+    private void applyStreamingTurn() {
+        builtStreamVersion = session.streamVersion;
+        int curY = historyContentHeight;
+        if (!session.streaming.isEmpty()) {
+            String author = session.tool == null ? "Claude Code" : session.tool.label;
+            String prevAuthor = session.history.isEmpty() ? null : session.history.getLast().author();
+            boolean showAuthor = !author.equals(prevAuthor);
+            var layout = Markdown.layout(font, session.streaming.toString(), Math.max(60, laneW - 4), Ui.PROSE);
+            int bh = (showAuthor ? 13 : 0) + layout.height();
+            turns.add(new Turn(curY, bh, false, false, author, showAuthor, layout));
+            curY += bh + 14;
+            hasStreamingTurn = true;
+        }
+        contentHeight = turns.isEmpty() ? 0 : curY + 4;
     }
 
     @Override void draw(GuiGraphicsExtractor g, int mx, int my) {
@@ -547,6 +644,7 @@ final class ChatPanel extends McaiScreen {
         Ui.drawBold(g, font, Ui.fitBold(font, session.chat.title(), titleMax), cx + 28, cy + 9, Ui.INK);
 
         if (builtCount != session.history.size() || builtWidth != laneW || builtSession != session) rebuildTimeline();
+        else if (builtStreamVersion != session.streamVersion) updateStreamingTurn();
         scrollBy(0);
 
         int vh = viewHeight();
@@ -609,8 +707,18 @@ final class ChatPanel extends McaiScreen {
                 Ui.drawMono(g, font, Ui.fit(font, card.location(), Math.max(40, laneW - 132), Ui.MONO_STYLE), laneX + 9, cardY + 31, Ui.MUTED);
                 if (card.placement() != null)
                     Ui.drawMono(g, font, card.placement().getHashId().toString().substring(0, 8), laneX + 9, cardY + 44, Ui.DIM);
+            } else if (toolCard != null) {
+                int cardH = 60;
+                Ui.panel(g, laneX, cardY, laneW, cardH, Ui.STATUS_ATTENTION_BG, Ui.STATUS_ATTENTION_BORDER);
+                Ui.dot(g, laneX + 9, cardY + 9, Ui.STATUS_ATTENTION);
+                Ui.drawBold(g, font, Ui.fitBold(font, "Allow " + toolCard.tool() + "?", laneW - 24), laneX + 18, cardY + 7, Ui.STATUS_ATTENTION);
+                Ui.drawMono(g, font, Ui.fit(font, toolCard.detail(), laneW - 18, Ui.MONO_STYLE), laneX + 9, cardY + 21, Ui.INK);
+                Ui.draw(g, font, Ui.fit(font, "Claude Code tool request", Math.max(40, laneW - 132)), laneX + 9, cardY + 35, Ui.MUTED);
             } else {
-                String st = session.status == null ? "" : session.status;
+                int th = todoHeight();
+                if (th > 0) drawTodos(g, baseViewBottom - th, th);
+                String st = session.busy && !session.activity.isBlank() ? session.activity
+                    : session.status == null ? "" : session.status;
                 boolean showStatus = !st.isBlank() && !st.equals("Ready") && !st.equals("Reply ready");
                 if (showStatus) {
                     int actionsW = (shown(undo) ? 48 : 0) + (shown(retry) ? 48 : 0);
@@ -618,7 +726,8 @@ final class ChatPanel extends McaiScreen {
                     int statusY = composerY - 15;
                     int statusColor = Ui.MUTED;
                     if (session.busy || session.creative.editing) {
-                        Ui.dot(g, statusX, statusY + 2, Ui.STATUS_WORKING);
+                        boolean pulse = (System.currentTimeMillis() / 550L) % 2L == 0L;
+                        Ui.dot(g, statusX, statusY + 2, pulse ? Ui.STATUS_WORKING : 0x8060a5fa);
                         statusX += 8;
                         statusColor = Ui.PROSE;
                     } else if (session.capturing) {
@@ -639,5 +748,88 @@ final class ChatPanel extends McaiScreen {
         }
 
         drawWidgets(g, mx, my);
+    }
+
+    private void drawTodos(GuiGraphicsExtractor g, int boxY, int boxH) {
+        var items = visibleTodos();
+        if (items.isEmpty()) return;
+        Ui.panel(g, laneX, boxY, laneW, boxH, Ui.CARD, Ui.BORDER);
+        int done = 0;
+        int focus = -1;
+        Todo active = null;
+        for (int i = 0; i < items.size(); i++) {
+            var item = items.get(i);
+            if ("completed".equals(item.status())) {
+                done++;
+            } else if ("in_progress".equals(item.status())) {
+                if (active == null) {
+                    active = item;
+                    focus = i;
+                }
+            } else if (focus < 0) {
+                focus = i;
+            }
+        }
+        if (active == null && focus >= 0) active = items.get(focus);
+        boolean pulse = (System.currentTimeMillis() / 550L) % 2L == 0L;
+        int hx = laneX + 8;
+        int hy = boxY + 5;
+        Ui.drawBold(g, font, "Plan", hx, hy, Ui.INK);
+        hx += Ui.boldWidth(font, "Plan") + 6;
+        String count = done + "/" + items.size();
+        Ui.draw(g, font, count, hx, hy, Ui.MUTED);
+        hx += Ui.width(font, count) + 6;
+
+        int rows = todoRows(items);
+        if (rows == 0 && active != null) {
+            int previewW = Math.max(0, laneX + laneW - 22 - hx);
+            if (previewW > 20) {
+                Ui.draw(g, font, Ui.fit(font, "· " + active.text(), previewW), hx, hy, Ui.MUTED);
+            }
+        }
+        int chevX = laneX + laneW - 11;
+        int chevY = boxY + 9;
+        if (rows > 0) {
+            Ui.drawChevronDown(g, chevX, chevY, Ui.MUTED);
+        } else {
+            g.fill(chevX - 1, chevY - 2, chevX, chevY + 3, Ui.MUTED);
+            g.fill(chevX, chevY - 1, chevX + 1, chevY + 2, Ui.MUTED);
+            g.fill(chevX + 1, chevY, chevX + 2, chevY + 1, Ui.MUTED);
+        }
+        if (rows == 0) return;
+
+        g.fill(laneX + 1, boxY + 17, laneX + laneW - 1, boxY + 18, Ui.DIVIDER);
+        int start = focus < 0 ? Math.max(0, items.size() - rows)
+            : Math.clamp(focus - 1, 0, Math.max(0, items.size() - rows));
+        int textX = laneX + 20;
+        int textW = Math.max(24, laneX + laneW - 8 - textX);
+        for (int i = 0; i < rows; i++) {
+            var todo = items.get(start + i);
+            int ry = boxY + 20 + i * 12;
+            String st = todo.status() == null ? "" : todo.status();
+            switch (st) {
+                case "completed" -> {
+                    int ix = laneX + 9, iy = ry + 2;
+                    g.fill(ix, iy + 2, ix + 1, iy + 3, Ui.STATUS_DONE);
+                    g.fill(ix + 1, iy + 3, ix + 2, iy + 4, Ui.STATUS_DONE);
+                    g.fill(ix + 2, iy + 2, ix + 3, iy + 3, Ui.STATUS_DONE);
+                    g.fill(ix + 3, iy + 1, ix + 4, iy + 2, Ui.STATUS_DONE);
+                    g.fill(ix + 4, iy, ix + 5, iy + 1, Ui.STATUS_DONE);
+                    Ui.draw(g, font, Ui.fit(font, todo.text(), textW), textX, ry, Ui.MUTED);
+                }
+                case "in_progress" -> {
+                    Ui.dot(g, laneX + 9, ry + 2, pulse ? Ui.STATUS_WORKING : 0x8060a5fa);
+                    Ui.drawBold(g, font, Ui.fitBold(font, todo.text(), textW), textX, ry, Ui.INK);
+                }
+                default -> {
+                    int ix = laneX + 9, iy = ry + 2;
+                    g.fill(ix + 1, iy, ix + 3, iy + 1, Ui.DIM);
+                    g.fill(ix + 1, iy + 3, ix + 3, iy + 4, Ui.DIM);
+                    g.fill(ix, iy + 1, ix + 1, iy + 3, Ui.DIM);
+                    g.fill(ix + 3, iy + 1, ix + 4, iy + 3, Ui.DIM);
+                    Ui.draw(g, font, Ui.fit(font, todo.text(), textW), textX, ry, Ui.PROSE);
+                }
+            }
+        }
     }
 }

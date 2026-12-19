@@ -125,19 +125,40 @@ final class Agent {
         }
     }
 
-    private static String prompt(Path workspace, List<Message> messages, String context, Access access) {
+    static String instructions(Path workspace, Access access, boolean inlineTitle) {
         var text = new StringBuilder("""
             You are talking to a player through an in-game plain-text chat panel in Minecraft Java %s.
             Workspace: %s (not a Git repository). Files here (including guide.json, conversation.json, and build files) persist across dimensions and messages.
             """.formatted(Workspace.minecraft(), workspace));
         text.append(access.prompt());
         text.append('\n').append(TOOLS).append('\n');
-        text.append("""
-            The player may move or change dimensions while you work. The context JSON below (also in context.json) was captured when the player sent this message.
-            Up to the 12 most recent messages in this chat are included below; full history is in conversation.json.
-            End your reply with a separate final line "Chat title: <short title>" (under 50 characters, max 72); the mod strips this line and uses it to name the chat.
+        text.append("The player may move or change dimensions while you work. Each message includes the context JSON (also in context.json) captured when the player sent it.\n");
+        if (inlineTitle) {
+            text.append("""
+                Up to the 12 most recent messages in this chat are included below; full history is in conversation.json.
+                End your reply with a separate final line "Chat title: <short title>" (under 50 characters, max 72); the mod strips this line and uses it to name the chat.
+                """);
+        }
+        return text.toString();
+    }
 
-            Request context: """).append(context).append("\n\nConversation:\n");
+    static String liveTurn(List<Message> earlier, String context, String question) {
+        var text = new StringBuilder();
+        if (earlier != null && !earlier.isEmpty()) {
+            var recent = earlier.subList(Math.max(0, earlier.size() - 12), earlier.size()).stream()
+                .filter(msg -> !msg.author().equals("Error")).toList();
+            if (!recent.isEmpty()) {
+                text.append("Earlier conversation:\n");
+                for (var msg : recent) text.append(msg.author()).append(": ").append(msg.text()).append('\n');
+                text.append('\n');
+            }
+        }
+        return text.append("Request context: ").append(context).append("\n\n").append(question).toString();
+    }
+
+    private static String prompt(Path workspace, List<Message> messages, String context, Access access) {
+        var text = new StringBuilder(instructions(workspace, access, true));
+        text.append("\nRequest context: ").append(context).append("\n\nConversation:\n");
         for (var msg : messages.subList(Math.max(0, messages.size() - 12), messages.size())) {
             if (msg.author().equals("Error")) continue;
             text.append(msg.author()).append(": ").append(msg.text()).append('\n');
