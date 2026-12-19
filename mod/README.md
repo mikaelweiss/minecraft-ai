@@ -65,7 +65,7 @@ For Java tests, see `./mcai experiment --help`. Use `--build area.nbt` to place 
 
 ## Data and permissions
 
-The workspace stores chat history, builds, the latest capture and any snapshots locally. The selected CLI receives your prompt, recent conversation, coordinates, guide points and placement metadata. Long prompts can be stored in .mcai-request.txt for the tool to read. It can read the workspace, including inventory contents and any snapshots, and send data to its provider. The CLI can execute generated code under its permissions. Treat these sessions as trusted coding sessions. The mod uses local files for controls and opens no network listener.
+The workspace stores chat history, builds, the latest capture and any snapshots locally. The selected CLI receives your prompt, recent conversation, coordinates, guide points and placement metadata. Long prompts can be stored in .mcai-request.txt for the tool to read. It can read the workspace, including inventory contents and any snapshots, and the whole Minecraft instance folder, including mods, config, logs, saves and the Litematica library, and send data to its provider. The instance folder is read-only for the AI. Claude Code and Codex enforce this. Antigravity follows the instruction but its sandbox does not enforce it. The CLI can execute generated code under its permissions. Treat these sessions as trusted coding sessions. The mod uses local files for controls and opens no network listener.
 
 ## Build on macOS
 

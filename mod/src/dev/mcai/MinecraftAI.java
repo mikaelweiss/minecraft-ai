@@ -279,9 +279,10 @@ final class Session {
         busy = true;
         status = selected.label + " is working…";
         var messages = List.copyOf(history);
+        var access = Agent.Access.current(mc);
         Thread.startVirtualThread(() -> {
             try {
-                String answer = task.run(dir, selected, choice, messages, context);
+                String answer = task.run(dir, selected, choice, messages, context, access);
                 mc.execute(() -> finish(task, selected.label, answer));
             } catch (Exception ex) {
                 mc.execute(() -> finish(task, "Error", Objects.toString(ex.getMessage(), "Request stopped")));
