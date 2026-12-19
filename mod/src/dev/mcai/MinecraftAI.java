@@ -444,7 +444,7 @@ final class Session {
     BlockPos anchor() { return pendingAnchor; }
 
     private void request(Request req, String dimension, BlockPos anchor) throws IOException {
-        if (req.action.equals("preview") || req.action.equals("update")) handled = true;
+        if (req.action.equals("preview") || req.action.equals("update") || req.action.equals("gallery")) handled = true;
         if (pending != null) throw new IOException("Another action is awaiting confirmation");
         pendingAnchor = anchor;
         var permission = Permission.prepare(this, req, dimension);
@@ -461,6 +461,8 @@ final class Session {
     private static String cancelKey(Request req) {
         return switch (req.action) {
             case "snapshot", "preview", "place" -> req.action;
+            case "gallery" -> "gallery:" + (req.args.isEmpty() ? ""
+                : req.args.getFirst().equals("pick") || req.args.getFirst().equals("clear") ? req.args.getFirst() : "load");
             default -> req.action + ":" + (req.args.isEmpty() ? "" : req.args.getFirst());
         };
     }
@@ -645,11 +647,11 @@ final class Session {
                     status = show(dimension, anchor(), Placements.pose(dir,args));
                     Workspace.reply(dir, req.id, true, status);
                 }
-                case "schematics", "library", "load", "move", "rotate", "hide", "show", "unload" -> {
+                case "schematics", "library", "load", "gallery", "move", "rotate", "hide", "show", "unload" -> {
                     if (!dimension.equals(here) && !req.action.equals("schematics") && !req.action.equals("library"))
                         throw new IllegalStateException("Switch back to " + dimension);
                     Object result = Placements.manage(this, req.action, args);
-                    if (req.action.equals("hide") || req.action.equals("unload")) handled = true;
+                    if (req.action.equals("hide") || req.action.equals("unload") || req.action.equals("gallery")) handled = true;
                     reply(req, result);
                 }
                 case "place", "undo" -> {

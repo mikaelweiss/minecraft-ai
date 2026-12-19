@@ -2,11 +2,13 @@ package dev.mcai;
 
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.data.SchematicHolder;
+import fi.dy.masa.litematica.schematic.LitematicaSchematic;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Rotation;
 
 final class Placements {
@@ -15,8 +17,15 @@ final class Placements {
         BlockPos target() { return new BlockPos(anchor[0], anchor[1], anchor[2]); }
         Plan update(Preview.Pose p, boolean hide) { return new Plan(id, name, dimension, anchor, p, hide, disabled); }
     }
+    private static final int GALLERY_OFFSET = 4, GALLERY_GAP = 4;
+    record GalleryItem(int option, UUID id, String name, String file) {}
+    private record GalleryEntry(GalleryItem item, SchematicPlacement placement) {}
+    private record SchematicSource(Path file, boolean library) {}
+    private record Bounds(BlockPos min, BlockPos size) {}
+    private record Candidate(String arg, SchematicSource source, LitematicaSchematic loaded, Bounds bounds, String label) {}
     final Map<UUID, Plan> plans = new LinkedHashMap<>();
     final LinkedHashMap<UUID, Preview> shown = new LinkedHashMap<>();
+    final List<GalleryItem> gallery = new ArrayList<>();
     private final Path root;
     private long retryAt;
 
@@ -25,13 +34,29 @@ final class Placements {
 
     void load(boolean dormant) throws IOException {
         var path = root.resolve("plans.json");
-        if (!Files.exists(path)) return;
-        boolean missing = false;
-        for (var plan : Workspace.JSON.fromJson(Files.readString(path), Plan[].class)) {
-            if (plan.hidden && Files.notExists(file(plan.id))) missing = true;
-            else plans.put(plan.id, dormant ? plan.update(plan.pose, true) : plan);
+        if (Files.exists(path)) {
+            boolean missing = false;
+            for (var plan : Workspace.JSON.fromJson(Files.readString(path), Plan[].class)) {
+                if (plan.hidden && Files.notExists(file(plan.id))) missing = true;
+                else plans.put(plan.id, dormant ? plan.update(plan.pose, true) : plan);
+            }
+            if (missing) persist();
         }
-        if (missing) persist();
+        var galleryPath = root.resolve("gallery.json");
+        if (Files.exists(galleryPath)) {
+            var items = Workspace.JSON.fromJson(Files.readString(galleryPath), GalleryItem[].class);
+            if (items != null) for (var item : items) if (item != null && item.id != null) gallery.add(item);
+        }
+    }
+
+    private void persistGallery() throws IOException {
+        var path = root.resolve("gallery.json");
+        if (gallery.isEmpty()) {
+            Files.deleteIfExists(path);
+            return;
+        }
+        Files.createDirectories(root);
+        Workspace.write(path, Workspace.JSON.toJson(gallery));
     }
 
     void persist() throws IOException {
@@ -47,6 +72,24 @@ final class Placements {
 
     static List<SchematicPlacement> loaded() {
         return DataManager.getSchematicPlacementManager().getAllSchematicsPlacements();
+    }
+
+    static SchematicPlacement find(UUID id) {
+        return loaded().stream().filter(item -> item.getHashId().equals(id)).findFirst().orElse(null);
+    }
+
+    static SchematicPlacement place(LitematicaSchematic schematic, BlockPos origin, String name, Rotation turn, boolean printMessages) {
+        var placement = SchematicPlacement.createFor(schematic, origin, name, true, true);
+        if (turn != Rotation.NONE) placement.setRotation(turn, null);
+        DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, printMessages);
+        return placement;
+    }
+
+    static void remove(SchematicPlacement p) throws IOException {
+        var manager = DataManager.getSchematicPlacementManager();
+        if (!manager.removeSchematicPlacement(p)) throw new IOException("Cannot remove placement");
+        if (manager.getAllPlacementsOfSchematic(p.getSchematic()).isEmpty())
+            SchematicHolder.getInstance().removeSchematic(p.getSchematic());
     }
 
     static List<Object> list() {
@@ -139,11 +182,288 @@ final class Placements {
         return result;
     }
 
+    private static Path confined(Path root, String ref) throws IOException {
+        try {
+            Path base = root.toRealPath();
+            Path candidate = base.resolve(ref);
+            if (!Files.exists(candidate)) return null;
+            Path file = candidate.toRealPath();
+            return file.startsWith(base) && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                && file.toString().endsWith(Library.EXT) ? file : null;
+        } catch (InvalidPathException ex) {
+            return null;
+        }
+    }
+
     static Path libraryFile(String name) throws IOException {
-        Path root = DataManager.getSchematicsBaseDirectory().toRealPath();
-        Path file = root.resolve(name).toRealPath();
-        if (!file.startsWith(root) || !file.toString().endsWith(".litematic")) throw new IOException("Choose a library schematic");
+        Path lib = DataManager.getSchematicsBaseDirectory();
+        Path file = Files.isDirectory(lib) ? confined(lib, name) : null;
+        if (file == null) throw new IOException("Choose a library schematic");
         return file;
+    }
+
+    private static SchematicSource schematicSource(Path workspace, String name) throws IOException {
+        if (name == null || name.isBlank()) throw new IOException("Specify a schematic file");
+        Path local = confined(workspace, name);
+        if (local != null) return new SchematicSource(local, false);
+        Path lib = DataManager.getSchematicsBaseDirectory();
+        Path saved = Files.isDirectory(lib) ? confined(lib, name) : null;
+        if (saved != null) return new SchematicSource(saved, true);
+        throw new IOException("Schematic not found in workspace or library: " + name);
+    }
+
+    private static Bounds bounds(LitematicaSchematic schematic) throws IOException {
+        var areas = schematic.getAreaPositions();
+        if (areas == null || areas.isEmpty()) throw new IOException("Schematic has no regions");
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (String region : areas.keySet()) {
+            var container = schematic.getSubRegionContainer(region);
+            var pos = schematic.getSubRegionPosition(region);
+            var areaSize = schematic.getAreaSize(region);
+            if (container == null || pos == null || areaSize == null) continue;
+            var cSize = container.getSize();
+            if (cSize.getX() <= 0 || cSize.getY() <= 0 || cSize.getZ() <= 0) continue;
+            int x0 = pos.getX() + Math.min(0, areaSize.getX() + 1);
+            int y0 = pos.getY() + Math.min(0, areaSize.getY() + 1);
+            int z0 = pos.getZ() + Math.min(0, areaSize.getZ() + 1);
+            minX = Math.min(minX, x0);
+            minY = Math.min(minY, y0);
+            minZ = Math.min(minZ, z0);
+            maxX = Math.max(maxX, x0 + cSize.getX());
+            maxY = Math.max(maxY, y0 + cSize.getY());
+            maxZ = Math.max(maxZ, z0 + cSize.getZ());
+        }
+        if (minX == Integer.MAX_VALUE) throw new IOException("Schematic has no valid regions");
+        return new Bounds(new BlockPos(minX, minY, minZ), new BlockPos(maxX - minX, maxY - minY, maxZ - minZ));
+    }
+
+    private static String optionName(Path file, LitematicaSchematic schematic) {
+        String stem = file.getFileName().toString();
+        if (stem.endsWith(Library.EXT)) stem = stem.substring(0, stem.length() - Library.EXT.length());
+        String meta = schematic.getMetadata() == null ? null : schematic.getMetadata().getName();
+        if (meta != null) meta = meta.strip();
+        if (meta != null && !meta.isBlank() && !meta.matches("(?i)(build|main|mcai_build|schematic|unnamed|untitled)"))
+            return meta;
+        if (!stem.matches("(?i)(build|main)") || file.getParent() == null) return stem;
+        Path parent = file.getParent().getFileName();
+        return parent == null || parent.toString().equalsIgnoreCase("out") ? stem : parent.toString();
+    }
+
+    private static List<GalleryEntry> galleryLoaded(Session s) {
+        var active = new ArrayList<GalleryEntry>();
+        for (var item : s.placements.gallery) {
+            var p = find(item.id);
+            if (p != null) active.add(new GalleryEntry(item, p));
+        }
+        return active;
+    }
+
+    private static int parseOption(String value) throws IOException {
+        try {
+            int n = Integer.parseInt(value);
+            if (n < 1) throw new IOException("Option number must be a positive integer");
+            return n;
+        } catch (NumberFormatException ex) {
+            throw new IOException("Option number must be a positive integer");
+        }
+    }
+
+    private static LitematicaSchematic findHeld(Path file) throws IOException {
+        for (var loaded : SchematicHolder.getInstance().getAllSchematics()) {
+            var src = loaded.getFile();
+            if (src != null && Files.exists(src) && Files.isSameFile(src, file)) return loaded;
+        }
+        return null;
+    }
+
+    static Permission prepareGallery(Session s, Session.Request req, String dimension) throws IOException {
+        var args = req.args();
+        if (args.isEmpty()) throw new IOException("Usage: gallery FILE... | gallery pick N | gallery clear");
+        String first = args.getFirst();
+        if (first.equals("clear")) {
+            if (args.size() != 1) throw new IOException("Usage: gallery clear");
+            var active = galleryLoaded(s);
+            if (active.isEmpty()) throw new IOException("No active gallery");
+            var ids = new StringJoiner(",");
+            for (var e : active) {
+                if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
+                ids.add(e.placement.getHashId().toString());
+            }
+            int n = active.size();
+            return Permission.create(req, dimension, "Clear gallery?",
+                n + (n == 1 ? " option" : " options"),
+                "Unload " + n + " gallery " + (n == 1 ? "option" : "options"), null, "clear:" + ids);
+        }
+        if (first.equals("pick")) {
+            if (args.size() != 2) throw new IOException("Usage: gallery pick N");
+            int n = parseOption(args.get(1));
+            var target = s.placements.gallery.stream().filter(item -> item.option == n).findFirst().orElse(null);
+            if (target == null) throw new IOException(s.placements.gallery.isEmpty() ? "No active gallery" : "Unknown gallery option " + n);
+            var kept = find(target.id);
+            if (kept == null) throw new IOException(target.name + " is no longer loaded");
+            var ids = new StringJoiner(",");
+            int others = 0;
+            for (var e : galleryLoaded(s)) {
+                if (e.item.option == n) continue;
+                if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
+                ids.add(e.placement.getHashId().toString());
+                others++;
+            }
+            String details = others == 0 ? "No other options loaded"
+                : "Unload " + others + " other " + (others == 1 ? "option" : "options");
+            return Permission.create(req, dimension, "Keep gallery option?",
+                Objects.toString(kept.getName(), target.name), details,
+                kept, "pick:" + kept.getHashId() + ":" + ids);
+        }
+        var hashes = new StringJoiner(",");
+        for (var arg : args) hashes.add(Library.hash(schematicSource(s.dir, arg).file));
+        var active = galleryLoaded(s);
+        var existing = new StringJoiner(",");
+        for (var e : active) {
+            if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
+            existing.add(e.placement.getHashId().toString());
+        }
+        int n = args.size();
+        String details = "Beside player" + (active.isEmpty() ? "" : " · replaces " + active.size());
+        return Permission.create(req, dimension, "Load gallery?",
+            n + (n == 1 ? " schematic" : " schematics"), details, null, "load:" + hashes + ":" + existing);
+    }
+
+    private static int axisMin(int base, Direction dir, int offset, int span) {
+        return dir.getAxisDirection() == Direction.AxisDirection.POSITIVE
+            ? base + offset
+            : base - offset - span + 1;
+    }
+
+    private static Object gallery(Session s, List<String> args) throws IOException {
+        if (args.isEmpty()) throw new IOException("Usage: gallery FILE... | gallery pick N | gallery clear");
+        String first = args.getFirst();
+        if (first.equals("clear")) {
+            if (args.size() != 1) throw new IOException("Usage: gallery clear");
+            var active = galleryLoaded(s);
+            if (active.isEmpty()) {
+                s.placements.gallery.clear();
+                s.placements.persistGallery();
+                throw new IOException("No active gallery");
+            }
+            for (var e : active)
+                if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
+            var unloaded = new ArrayList<UUID>();
+            for (var e : active) {
+                remove(e.placement);
+                unloaded.add(e.placement.getHashId());
+            }
+            s.placements.gallery.clear();
+            s.placements.persistGallery();
+            return Map.of("unloaded", unloaded);
+        }
+        if (first.equals("pick")) {
+            if (args.size() != 2) throw new IOException("Usage: gallery pick N");
+            int n = parseOption(args.get(1));
+            var target = s.placements.gallery.stream().filter(item -> item.option == n).findFirst().orElse(null);
+            if (target == null) throw new IOException(s.placements.gallery.isEmpty() ? "No active gallery" : "Unknown gallery option " + n);
+            var kept = find(target.id);
+            if (kept == null) throw new IOException(target.name + " is no longer loaded");
+            var others = new ArrayList<GalleryEntry>();
+            for (var e : galleryLoaded(s)) {
+                if (e.item.option == n) continue;
+                if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
+                others.add(e);
+            }
+            var unloaded = new ArrayList<UUID>();
+            for (var e : others) {
+                remove(e.placement);
+                unloaded.add(e.placement.getHashId());
+            }
+            s.placements.gallery.clear();
+            s.placements.persistGallery();
+            return Map.of(
+                "kept", Map.of("option", target.option, "id", kept.getHashId(),
+                    "name", Objects.toString(kept.getName(), target.name), "origin", Area.xyz(kept.getOrigin())),
+                "unloaded", unloaded);
+        }
+        return loadGallery(s, args);
+    }
+
+    private static Object loadGallery(Session s, List<String> args) throws IOException {
+        if (s.mc.player == null || s.mc.level == null) throw new IOException("World not loaded");
+        var candidates = new ArrayList<Candidate>(args.size());
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            var source = schematicSource(s.dir, arg);
+            var loaded = LitematicaSchematic.createFromFile(source.file.getParent(), source.file.getFileName().toString());
+            if (loaded == null) throw new IOException("Cannot read schematic: " + arg);
+            var b = bounds(loaded);
+            String label = "Option " + (i + 1) + ": " + optionName(source.file, loaded);
+            candidates.add(new Candidate(arg, source, loaded, b, label));
+        }
+        var previous = galleryLoaded(s);
+        for (var e : previous)
+            if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
+        for (var e : previous) remove(e.placement);
+        s.placements.gallery.clear();
+
+        BlockPos player = s.mc.player.blockPosition();
+        Direction forward = s.mc.player.getDirection();
+        Direction right = forward.getClockWise();
+        boolean rowX = right.getAxis() == Direction.Axis.X;
+        int minY = s.mc.level.getMinY();
+        int maxY = s.mc.level.getMaxY();
+        int totalRow = GALLERY_GAP * (candidates.size() - 1);
+        for (var c : candidates) totalRow += rowX ? c.bounds.size.getX() : c.bounds.size.getZ();
+        int cursor = -totalRow / 2;
+
+        var created = new ArrayList<SchematicPlacement>(candidates.size());
+        var addedSchematics = new ArrayList<LitematicaSchematic>(candidates.size());
+        var options = new ArrayList<Object>(candidates.size());
+        try {
+            for (int i = 0; i < candidates.size(); i++) {
+                var c = candidates.get(i);
+                LitematicaSchematic schematic = c.source.library ? findHeld(c.source.file) : null;
+                Bounds b = c.bounds;
+                if (schematic == null) {
+                    schematic = c.loaded;
+                    SchematicHolder.getInstance().addSchematic(schematic, true);
+                    addedSchematics.add(schematic);
+                } else {
+                    b = bounds(schematic);
+                }
+                BlockPos size = b.size;
+                int x = rowX ? axisMin(player.getX(), right, cursor, size.getX())
+                    : axisMin(player.getX(), forward, GALLERY_OFFSET, size.getX());
+                int z = rowX ? axisMin(player.getZ(), forward, GALLERY_OFFSET, size.getZ())
+                    : axisMin(player.getZ(), right, cursor, size.getZ());
+                int y = Math.clamp(player.getY(), minY, Math.max(minY, maxY - size.getY() + 1));
+                BlockPos minCorner = new BlockPos(x, y, z);
+                BlockPos origin = minCorner.subtract(b.min);
+                var placement = place(schematic, origin, c.label, Rotation.NONE, i == 0);
+                created.add(placement);
+                int option = i + 1;
+                s.placements.gallery.add(new GalleryItem(option, placement.getHashId(), c.label, c.arg));
+                options.add(Map.of(
+                    "option", option,
+                    "id", placement.getHashId(),
+                    "name", c.label,
+                    "file", c.arg,
+                    "origin", Area.xyz(origin),
+                    "min", Area.xyz(minCorner),
+                    "size", Area.xyz(size)));
+                cursor += (rowX ? size.getX() : size.getZ()) + GALLERY_GAP;
+            }
+            s.placements.persistGallery();
+        } catch (IOException | RuntimeException ex) {
+            for (var p : created) {
+                try { remove(p); } catch (IOException ignored) {}
+            }
+            var manager = DataManager.getSchematicPlacementManager();
+            for (var sc : addedSchematics)
+                if (manager.getAllPlacementsOfSchematic(sc).isEmpty()) SchematicHolder.getInstance().removeSchematic(sc);
+            s.placements.gallery.clear();
+            try { s.placements.persistGallery(); } catch (IOException ignored) {}
+            throw ex;
+        }
+        return Map.of("direction", right.getName(), "gap", GALLERY_GAP, "options", options);
     }
 
     static Object manage(Session s, String action, List<String> args) throws IOException {
@@ -167,14 +487,13 @@ final class Placements {
             Path file = libraryFile(args.getFirst());
             var schematic = SchematicHolder.getInstance().getOrLoad(file);
             if (schematic == null) throw new IOException("Cannot read schematic");
-            var placement = SchematicPlacement.createFor(schematic, WorldQuery.pos(args,1), file.getFileName().toString(), true, true);
-            if (args.size() > 4) placement.setRotation(rotation(Integer.parseInt(args.get(4))), null);
-            DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, true);
-            return placement.getHashId();
+            var turn = args.size() > 4 ? rotation(Integer.parseInt(args.get(4))) : Rotation.NONE;
+            return place(schematic, WorldQuery.pos(args,1), file.getFileName().toString(), turn, true).getHashId();
         }
+        if (action.equals("gallery")) return gallery(s, args);
         if (args.isEmpty() && s.placements.latest() == null) throw new IOException("No preview here");
         var id = args.isEmpty() ? s.placements.latest().placement.getHashId() : UUID.fromString(args.getFirst());
-        var p = loaded().stream().filter(item -> item.getHashId().equals(id)).findFirst().orElse(null);
+        var p = find(id);
         if (p != null && p.isLocked()) throw new IOException("This placement is locked in Litematica");
         for (var owner : s.book.sessions.values()) {
             if (!owner.ready) continue;
@@ -202,12 +521,7 @@ final class Placements {
                 for (var owner : s.book.sessions.values()) if (owner.placements.shown.containsKey(id))
                     owner.placements.remember();
             }
-            case "unload" -> {
-                var manager = DataManager.getSchematicPlacementManager();
-                if (!manager.removeSchematicPlacement(p)) throw new IOException("Cannot remove placement");
-                if (manager.getAllPlacementsOfSchematic(p.getSchematic()).isEmpty())
-                    SchematicHolder.getInstance().removeSchematic(p.getSchematic());
-            }
+            case "unload" -> remove(p);
             default -> throw new IOException("Unknown placement command");
         }
         return "Updated " + id;

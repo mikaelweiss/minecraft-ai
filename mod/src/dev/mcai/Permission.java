@@ -9,7 +9,7 @@ import net.minecraft.world.level.storage.LevelResource;
 
 record Permission(Session.Request request, String dimension, String question, String name, String details,
                   SchematicPlacement placement, String fingerprint, long expires, SchematicUpdate update) {
-    static final Set<String> ACTIONS = Set.of("snapshot","update","preview","load","move","rotate","hide","show","unload","place");
+    static final Set<String> ACTIONS = Set.of("snapshot","update","preview","load","gallery","move","rotate","hide","show","unload","place");
 
     static Permission prepare(Session s, Session.Request req, String dimension) throws IOException {
         var args = req.args();
@@ -40,6 +40,7 @@ record Permission(Session.Request request, String dimension, String question, St
             return new Permission(req,dimension,"Update schematic?",update.name(),update.details(),
                 update.target(),update.before(),req.time()+590000,update);
         }
+        if (action.equals("gallery")) return Placements.prepareGallery(s, req, dimension);
         String question = switch (action) {
             case "preview", "load" -> "Load schematic?";
             case "place" -> "Place blocks?";
@@ -75,7 +76,7 @@ record Permission(Session.Request request, String dimension, String question, St
                 p = latest.placement;
             } else {
                 var id = UUID.fromString(args.getFirst());
-                p = Placements.loaded().stream().filter(item -> item.getHashId().equals(id)).findFirst().orElse(null);
+                p = Placements.find(id);
                 if (p == null && action.equals("show")) {
                     for (var owner : s.book.sessions.values()) {
                         if (!owner.ready) continue;
@@ -106,8 +107,8 @@ record Permission(Session.Request request, String dimension, String question, St
         return create(req, dimension, question, name, details, p, fingerprint);
     }
 
-    private static Permission create(Session.Request req, String dimension, String question, String name,
-                                     String details, SchematicPlacement p, String fingerprint) {
+    static Permission create(Session.Request req, String dimension, String question, String name,
+                             String details, SchematicPlacement p, String fingerprint) {
         return new Permission(req, dimension, question, name, details, p, fingerprint, req.time() + 590000, null);
     }
 

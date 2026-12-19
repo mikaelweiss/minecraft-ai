@@ -70,6 +70,15 @@ Schematics & Litematica placements (actions requiring confirmation pause up to 1
 - load FILE X Y Z [ROTATION]
   Loads a library .litematic FILE at origin (X, Y, Z) with clockwise ROTATION (default 0). Requires in-chat confirmation (unless bypass is enabled).
   Returns: new placement UUID string.
+- gallery FILE...
+  Loads workspace or library .litematic files as Litematica placements in a row beside the player with a 4-block gap, each named "Option N: <name>", so the player can walk among them to compare options. Replaces any active gallery in this chat. Requires in-chat confirmation (unless bypass is enabled).
+  Returns: { direction, gap, options: [{ option, id, name, file, origin, min, size }] }.
+- gallery pick N
+  Keeps option N from this chat's active gallery and unloads its other loaded options. Requires in-chat confirmation (unless bypass is enabled).
+  Returns: { kept: { option, id, name, origin }, unloaded }.
+- gallery clear
+  Unloads all loaded placements from this chat's active gallery. Requires in-chat confirmation (unless bypass is enabled).
+  Returns: { unloaded }.
 - move ID DX DY DZ
   Shifts unlocked placement ID by relative integer offset (DX, DY, DZ). Requires in-chat confirmation (unless bypass is enabled).
   Returns: status string.
@@ -93,7 +102,7 @@ export async function game(action: string, ...args: (string | number)[]) {
   const response = "responses/" + id + ".json";
   writeFileSync(request + ".tmp", JSON.stringify({ action, args: args.map(String), id, time: Date.now() }));
   renameSync(request + ".tmp", request + ".json");
-  const permission = ["snapshot", "update", "preview", "load", "show", "hide", "move", "rotate", "unload", "place"].includes(action);
+  const permission = ["snapshot", "update", "preview", "load", "gallery", "show", "hide", "move", "rotate", "unload", "place"].includes(action);
   const end = Date.now() + (permission ? 600000 : 60000);
   while (!existsSync(response)) {
     if (Date.now() > end) {
