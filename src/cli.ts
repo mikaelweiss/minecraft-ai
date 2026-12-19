@@ -705,8 +705,8 @@ public class Trial {
     }
 }
 
-world.level is the live ServerLevel. Placement starts at (0, 64, 0).
-world.reset() clears the test area and discards all Overworld entities.
+world.level is the live ServerLevel. Placement starts at TestWorld.ORIGIN ((0, 64, 0), or the snapshot origin with --world).
+world.reset() clears blocks, scheduled ticks, and block events in the test area and discards all entities in world.level.
 TestWorld.check(condition, message) fails the trial when the condition is false.`,
     async run(input) {
       const { runExperiment } = await import("../experiments/runner");
