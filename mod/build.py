@@ -38,7 +38,7 @@ def newest(pattern):
     return found[-1]
 
 
-deps = [newest(p) for p in [f"fabric-api-*+{minecraft}.jar", f"litematica-fabric-{minecraft}-*.jar", f"malilib-fabric-{minecraft}-*.jar"]]
+deps = [newest(p) for p in [f"fabric-api-*+{minecraft}*.jar", f"litematica-fabric-{minecraft}*-*.jar", f"malilib-fabric-{minecraft}*-*.jar"]]
 with ZipFile(deps[0]) as api:
     for f in api.namelist():
         if f.startswith("META-INF/jars/") and f.endswith(".jar"):
