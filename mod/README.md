@@ -23,7 +23,7 @@ Press Esc to keep playing. Minecraft chat shows up to 240 characters of a backgr
 - **Loaded** lists placements in the current dimension. Select one to move, rotate, disable or unload it. **Unload** preserves the file. If a file has multiple placements, choose one by its coordinates and ID.
 - AI requests to update a schematic, load, unload, enable, disable, move or rotate a placement or place blocks wait for **Confirm** in the requesting chat. An exclamation point marks a waiting chat. **Cancel** declines that action. The gear beside **New Chat** opens **Settings**. **Bypass permissions** skips these prompts across chats and worlds in this instance. It defaults to off. Minecraft game rules and Litematica locks still apply.
 - In private single-player Creative, ask the AI to place its latest enabled build into air. **Undo** applies to edits in this chat and dimension during this connection. Undo checks block types and refuses filled containers. It cannot reverse fluid spread or other secondary effects. Direct placement uses block states only. Entities and block entity data require separate handling.
-- Survival and remote servers use holograms. A remote server controls which blocks and entities the client receives. The inventory query requires single-player.
+- Survival and remote servers use holograms. A remote server controls which blocks and entities the client receives. Block container inventory queries require single-player; `inventory player` works on any server.
 
 Codex lists models from its local cache. Claude Code uses model aliases. Antigravity queries its CLI for available models and defaults to Gemini 4 Neon High. Select **CLI Default** to let the tool choose.
 

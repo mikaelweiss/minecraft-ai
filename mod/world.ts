@@ -5,13 +5,16 @@ IPC bridge to the running Minecraft client. Results are JSON (or plain strings f
 Coordinates are absolute world XYZ integers unless noted; dimensions are namespaced IDs (e.g. minecraft:overworld); rotations are clockwise multiples of 90 degrees (0, 90, 180, 270).
 In TypeScript: import { game } from "./world"; await game("block", x, y, z).
 
-World inspection (reads live loaded chunks; queries other than status require the player to remain in the request's original dimension):
+World inspection (reads live loaded chunks; queries other than status and inventory player require the player to remain in the request's original dimension):
 - status
   Reads live player, world, and server state.
   Returns: { dimension, timeOfDay?, day?, gameTime, player, facing, target, mode, difficulty, hardcore?, mayBuild, singleplayer, multiplayer, canBuild, viewDistance, simulationDistance, server?: { brand?, version?, protocol?, ip?, name?, motd?, lan?, realm? }, guide, schematics, snapshot? }.
 - block X Y Z
   Reads one loaded block at (X, Y, Z).
   Returns: { pos, id, states }.
+- inventory player
+  Reads the player's own inventory on any server (works in multiplayer and across dimensions).
+  Returns: { selectedSlot, hotbar: [{ slot, id, count, durability?, maxDurability?, enchantments? }], main: [...], armor: { head?, chest?, legs?, feet? }, offhand? }. Empty slots are omitted; slot is 0-8 in hotbar and 9-35 in main; durability is remaining uses; enchantments maps enchantment ID to level (including stored enchantments on books).
 - inventory X Y Z
   Reads item counts in a loaded container at (X, Y, Z). Requires single-player; refuses unopened loot containers.
   Returns: { [itemId]: count }.

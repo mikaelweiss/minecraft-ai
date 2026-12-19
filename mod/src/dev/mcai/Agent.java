@@ -33,6 +33,7 @@ final class Agent {
         - ./mcai game help: prints the full live-game tool reference and JSON return shapes (also importable in TS from ./world).
         - ./mcai game status: returns live player position, facing, target block, dimension, time, mode, difficulty, build flags (mayBuild, canBuild), singleplayer/multiplayer, view/simulation distance, server info (brand, version, protocol, ip, name, motd, lan/realm), guide, schematics, and snapshot path.
         - ./mcai game block X Y Z: returns {pos, id, states} for a loaded block.
+        - ./mcai game inventory player: returns the player's own inventory on any server (selectedSlot, hotbar, main, armor, offhand) with item id, count, remaining durability/maxDurability, and enchantments.
         - ./mcai game inventory X Y Z: returns item counts for a loaded single-player container (refuses unopened loot containers).
         - ./mcai game find BLOCK_ID [OFFSET]: searches loaded chunks for non-air BLOCK_ID (512 matches per page).
         - ./mcai game region X Y Z X2 Y2 Z2 [OFFSET]: returns block counts and non-air blocks in a loaded inclusive box up to 262,144 positions (512 per page).

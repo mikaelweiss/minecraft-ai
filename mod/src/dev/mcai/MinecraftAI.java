@@ -656,7 +656,9 @@ final class Session {
                     creative.edit(this, req, req.action.equals("undo"));
                 }
                 default -> {
-                    if (!dimension.equals(here)) throw new IllegalStateException("Player left " + dimension + ". Check game status.");
+                    boolean playerInventory = req.action.equals("inventory") && args.size() == 1 && args.getFirst().equals("player");
+                    if (!playerInventory && !dimension.equals(here))
+                        throw new IllegalStateException("Player left " + dimension + ". Check game status.");
                     if (req.action.equals("capture")) capture(false, req);
                     else WorldQuery.read(this, req);
                 }

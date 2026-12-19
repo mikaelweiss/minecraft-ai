@@ -4,8 +4,14 @@ import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -28,20 +34,79 @@ final class WorldQuery {
         return Map.of("pos", Area.xyz(p), "id", id(state), "states", props);
     }
 
+    static Map<String,Object> describeItem(ItemStack stack, int slot) {
+        var item = new LinkedHashMap<String,Object>();
+        if (slot >= 0) item.put("slot", slot);
+        item.put("id", BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+        item.put("count", stack.getCount());
+        if (stack.isDamageableItem() && stack.getMaxDamage() > 0) {
+            int max = stack.getMaxDamage();
+            item.put("durability", max - stack.getDamageValue());
+            item.put("maxDurability", max);
+        }
+        var enchants = new TreeMap<String,Integer>();
+        addEnchantments(enchants, stack.get(DataComponents.ENCHANTMENTS));
+        addEnchantments(enchants, stack.get(DataComponents.STORED_ENCHANTMENTS));
+        if (!enchants.isEmpty()) item.put("enchantments", enchants);
+        return item;
+    }
+
+    private static void addEnchantments(Map<String,Integer> out, ItemEnchantments enchantments) {
+        if (enchantments == null || enchantments.isEmpty()) return;
+        for (var entry : enchantments.entrySet()) {
+            int level = entry.getIntValue();
+            if (level > 0) out.merge(entry.getKey().getRegisteredName(), level, Integer::max);
+        }
+    }
+
+    static Map<String,Object> playerInventory(Player player) {
+        if (player == null) throw new IllegalStateException("Player unavailable");
+        var inv = player.getInventory();
+        var hotbar = new ArrayList<Object>();
+        for (int i = 0; i < Inventory.SELECTION_SIZE; i++) {
+            var stack = inv.getItem(i);
+            if (!stack.isEmpty()) hotbar.add(describeItem(stack, i));
+        }
+        var main = new ArrayList<Object>();
+        for (int i = Inventory.SELECTION_SIZE; i < Inventory.INVENTORY_SIZE; i++) {
+            var stack = inv.getItem(i);
+            if (!stack.isEmpty()) main.add(describeItem(stack, i));
+        }
+        var armor = new LinkedHashMap<String,Object>();
+        for (var slot : List.of(EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET)) {
+            var stack = player.getItemBySlot(slot);
+            if (!stack.isEmpty()) armor.put(slot.getName(), describeItem(stack, -1));
+        }
+        var info = new LinkedHashMap<String,Object>();
+        info.put("selectedSlot", inv.getSelectedSlot());
+        info.put("hotbar", hotbar);
+        info.put("main", main);
+        info.put("armor", armor);
+        var offhand = player.getOffhandItem();
+        if (!offhand.isEmpty()) info.put("offhand", describeItem(offhand, -1));
+        return info;
+    }
+
     static void read(Session session, Session.Request req) {
         var mc = session.mc;
         var args = req.args();
         switch (req.action()) {
             case "find" -> session.search = new Search(mc, req);
-            case "block", "inventory" -> {
+            case "block" -> {
                 var p = pos(args, 0);
                 if (!mc.level.isInWorldBounds(p) || !mc.level.hasChunkAt(p)) throw new IllegalArgumentException("Position unavailable");
-                if (req.action().equals("block")) {
-                    session.reply(req, describe(p, mc.level.getBlockState(p)));
+                session.reply(req, describe(p, mc.level.getBlockState(p)));
+            }
+            case "inventory" -> {
+                if (args.size() == 1 && args.getFirst().equals("player")) {
+                    session.reply(req, playerInventory(mc.player));
                     return;
                 }
+                if (args.size() != 3) throw new IllegalArgumentException("Use inventory player or inventory X Y Z");
+                var p = pos(args, 0);
+                if (!mc.level.isInWorldBounds(p) || !mc.level.hasChunkAt(p)) throw new IllegalArgumentException("Position unavailable");
                 var server = mc.getSingleplayerServer();
-                if (server == null) throw new IllegalArgumentException("Remote container contents are not available.");
+                if (server == null) throw new IllegalArgumentException("Remote container contents are not available; inventory player works on any server.");
                 var key = mc.level.dimension();
                 server.execute(() -> {
                     try {
