@@ -115,9 +115,13 @@ final class WorldQuery {
                 }
                 if (args.size() != 3) throw new IllegalArgumentException("Use inventory player or inventory X Y Z");
                 var p = pos(args, 0);
-                if (!mc.level.isInWorldBounds(p) || !mc.level.hasChunkAt(p)) throw new IllegalArgumentException("Position unavailable");
+                if (!mc.level.isInWorldBounds(p)) throw new IllegalArgumentException("Position unavailable");
                 var server = mc.getSingleplayerServer();
-                if (server == null) throw new IllegalArgumentException("Remote container contents are not available; inventory player works on any server.");
+                if (server == null) {
+                    session.reply(req, ContainerMemory.query(mc, p));
+                    return;
+                }
+                if (!mc.level.hasChunkAt(p)) throw new IllegalArgumentException("Position unavailable");
                 var key = mc.level.dimension();
                 server.execute(() -> {
                     try {
@@ -134,6 +138,11 @@ final class WorldQuery {
                         session.reply(req, items);
                     } catch (Exception ex) { session.error(req, ex); }
                 });
+            }
+            case "containers" -> {
+                if (args.size() > 1) throw new IllegalArgumentException("Use: containers [RADIUS]");
+                int radius = args.isEmpty() ? ContainerMemory.DEFAULT_RADIUS : parsePositiveInt(args.getFirst(), "Choose a positive radius.");
+                session.reply(req, ContainerMemory.nearby(mc, radius));
             }
             case "heightmap" -> {
                 int x = Integer.parseInt(args.get(0)), z = Integer.parseInt(args.get(1));
@@ -197,6 +206,14 @@ final class WorldQuery {
         if (radius < 1 || radius > MAX_ENTITY_RADIUS)
             throw new IllegalArgumentException("Choose a radius from 1 to " + MAX_ENTITY_RADIUS + " blocks.");
         return radius;
+    }
+
+    private static int parsePositiveInt(String raw, String message) {
+        int value;
+        try { value = Integer.parseInt(raw); }
+        catch (NumberFormatException e) { throw new IllegalArgumentException(message); }
+        if (value < 1) throw new IllegalArgumentException(message);
+        return value;
     }
 
     private static String entityKey(String raw) {

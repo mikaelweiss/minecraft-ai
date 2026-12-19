@@ -16,8 +16,11 @@ World inspection (reads live loaded chunks; queries other than status and invent
   Reads the player's own inventory on any server (works in multiplayer and across dimensions).
   Returns: { selectedSlot, hotbar: [{ slot, id, count, durability?, maxDurability?, enchantments? }], main: [...], armor: { head?, chest?, legs?, feet? }, offhand? }. Empty slots are omitted; slot is 0-8 in hotbar and 9-35 in main; durability is remaining uses; enchantments maps enchantment ID to level (including stored enchantments on books).
 - inventory X Y Z
-  Reads item counts in a loaded container at (X, Y, Z). Requires single-player; refuses unopened loot containers.
-  Returns: { [itemId]: count }.
+  Reads item counts in a container block at (X, Y, Z). Reads live contents in single-player (refuses unopened loot containers); in multiplayer falls back to the last remembered contents from when the player opened that container (persisted per server across chats, works even when unloaded).
+  Returns: { [itemId]: count } in single-player, or { remembered: true, server, dimension, block, positions, seenAt, ageSeconds, items } in multiplayer.
+- containers [RADIUS]
+  Lists remembered block containers (chests, double chests, barrels, hoppers, dispensers, droppers, shulker boxes, furnaces, blast furnaces, smokers, crafters) opened by the player in the current dimension within RADIUS blocks (default 64), sorted nearest first. Useful for checking available materials on servers.
+  Returns: { server, dimension, center, radius, total, truncated?, totals, containers: [{ block, positions, distance, seenAt, ageSeconds, items }] }. Up to 256 nearest containers (truncated: true when capped); totals sums item counts across all matches.
 - find BLOCK_ID [OFFSET]
   Scans all loaded chunks for non-air BLOCK_ID (minecraft: prefix optional). Paginated in pages of 512.
   Returns: { block, positions, total, offset, chunks, unloaded }.

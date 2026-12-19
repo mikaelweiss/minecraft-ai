@@ -34,7 +34,8 @@ final class Agent {
         - ./mcai game status: returns live player position, facing, target block, dimension, time, mode, difficulty, build flags (mayBuild, canBuild), singleplayer/multiplayer, view/simulation distance, server info (brand, version, protocol, ip, name, motd, lan/realm), guide, schematics, and snapshot path.
         - ./mcai game block X Y Z: returns {pos, id, states} for a loaded block.
         - ./mcai game inventory player: returns the player's own inventory on any server (selectedSlot, hotbar, main, armor, offhand) with item id, count, remaining durability/maxDurability, and enchantments.
-        - ./mcai game inventory X Y Z: returns item counts for a loaded single-player container (refuses unopened loot containers).
+        - ./mcai game inventory X Y Z: returns item counts for a container block; reads live in single-player (refuses unopened loot containers), or returns the last remembered contents (block, positions, seenAt, ageSeconds, items) from when the player opened it in multiplayer.
+        - ./mcai game containers [RADIUS]: lists remembered block containers opened by the player in the current dimension within RADIUS blocks (default 64), sorted nearest first, with per-container items/seenAt/ageSeconds and combined item totals.
         - ./mcai game find BLOCK_ID [OFFSET]: searches loaded chunks for non-air BLOCK_ID (512 matches per page).
         - ./mcai game region X Y Z X2 Y2 Z2 [OFFSET]: returns block counts and non-air blocks in a loaded inclusive box up to 262,144 positions (512 per page).
         - ./mcai game heightmap X Z WIDTH DEPTH [STEP]: returns WORLD_SURFACE Y grid (up to 65,536 samples; null where unloaded).

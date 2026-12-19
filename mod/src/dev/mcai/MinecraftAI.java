@@ -32,6 +32,7 @@ public final class MinecraftAI implements ClientModInitializer {
     @Override public void onInitializeClient() {
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mcai.chat", InputConstants.KEY_Y, KeyMapping.Category.MISC));
         chat = open;
+        ContainerMemory.register();
         ClientPlayConnectionEvents.JOIN.register((listener, sender, mc) -> {
             if (open.isUnbound()) return;
             mc.gui.hud.getChat().addClientSystemMessage(Component.empty()
@@ -53,6 +54,7 @@ public final class MinecraftAI implements ClientModInitializer {
             level = null;
         });
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            ContainerMemory.tick(mc);
             if (level != mc.level) {
                 if (book != null) book.sessions.values().forEach(Session::suspend);
                 level = mc.level;
