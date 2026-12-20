@@ -25,6 +25,7 @@ import { resolve } from "node:path";
 import { readLitematic } from "./litematic";
 import { readStructureNbt } from "./nbt";
 import { readSpongeSchematic } from "./schematic";
+import { connectWires } from "./redstone";
 
 export type Pos3 = [number, number, number];
 export type BlockInput = string | [string, BlockStateInput];
@@ -1243,6 +1244,7 @@ export function compilePart(def: PartDef): CompiledBuild {
       );
     }
   }
+  connectWires(grid);
   for (const ent of bp.entities) {
     const entitySpec: EntitySpec = {
       id: ent.id,

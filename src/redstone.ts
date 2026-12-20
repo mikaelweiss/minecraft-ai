@@ -62,3 +62,75 @@ export function supportsRedstone(id: string, below: BlockSpec): boolean {
   if (id === "lever" || id.endsWith("_button")) return false;
   return support === "rigid";
 }
+
+const WIRE_SIDES = ["north", "east", "south", "west"] as const;
+type Side = (typeof WIRE_SIDES)[number];
+const STEP: Record<Side, [number, number]> = { north: [0, -1], east: [1, 0], south: [0, 1], west: [-1, 0] };
+const OPPOSITE: Record<Side, Side> = { north: "south", east: "west", south: "north", west: "east" };
+
+const neverConductor = new Set([
+  "glass", "tinted_glass", "ice", "frosted_ice", "brittle_ice", "glowstone", "beacon", "redstone_block",
+  "sea_lantern", "observer", "tnt", "scaffolding", "powder_snow", "chorus_flower", "bamboo", "moving_piston",
+]);
+
+const signalSources = new Set([
+  "redstone_wire", "redstone_block", "redstone_torch", "redstone_wall_torch", "lever", "comparator",
+  "daylight_detector", "detector_rail", "jukebox", "lectern", "lightning_rod", "sculk_sensor",
+  "calibrated_sculk_sensor", "target", "trapped_chest", "tripwire_hook",
+]);
+
+interface WireGrid {
+  get(x: number, y: number, z: number): BlockSpec | undefined;
+  entries(): Array<{ x: number; y: number; z: number; block: BlockSpec }>;
+}
+
+function fullCube(b: BlockSpec | undefined): boolean {
+  if (!b) return false;
+  const { id } = b;
+  if (isSlabId(id)) return b.states?.type === "double";
+  if (isStairsId(id) || isTrapdoorId(id) || id === "snow" || id === "piston_head") return false;
+  if ((id === "piston" || id === "sticky_piston") && b.states?.extended === "true") return false;
+  return topSupport(b) === "full";
+}
+
+function conductor(b: BlockSpec | undefined): boolean {
+  if (!b || neverConductor.has(b.id) || b.id.endsWith("_glass") || b.id.endsWith("_leaves")) return false;
+  return fullCube(b);
+}
+
+function wireConnects(b: BlockSpec | undefined, dir: Side | null): boolean {
+  if (!b) return false;
+  const facing = b.states?.facing;
+  if (b.id === "redstone_wire") return true;
+  if (b.id === "repeater") return dir !== null && (facing === dir || facing === OPPOSITE[dir]);
+  if (b.id === "observer") return dir !== null && facing === dir;
+  const source = signalSources.has(b.id) || b.id.endsWith("_button") || b.id.endsWith("_pressure_plate");
+  return source && dir !== null;
+}
+
+/** Fills in north/east/south/west on wires that set none, the way the game does when a player places them. */
+export function connectWires(grid: WireGrid): void {
+  for (const { x, y, z, block } of grid.entries()) {
+    if (block.id !== "redstone_wire") continue;
+    const states = block.states ?? {};
+    if (WIRE_SIDES.some(s => states[s] !== undefined)) continue;
+    const canUp = !conductor(grid.get(x, y + 1, z));
+    const side = {} as Record<Side, "up" | "side" | "none">;
+    for (const s of WIRE_SIDES) {
+      const [dx, dz] = STEP[s];
+      const rel = grid.get(x + dx, y, z + dz);
+      side[s] = "none";
+      if (canUp && rel && (isTrapdoorId(rel.id) || supportsRedstone("redstone_wire", rel))
+        && grid.get(x + dx, y + 1, z + dz)?.id === "redstone_wire") {
+        side[s] = fullCube(rel) ? "up" : "side";
+        continue;
+      }
+      if (wireConnects(rel, s) || (!conductor(rel) && grid.get(x + dx, y - 1, z + dz)?.id === "redstone_wire")) side[s] = "side";
+    }
+    const ns = side.north === "none" && side.south === "none";
+    const ew = side.east === "none" && side.west === "none";
+    if (ns) { if (side.west === "none") side.west = "side"; if (side.east === "none") side.east = "side"; }
+    if (ew) { if (side.north === "none") side.north = "side"; if (side.south === "none") side.south = "side"; }
+    block.states = { ...states, ...side, power: states.power ?? "0" };
+  }
+}
