@@ -743,6 +743,40 @@ Exits with code 0 when settled with no leaks or hits, or 2 when issues are found
       );
     },
   },
+  redstone: {
+    args: "<file>",
+    flags: {
+      ticks: "400",
+      watch: "X,Y,Z[:X,Y,Z]",
+      world: "snapshot",
+      json: null,
+      ...EXPORT,
+    },
+    summary: "Simulate a build in TestWorld and print a collapsed tick-by-tick redstone and hopper timeline",
+    help: `Accepts .litematic, .ts, .schem, .nbt, and .mcfunction.
+--ticks <N> sets the number of game ticks to simulate (default 400).
+--watch <X,Y,Z[:X,Y,Z]> limits the timeline and summary to a build-local coordinate or box.
+--world <snapshot> runs against a disposable copy of a mod snapshot at its original coordinates and dimension.
+--json prints structured output with collapsed timeline, per-component summary, and raw events.`,
+    async run(input) {
+      const { checkRedstone, formatRedstoneCheckReport, validateRedstoneCheckOptions, RedstoneCheckUsageError } =
+        await import("./check-redstone");
+      try {
+        const options = {
+          ticks: input.num("ticks"),
+          watch: input.str("watch"),
+          world: input.str("world"),
+          exportName: input.str("export"),
+        };
+        validateRedstoneCheckOptions(options);
+        const report = await checkRedstone(input.args[0], options);
+        console.log(input.bool("json") ? JSON.stringify(report, null, 2) : formatRedstoneCheckReport(report));
+      } catch (err) {
+        if (err instanceof RedstoneCheckUsageError) throw new UsageError(err.message);
+        throw err;
+      }
+    },
+  },
 };
 
 const COMMANDS: Record<string, Command> = {

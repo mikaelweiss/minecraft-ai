@@ -78,6 +78,14 @@ Analyzes `<file>` layer by layer from the bottom up and reports groups of blocks
 - `--export <name>`: named `part()` export for `.ts` inputs.
 - `--json`: prints structured JSON (`ok`, `label`, `mode`, `blockCount`, `bounds`, `totalLayers`, `disconnectedLayers`, `totalBridges`, `layers`).
 
+### `mcai check redstone <file> [--ticks 400] [--watch X,Y,Z[:X,Y,Z]] [--world snapshot] [--export name] [--json]`
+Places `<file>` in a fresh `GameTestServer` world, runs it for `N` game ticks, and prints a collapsed tick-by-tick timeline of redstone component activity (pistons, dispensers/droppers/crafters, observers, repeaters, comparators, redstone torches, copper bulbs, redstone lamps, note blocks), hopper item transfers and lock/unlocks, and machine-caused block changes, followed by a per-component firing summary with detected periods.
+- `--ticks <N>`: number of game ticks to simulate (default `400`).
+- `--watch <X,Y,Z[:X,Y,Z]>`: restricts timeline and summary to a build-local coordinate or bounding box.
+- `--world <snapshot>`: runs against a disposable copy of a mod snapshot at its original coordinates and dimension.
+- `--export <name>`: named `part()` export for `.ts` inputs.
+- `--json`: prints structured JSON (`file`, `label`, `dimension`, `origin`, `size`, `ticks`, `activeTicks`, `lastActivityTick`, `timeline`, `components`, `transfers`, `blockChangeTotals`, `raw`).
+
 ### `mcai view <fileA> [fileB] [--export name] [--focus path] [--port 3456]`
 Starts a local HTTP server (default port `3456`) serving an interactive 3D browser viewer for `<fileA>`, or a side-by-side comparison when `[fileB]` is provided.
 
