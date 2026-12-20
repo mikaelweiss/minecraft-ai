@@ -19,7 +19,27 @@ final class Agent {
         }
     }
 
-    record Message(String author, String text) {}
+    record Item(String type, String text, String id, String kind, String label, String detail,
+                String state, Integer exitCode, String output) {
+        static Item text(String text) {
+            return new Item("text", text, null, null, null, null, null, null, null);
+        }
+
+        static Item tool(String id, String kind, String label, String detail,
+                         String state, Integer exitCode, String output) {
+            return new Item("tool", null, id, kind, label, detail, state, exitCode, output);
+        }
+
+        boolean isTool() { return "tool".equals(type); }
+        boolean isRunning() { return "running".equals(state); }
+        boolean isFailed() { return "failed".equals(state); }
+    }
+
+    record Message(String author, String text, List<Item> items) {
+        Message(String author, String text) {
+            this(author, text, null);
+        }
+    }
 
     static final String TOOLS = """
         Tools in this workspace (./mcai):

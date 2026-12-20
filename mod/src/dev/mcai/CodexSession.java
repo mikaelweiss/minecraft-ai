@@ -79,6 +79,7 @@ final class CodexSession implements LiveSession {
     private final Map<String, String> commandCwds = new HashMap<>();
     private final Map<String, List<String>> fileChangePaths = new HashMap<>();
     private final Set<String> announcedItems = new HashSet<>();
+    private final Set<String> startedTools = new HashSet<>();
     private final StringBuilder turnText = new StringBuilder();
     private String lastAgentText = "";
     private String lastTurnError;
@@ -423,6 +424,7 @@ final class CodexSession implements LiveSession {
         commandCwds.clear();
         fileChangePaths.clear();
         announcedItems.clear();
+        startedTools.clear();
         turnText.setLength(0);
         lastAgentText = "";
         lastTurnError = null;
@@ -714,6 +716,9 @@ final class CodexSession implements LiveSession {
                 String cwd = str(item, "cwd");
                 JsonArray actions = arr(item, "commandActions");
                 String summary = formatCommandActivity(cmd, actions);
+                String unwrapped = !blank(cmd) ? stripShellWrapper(cmd.strip()) : "";
+                String toolLabel = !unwrapped.isEmpty() ? oneLine(unwrapped, 160) : stripActionPrefix(summary);
+                String toolDetail = !unwrapped.isEmpty() ? unwrapped : toolLabel;
                 if (!completed) {
                     if (id != null && !blank(cwd)) {
                         synchronized (stateLock) {
@@ -721,6 +726,7 @@ final class CodexSession implements LiveSession {
                         }
                     }
                     if (!summary.isEmpty() && markAnnounced(id)) emit(() -> events.activity(summary));
+                    if (markToolStarted(id)) emit(() -> events.toolStarted(id, "command", toolLabel, toolDetail));
                 } else {
                     if (id != null) {
                         synchronized (stateLock) {
@@ -740,6 +746,14 @@ final class CodexSession implements LiveSession {
                     } else if (!summary.isEmpty() && markAnnounced(id)) {
                         emit(() -> events.activity(summary));
                     }
+                    if (markToolStarted(id)) emit(() -> events.toolStarted(id, "command", toolLabel, toolDetail));
+                    finishTool(id);
+                    boolean ok = !"failed".equals(status) && !"declined".equals(status) && (code == null || code == 0);
+                    String out = str(item, "aggregatedOutput");
+                    if (out == null) out = str(item, "aggregated_output");
+                    if (blank(out) && "declined".equals(status)) out = "Declined.";
+                    String trimmed = LiveEvents.trimOutput(out);
+                    emit(() -> events.toolFinished(id, ok, code, trimmed));
                 }
             }
             case "fileChange" -> {
@@ -759,7 +773,10 @@ final class CodexSession implements LiveSession {
                     }
                 }
                 String line = formatFileChange(changes);
+                String toolLabel = formatFileChangeLabel(changes);
+                String toolDetail = formatFileChangePaths(changes);
                 if (!line.isEmpty() && markAnnounced(id)) emit(() -> events.activity(line));
+                if (markToolStarted(id)) emit(() -> events.toolStarted(id, "edit", toolLabel, toolDetail));
                 if (completed) {
                     String status = str(item, "status");
                     if ("declined".equals(status)) {
@@ -769,33 +786,69 @@ final class CodexSession implements LiveSession {
                         String msg = line.isEmpty() ? "File change failed" : "Failed: " + line;
                         emit(() -> events.activity(msg));
                     }
+                    finishTool(id);
+                    boolean ok = !"failed".equals(status) && !"declined".equals(status);
+                    String out = extractFileChangeDiffs(changes);
+                    if (blank(out) && "declined".equals(status)) out = "Declined.";
+                    String trimmed = LiveEvents.trimOutput(out);
+                    emit(() -> events.toolFinished(id, ok, null, trimmed));
                 }
             }
             case "mcpToolCall" -> {
-                if (completed) return;
                 String server = str(item, "server");
                 String tool = str(item, "tool");
                 String label = !blank(server)
                     ? (!blank(tool) ? server + "/" + tool : server)
-                    : (tool == null ? "" : tool);
-                if (!blank(label) && markAnnounced(id)) {
-                    String line = "Tool " + oneLine(label, ACTIVITY_LIMIT - 5);
-                    emit(() -> events.activity(line));
+                    : (blank(tool) ? "MCP tool" : tool);
+                String detail = formatMcpArguments(item.get("arguments"), label);
+                if (!completed) {
+                    if (!blank(label) && markAnnounced(id)) {
+                        String line = "Tool " + oneLine(label, ACTIVITY_LIMIT - 5);
+                        emit(() -> events.activity(line));
+                    }
+                    if (markToolStarted(id)) emit(() -> events.toolStarted(id, "other", label, detail));
+                } else {
+                    if (markToolStarted(id)) emit(() -> events.toolStarted(id, "other", label, detail));
+                    finishTool(id);
+                    String status = str(item, "status");
+                    JsonObject error = obj(item, "error");
+                    boolean ok = !"failed".equals(status) && error == null;
+                    String out = error != null ? extractMcpError(error) : extractMcpResult(obj(item, "result"));
+                    String trimmed = LiveEvents.trimOutput(out);
+                    emit(() -> events.toolFinished(id, ok, null, trimmed));
                 }
             }
             case "webSearch" -> {
-                if (completed) return;
                 String query = str(item, "query");
                 if (blank(query)) query = str(obj(item, "action"), "query");
-                if (!blank(query) && markAnnounced(id)) {
-                    String line = "Search " + oneLine(query, ACTIVITY_LIMIT - 7);
-                    emit(() -> events.activity(line));
+                String label = blank(query) ? "" : oneLine(query, 160);
+                String detail = blank(query) ? "" : query.strip();
+                if (!completed) {
+                    if (!blank(query) && markAnnounced(id)) {
+                        String line = "Search " + oneLine(query, ACTIVITY_LIMIT - 7);
+                        emit(() -> events.activity(line));
+                    }
+                    if (markToolStarted(id)) emit(() -> events.toolStarted(id, "web", label, detail));
+                } else {
+                    if (markToolStarted(id)) emit(() -> events.toolStarted(id, "web", label, detail));
+                    finishTool(id);
+                    String out = extractWebSearchResults(arr(item, "results"));
+                    String trimmed = LiveEvents.trimOutput(out);
+                    emit(() -> events.toolFinished(id, true, null, trimmed));
                 }
             }
             case "imageView" -> {
-                if (completed) return;
-                String path = shortPath(str(item, "path"));
-                if (!blank(path) && markAnnounced(id)) emit(() -> events.activity("View " + path));
+                String rawPath = str(item, "path");
+                String path = shortPath(rawPath);
+                String detail = blank(rawPath) ? path : rawPath.strip();
+                if (!completed) {
+                    if (!blank(path) && markAnnounced(id)) emit(() -> events.activity("View " + path));
+                    if (markToolStarted(id)) emit(() -> events.toolStarted(id, "read", path, detail));
+                } else {
+                    if (markToolStarted(id)) emit(() -> events.toolStarted(id, "read", path, detail));
+                    finishTool(id);
+                    emit(() -> events.toolFinished(id, true, null, ""));
+                }
             }
             case "collabAgentToolCall" -> {
                 if (completed || !"spawnAgent".equals(str(item, "tool"))) return;
@@ -849,6 +902,20 @@ final class CodexSession implements LiveSession {
         if (blank(id)) return true;
         synchronized (stateLock) {
             return announcedItems.add(id);
+        }
+    }
+
+    private boolean markToolStarted(String id) {
+        if (blank(id)) return true;
+        synchronized (stateLock) {
+            return startedTools.add(id);
+        }
+    }
+
+    private void finishTool(String id) {
+        if (blank(id)) return;
+        synchronized (stateLock) {
+            startedTools.remove(id);
         }
     }
 
@@ -1363,6 +1430,97 @@ final class CodexSession implements LiveSession {
             return path.isEmpty() ? verb + " file" : verb + " " + path;
         }
         return "Edit " + changes.size() + " files";
+    }
+
+    private String formatFileChangeLabel(JsonArray changes) {
+        if (changes == null || changes.isEmpty()) return "";
+        if (changes.size() == 1 && changes.get(0).isJsonObject()) {
+            return shortPath(str(changes.get(0).getAsJsonObject(), "path"));
+        }
+        return changes.size() + " files";
+    }
+
+    private String formatFileChangePaths(JsonArray changes) {
+        if (changes == null || changes.isEmpty()) return "";
+        var sb = new StringBuilder();
+        for (JsonElement el : changes) {
+            if (!el.isJsonObject()) continue;
+            JsonObject change = el.getAsJsonObject();
+            String path = shortPath(str(change, "path"));
+            if (path.isEmpty()) continue;
+            if (!sb.isEmpty()) sb.append('\n');
+            sb.append(path);
+        }
+        return sb.toString();
+    }
+
+    private static String extractFileChangeDiffs(JsonArray changes) {
+        if (changes == null || changes.isEmpty()) return "";
+        var sb = new StringBuilder();
+        for (JsonElement el : changes) {
+            if (!el.isJsonObject()) continue;
+            String diff = str(el.getAsJsonObject(), "diff");
+            if (!blank(diff)) {
+                if (!sb.isEmpty()) sb.append("\n\n");
+                sb.append(diff.stripTrailing());
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String formatMcpArguments(JsonElement args, String fallback) {
+        if (args == null || args.isJsonNull()) return fallback;
+        String json = JSON.toJson(args);
+        if (json.equals("{}") || json.equals("null")) return fallback;
+        return json.length() > 500 ? json.substring(0, 499) + "…" : json;
+    }
+
+    private static String extractMcpError(JsonObject error) {
+        String msg = str(error, "message");
+        return !blank(msg) ? msg : JSON.toJson(error);
+    }
+
+    private static String extractMcpResult(JsonObject result) {
+        if (result == null) return "";
+        JsonArray content = arr(result, "content");
+        var sb = new StringBuilder();
+        if (content != null) {
+            for (JsonElement el : content) {
+                if (el.isJsonPrimitive()) {
+                    if (!sb.isEmpty()) sb.append('\n');
+                    sb.append(el.getAsString());
+                } else if (el.isJsonObject()) {
+                    String text = str(el.getAsJsonObject(), "text");
+                    if (!blank(text)) {
+                        if (!sb.isEmpty()) sb.append('\n');
+                        sb.append(text);
+                    }
+                }
+            }
+        }
+        if (!sb.isEmpty()) return sb.toString();
+        JsonElement structured = result.get("structuredContent");
+        if (structured != null && !structured.isJsonNull()) return JSON.toJson(structured);
+        return "";
+    }
+
+    private static String extractWebSearchResults(JsonArray results) {
+        if (results == null || results.isEmpty()) return "";
+        var sb = new StringBuilder();
+        for (JsonElement el : results) {
+            if (!el.isJsonObject()) continue;
+            JsonObject r = el.getAsJsonObject();
+            String title = str(r, "title");
+            String url = str(r, "url");
+            if (blank(title) && blank(url)) continue;
+            if (!sb.isEmpty()) sb.append('\n');
+            if (!blank(title)) sb.append(title.strip());
+            if (!blank(url)) {
+                if (!blank(title)) sb.append(" — ");
+                sb.append(url.strip());
+            }
+        }
+        return sb.toString();
     }
 
     private static List<String> extractChangePaths(JsonArray changes) {

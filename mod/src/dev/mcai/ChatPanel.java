@@ -12,6 +12,7 @@ import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 
 final class ChatPanel extends McaiScreen {
     private static final int HEADER_H = 26;
@@ -19,6 +20,12 @@ final class ChatPanel extends McaiScreen {
     private static final int ROW_STEP = 21;
     private static final int ACTION_ROW_GAP = 4;
     private static final int ACTION_ROW_H = 22;
+    private static final int TOOL_ROW_H = 15;
+    private static final int TOOL_GROUP_GAP = 1;
+    private static final int TOOL_EXPANDED_GAP = 4;
+    private static final int SEGMENT_GAP = 6;
+    private static final int DETAIL_LINE_H = 11;
+    private static final int DETAIL_MAX_LINES = 140;
     private static final long CHORD_WINDOW_MS = 1000L;
     private static final long CHAR_GUARD_MS = 200L;
     private static final String BYPASS_DESC =
@@ -39,15 +46,29 @@ final class ChatPanel extends McaiScreen {
     private String renameDraft = "", settingsError = "", lastSchematicsTip = "", lastSendTip = "";
     private int left, total, sidebar, x, y, h, cx, cy, cw, ch, laneX, laneW, composerY, composerH, cardY, viewTop, baseViewBottom;
     private int titleHitLeft, titleHitRight, renameBoxLeft, renameBoxWidth;
-    private int firstChat, revision, builtCount = -1, builtStreamVersion = -1, builtActionVersion = -1, builtWidth = -1, historyContentHeight, contentHeight;
+    private int firstChat, revision, expandVersion, builtCount = -1, builtStreamVersion = -1, builtActionVersion = -1, builtExpandVersion = -1, builtWidth = -1, historyContentHeight, contentHeight;
     private Session builtSession;
     double scroll;
     private double sidebarDelta, dragOffset = -1;
     private final List<Ui.Btn> chatButtons = new ArrayList<>();
     private final List<Chats.Chat> chatRows = new ArrayList<>();
 
-    private record Turn(int y, int height, boolean user, boolean error, String author, boolean showAuthor,
-                        Markdown.Layout layout, String actionSummary, boolean hasUndoable, boolean allUndone,
+    private record DetailLine(FormattedCharSequence text, int x, int y, int color) {}
+    private record DetailLayout(List<DetailLine> lines, int height, int dividerY) {}
+    private sealed interface Segment permits TextSeg, ToolSeg {
+        int y();
+        int height();
+    }
+    private record TextSeg(int y, int height, Markdown.Layout layout) implements Segment {}
+    private record ToolSeg(int y, int height, String key, Agent.Item item,
+                           String prefix, int prefixW, String monoText, String plainText,
+                           boolean expanded, DetailLayout detail) implements Segment {}
+    private record BuiltSegments(List<Segment> segments, int endY) {}
+
+    private record Turn(int y, int height, boolean user, boolean error, boolean streaming,
+                        String author, boolean showAuthor,
+                        Markdown.Layout layout, List<Segment> segments, int errorBoxY,
+                        String actionSummary, boolean hasUndoable, boolean allUndone,
                         Ui.Btn undoBtn) {}
     private final List<Turn> turns = new ArrayList<>();
 
@@ -281,6 +302,7 @@ final class ChatPanel extends McaiScreen {
         builtCount = -1;
         builtStreamVersion = -1;
         builtActionVersion = -1;
+        builtExpandVersion = -1;
         rebuildWidgets();
         focusInput = !next.chat.archived();
     }
@@ -386,6 +408,7 @@ final class ChatPanel extends McaiScreen {
         builtCount = -1;
         builtStreamVersion = -1;
         builtActionVersion = -1;
+        builtExpandVersion = -1;
         builtWidth = -1;
 
         buildSidebar();
@@ -837,14 +860,30 @@ final class ChatPanel extends McaiScreen {
                 int offset = maxScroll() - (int) Math.round(scroll);
                 boolean enabled = canUndoAction();
                 for (var t : turns) {
-                    if (t.undoBtn == null || !t.hasUndoable) continue;
                     int ty = viewTop + t.y - offset;
-                    int rowY = ty + t.height - ACTION_ROW_H;
-                    if (rowY + ACTION_ROW_H <= viewTop || rowY >= viewTop + vh) continue;
-                    t.undoBtn.setX(laneX + laneW - t.undoBtn.getWidth() - 3);
-                    t.undoBtn.setY(rowY + (ACTION_ROW_H - t.undoBtn.getHeight()) / 2);
-                    t.undoBtn.active = enabled;
-                    if (t.undoBtn.mouseClicked(event, doubleClick)) return true;
+                    if (ty + t.height < viewTop || ty > viewTop + vh) continue;
+                    if (t.undoBtn != null && t.hasUndoable) {
+                        int rowY = ty + t.height - ACTION_ROW_H;
+                        if (rowY + ACTION_ROW_H > viewTop && rowY < viewTop + vh) {
+                            t.undoBtn.setX(laneX + laneW - t.undoBtn.getWidth() - 3);
+                            t.undoBtn.setY(rowY + (ACTION_ROW_H - t.undoBtn.getHeight()) / 2);
+                            t.undoBtn.active = enabled;
+                            if (t.undoBtn.mouseClicked(event, doubleClick)) return true;
+                        }
+                    }
+                    if (!t.segments.isEmpty() && event.x() >= laneX && event.x() < laneX + laneW) {
+                        for (var seg : t.segments) {
+                            if (seg instanceof ToolSeg tool) {
+                                int rowY = ty + tool.y();
+                                if (event.y() >= rowY && event.y() < rowY + TOOL_ROW_H) {
+                                    if (!session.expandedTools.add(tool.key())) session.expandedTools.remove(tool.key());
+                                    if (t.streaming()) updateStreamingTurn();
+                                    else expandVersion++;
+                                    return true;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -899,6 +938,7 @@ final class ChatPanel extends McaiScreen {
         boolean preserve = builtCount >= 0 && builtSession == session && scroll > 0;
         builtCount = session.history.size();
         builtActionVersion = session.actionHistory.version();
+        builtExpandVersion = expandVersion;
         builtWidth = laneW;
         builtSession = session;
         turns.clear();
@@ -914,7 +954,8 @@ final class ChatPanel extends McaiScreen {
             if (user) {
                 var layout = Markdown.layout(font, msg.text(), maxBubbleInner, Ui.INK);
                 int bh = Math.max(18, layout.height() + 12);
-                turns.add(new Turn(curY, bh, true, false, msg.author(), false, layout, null, false, false, null));
+                turns.add(new Turn(curY, bh, true, false, false, msg.author(), false, layout, List.of(), 0,
+                    null, false, false, null));
                 curY += bh + 12;
             } else {
                 var actions = session.actionHistory.forMessage(i);
@@ -933,17 +974,37 @@ final class ChatPanel extends McaiScreen {
                     }
                 }
                 if (error) {
+                    var segs = List.<Segment>of();
+                    int errBoxY = 0;
+                    if (msg.items() != null && !msg.items().isEmpty()) {
+                        var built = layoutSegments(i, msg.items(), 0);
+                        segs = built.segments();
+                        if (!segs.isEmpty()) errBoxY = built.endY() + SEGMENT_GAP;
+                    }
                     var layout = Markdown.layout(font, msg.text(), Math.max(60, laneW - 18), Ui.PROSE);
-                    int bh = 12 + layout.height() + 12 + (actionSummary != null ? ACTION_ROW_GAP + ACTION_ROW_H : 0);
-                    turns.add(new Turn(curY, bh, false, true, msg.author(), true, layout, actionSummary, hasUndoable, allUndone, undoBtn));
+                    int boxH = 12 + layout.height() + 12;
+                    int bh = errBoxY + boxH + (actionSummary != null ? ACTION_ROW_GAP + ACTION_ROW_H : 0);
+                    turns.add(new Turn(curY, bh, false, true, false, msg.author(), true, layout, segs, errBoxY,
+                        actionSummary, hasUndoable, allUndone, undoBtn));
                     curY += bh + 12;
                 } else {
                     boolean showAuthor = !msg.author().equals(prevAuthor);
-                    var layout = Markdown.layout(font, msg.text(), Math.max(60, laneW - 4), Ui.PROSE);
-                    int extra = actionSummary != null ? (layout.height() > 0 ? ACTION_ROW_GAP : 0) + ACTION_ROW_H : 0;
-                    int bh = (showAuthor ? 13 : 0) + layout.height() + extra;
-                    turns.add(new Turn(curY, bh, false, false, msg.author(), showAuthor, layout, actionSummary, hasUndoable, allUndone, undoBtn));
-                    curY += bh + 14;
+                    int startY = showAuthor ? 13 : 0;
+                    if (msg.items() != null && !msg.items().isEmpty()) {
+                        var built = layoutSegments(i, msg.items(), startY);
+                        int contentH = built.endY() - startY;
+                        int extra = actionSummary != null ? (contentH > 0 ? ACTION_ROW_GAP : 0) + ACTION_ROW_H : 0;
+                        int bh = built.endY() + extra;
+                        turns.add(new Turn(curY, bh, false, false, false, msg.author(), showAuthor, null, built.segments(), 0,
+                            actionSummary, hasUndoable, allUndone, undoBtn));
+                    } else {
+                        var layout = Markdown.layout(font, msg.text(), Math.max(60, laneW - 4), Ui.PROSE);
+                        int extra = actionSummary != null ? (layout.height() > 0 ? ACTION_ROW_GAP : 0) + ACTION_ROW_H : 0;
+                        int bh = startY + layout.height() + extra;
+                        turns.add(new Turn(curY, bh, false, false, false, msg.author(), showAuthor, layout, List.of(), 0,
+                            actionSummary, hasUndoable, allUndone, undoBtn));
+                    }
+                    curY += turns.getLast().height() + 14;
                 }
             }
             prevAuthor = msg.author();
@@ -967,17 +1028,247 @@ final class ChatPanel extends McaiScreen {
     private void applyStreamingTurn() {
         builtStreamVersion = session.streamVersion;
         int curY = historyContentHeight;
-        if (!session.streaming.isEmpty()) {
+        if (session.hasLiveContent()) {
             String author = session.tool == null ? "Assistant" : session.tool.label;
             String prevAuthor = session.history.isEmpty() ? null : session.history.getLast().author();
             boolean showAuthor = !author.equals(prevAuthor);
-            var layout = Markdown.layout(font, session.streaming.toString(), Math.max(60, laneW - 4), Ui.PROSE);
-            int bh = (showAuthor ? 13 : 0) + layout.height();
-            turns.add(new Turn(curY, bh, false, false, author, showAuthor, layout, null, false, false, null));
-            curY += bh + 14;
+            int startY = showAuthor ? 13 : 0;
+            if (!session.turnItems.isEmpty()) {
+                var liveItems = new ArrayList<Agent.Item>(session.turnItems.size());
+                for (var li : session.turnItems) liveItems.add(li.snapshot(null));
+                var built = layoutSegments(session.history.size(), liveItems, startY);
+                int bh = built.endY();
+                turns.add(new Turn(curY, bh, false, false, true, author, showAuthor, null, built.segments(), 0,
+                    null, false, false, null));
+                curY += bh + 14;
+            } else {
+                var layout = Markdown.layout(font, session.streaming.toString(), Math.max(60, laneW - 4), Ui.PROSE);
+                int bh = startY + layout.height();
+                turns.add(new Turn(curY, bh, false, false, true, author, showAuthor, layout, List.of(), 0,
+                    null, false, false, null));
+                curY += bh + 14;
+            }
             hasStreamingTurn = true;
         }
         contentHeight = turns.isEmpty() ? 0 : curY + 4;
+    }
+
+    private BuiltSegments layoutSegments(int msgIndex, List<Agent.Item> items, int startY) {
+        int curY = startY;
+        int textWidth = Math.max(60, laneW - 4);
+        int labelMax = Math.max(24, laneW - 17 - 14);
+        boolean prevWasTool = false, prevExpanded = false;
+        var segs = new ArrayList<Segment>(items.size());
+        for (int j = 0; j < items.size(); j++) {
+            var item = items.get(j);
+            if (item == null) continue;
+            if (!item.isTool()) {
+                String txt = item.text();
+                if (txt == null || txt.isBlank()) continue;
+                if (!segs.isEmpty()) curY += prevWasTool ? SEGMENT_GAP : 5;
+                var ml = Markdown.layout(font, txt, textWidth, Ui.PROSE);
+                segs.add(new TextSeg(curY, ml.height(), ml));
+                curY += ml.height();
+                prevWasTool = false;
+                prevExpanded = false;
+                continue;
+            }
+            if (!segs.isEmpty()) curY += prevWasTool ? (prevExpanded ? TOOL_EXPANDED_GAP : TOOL_GROUP_GAP) : SEGMENT_GAP;
+            String itemKey = item.id() != null && !item.id().isBlank() ? item.id() : String.valueOf(j);
+            String key = "h:" + msgIndex + ":" + itemKey;
+            boolean expanded = session.expandedTools.contains(key);
+            String kind = item.kind() == null ? "other" : item.kind();
+            String rawLabel = item.label() == null ? "" : item.label();
+            boolean running = item.isRunning();
+            String prefix = "", monoText = "", plainText = "";
+            int prefixW = 0;
+            if ("command".equals(kind)) {
+                if (!rawLabel.isEmpty()) {
+                    prefix = running ? "Running " : "Ran ";
+                    prefixW = Ui.width(font, prefix);
+                    monoText = Ui.fit(font, rawLabel, Math.max(0, labelMax - prefixW), Ui.MONO_STYLE);
+                } else {
+                    plainText = Ui.fit(font, running ? "Running command" : "Ran command", labelMax);
+                }
+            } else {
+                plainText = Ui.fit(font, toolRowText(kind, running, rawLabel), labelMax);
+            }
+            DetailLayout detail = expanded ? layoutToolDetail(item, laneW) : null;
+            int segH = TOOL_ROW_H + (detail != null ? 2 + detail.height() : 0);
+            segs.add(new ToolSeg(curY, segH, key, item, prefix, prefixW, monoText, plainText, expanded, detail));
+            curY += segH;
+            prevWasTool = true;
+            prevExpanded = expanded;
+        }
+        return new BuiltSegments(segs, curY);
+    }
+
+    private static String toolRowText(String kind, boolean running, String label) {
+        return switch (kind) {
+            case "read" -> label.isEmpty() ? (running ? "Reading file" : "Read file") : (running ? "Reading " : "Read ") + label;
+            case "edit" -> label.isEmpty() ? (running ? "Editing file" : "Edited file") : (running ? "Editing " : "Edited ") + label;
+            case "search" -> label.isEmpty() ? (running ? "Searching" : "Searched") : (running ? "Searching " : "Searched ") + label;
+            case "web" -> label.isEmpty() ? (running ? "Searching the web" : "Searched the web") : (running ? "Looking up " : "Looked up ") + label;
+            default -> {
+                if (label.isEmpty()) yield running ? "Using tool" : "Used tool";
+                if (running && !label.startsWith("Using ") && !label.startsWith("Subagent")) yield "Using " + label;
+                yield label;
+            }
+        };
+    }
+
+    private DetailLayout layoutToolDetail(Agent.Item item, int panelW) {
+        int padX = 7, padY = 5;
+        int innerW = Math.max(40, panelW - padX * 2);
+        var lines = new ArrayList<DetailLine>();
+        int curY = padY;
+        boolean isCmd = "command".equals(item.kind());
+        String rawDetail = item.detail() != null && !item.detail().isBlank() ? item.detail().strip()
+            : (item.label() != null ? item.label().strip() : "");
+        boolean hasHeader = !rawDetail.isEmpty();
+        if (hasHeader) {
+            String[] detailLines = rawDetail.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+            for (int li = 0; li < detailLines.length && lines.size() < DETAIL_MAX_LINES; li++) {
+                String dl = detailLines[li];
+                Component comp;
+                int color;
+                if (isCmd) {
+                    comp = li == 0
+                        ? Component.empty()
+                            .append(Component.literal("$ ").withStyle(Ui.MONO_STYLE.withColor(Ui.MUTED)))
+                            .append(Component.literal(dl).withStyle(Ui.MONO_STYLE.withColor(Ui.INK)))
+                        : Component.literal("  " + dl).withStyle(Ui.MONO_STYLE.withColor(Ui.INK));
+                    color = Ui.INK;
+                } else {
+                    comp = Ui.mono(dl);
+                    color = Ui.PROSE;
+                }
+                for (var part : font.split(comp, innerW)) {
+                    if (lines.size() >= DETAIL_MAX_LINES) break;
+                    lines.add(new DetailLine(part, padX, curY, color));
+                    curY += DETAIL_LINE_H;
+                }
+            }
+        }
+        int dividerY = -1;
+        if (hasHeader) {
+            curY += 2;
+            dividerY = curY;
+            curY += 4;
+        }
+        String output = item.output();
+        boolean truncated = false;
+        if (output != null && !output.isEmpty()) {
+            String[] outLines = output.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+            outer:
+            for (String ol : outLines) {
+                if (ol.isEmpty()) {
+                    if (lines.size() >= DETAIL_MAX_LINES) { truncated = true; break; }
+                    curY += DETAIL_LINE_H;
+                    continue;
+                }
+                for (var part : font.split(Ui.mono(ol), innerW)) {
+                    if (lines.size() >= DETAIL_MAX_LINES) { truncated = true; break outer; }
+                    lines.add(new DetailLine(part, padX, curY, Ui.MUTED));
+                    curY += DETAIL_LINE_H;
+                }
+            }
+            if (truncated) {
+                lines.add(new DetailLine(Ui.text("… (output truncated)").getVisualOrderText(), padX, curY, Ui.DIM));
+                curY += DETAIL_LINE_H;
+            }
+        } else {
+            String emptyNote = item.isRunning() ? "Still running…" : "No output.";
+            lines.add(new DetailLine(Ui.text(emptyNote).getVisualOrderText(), padX, curY, Ui.DIM));
+            curY += DETAIL_LINE_H;
+        }
+        if (item.exitCode() != null && item.exitCode() != 0) {
+            curY += 2;
+            lines.add(new DetailLine(Ui.text("Exited with code " + item.exitCode()).getVisualOrderText(), padX, curY, Ui.STATUS_FAILED));
+            curY += DETAIL_LINE_H;
+        }
+        int totalH = Math.max(18, curY + padY - 2);
+        return new DetailLayout(lines, totalH, dividerY);
+    }
+
+    private void drawSegments(GuiGraphicsExtractor g, List<Segment> segments, int turnY, int mx, int my, int clipTop, int clipBottom) {
+        for (var seg : segments) {
+            int sy = turnY + seg.y();
+            if (sy + seg.height() < clipTop || sy > clipBottom) continue;
+            if (seg instanceof TextSeg text) {
+                text.layout().draw(g, font, laneX + 2, sy, clipTop, clipBottom);
+            } else if (seg instanceof ToolSeg tool) {
+                drawToolSeg(g, tool, sy, mx, my, clipTop, clipBottom);
+            }
+        }
+    }
+
+    private void drawToolSeg(GuiGraphicsExtractor g, ToolSeg seg, int rowY, int mx, int my, int clipTop, int clipBottom) {
+        boolean inClip = my >= clipTop && my < clipBottom && mx >= cx + 2 && mx < cx + cw - 2;
+        boolean hover = inClip && mx >= laneX && mx < laneX + laneW && my >= rowY && my < rowY + TOOL_ROW_H;
+        if (rowY + TOOL_ROW_H >= clipTop && rowY <= clipBottom) {
+            if (hover) {
+                Ui.pill(g, laneX, rowY, laneW, TOOL_ROW_H, Ui.HOVER, 0);
+                g.requestCursor(CursorTypes.POINTING_HAND);
+            }
+            int midY = rowY + TOOL_ROW_H / 2;
+            var item = seg.item();
+            if (item.isRunning()) {
+                Ui.drawSpinner(g, laneX + 8, midY, Ui.STATUS_WORKING);
+            } else if (item.isFailed()) {
+                Ui.drawCross(g, laneX + 6, midY - 2, Ui.STATUS_FAILED);
+            } else {
+                Ui.drawCheck(g, laneX + 6, midY - 2, Ui.STATUS_DONE);
+            }
+            int textX = laneX + 17;
+            int textY = rowY + (TOOL_ROW_H - 8) / 2;
+            int baseColor = item.isFailed() ? Ui.STATUS_FAILED : (hover || seg.expanded() ? Ui.PROSE : Ui.MUTED);
+            if (!seg.prefix().isEmpty()) {
+                Ui.draw(g, font, seg.prefix(), textX, textY, baseColor);
+                int monoColor = item.isFailed() ? Ui.STATUS_FAILED : (hover || seg.expanded() ? Ui.INK : Ui.PROSE);
+                Ui.drawMono(g, font, seg.monoText(), textX + seg.prefixW(), textY, monoColor);
+            } else {
+                Ui.draw(g, font, seg.plainText(), textX, textY, baseColor);
+            }
+            int chevX = laneX + laneW - 8;
+            int chevColor = hover || seg.expanded() ? Ui.MUTED : Ui.DIM;
+            if (seg.expanded()) Ui.drawChevronDown(g, chevX, midY, chevColor);
+            else Ui.drawChevronRight(g, chevX, midY, chevColor);
+        }
+        if (seg.expanded() && seg.detail() != null) {
+            int panelY = rowY + TOOL_ROW_H + 2;
+            var d = seg.detail();
+            if (panelY + d.height() >= clipTop && panelY <= clipBottom) {
+                int border = seg.item().isFailed() ? Ui.STATUS_FAILED_BORDER : Ui.BORDER;
+                Ui.panel(g, laneX, panelY, laneW, d.height(), Ui.CODE_BG, border);
+                if (d.dividerY() >= 0) {
+                    int dy = panelY + d.dividerY();
+                    if (dy >= clipTop && dy <= clipBottom) {
+                        g.fill(laneX + 1, dy, laneX + laneW - 1, dy + 1, Ui.DIVIDER);
+                    }
+                }
+                for (var l : d.lines()) {
+                    int ly = panelY + l.y();
+                    if (ly + DETAIL_LINE_H < clipTop || ly - 2 > clipBottom) continue;
+                    Ui.draw(g, font, l.text(), laneX + l.x(), ly, l.color());
+                }
+            }
+        }
+    }
+
+    private static boolean isGlobalActivity(String act) {
+        return act.startsWith("Retrying") || act.startsWith("Compacting")
+            || act.startsWith("Rate limited") || act.startsWith("Waiting");
+    }
+
+    private boolean duplicatesLastTool(String act) {
+        if (session.turnItems.isEmpty() || !session.turnItems.getLast().tool) return false;
+        return act.startsWith("Run") || act.startsWith("Read") || act.startsWith("Edit")
+            || act.startsWith("Write") || act.startsWith("Create") || act.startsWith("Delete")
+            || act.startsWith("Find") || act.startsWith("Search") || act.startsWith("Fetch")
+            || act.startsWith("Tool ") || act.startsWith("Using ") || act.startsWith("Failed")
+            || act.startsWith("Declined") || act.startsWith("View ") || act.startsWith("Subagent")
+            || act.startsWith("Loading skill");
     }
 
     @Override void draw(GuiGraphicsExtractor g, int mx, int my) {
@@ -1024,7 +1315,7 @@ final class ChatPanel extends McaiScreen {
         }
 
         if (builtCount != session.history.size() || builtActionVersion != session.actionHistory.version()
-                || builtWidth != laneW || builtSession != session) rebuildTimeline();
+                || builtExpandVersion != expandVersion || builtWidth != laneW || builtSession != session) rebuildTimeline();
         else if (builtStreamVersion != session.streamVersion) updateStreamingTurn();
         scrollBy(0);
 
@@ -1053,18 +1344,30 @@ final class ChatPanel extends McaiScreen {
                     Ui.panel(g, bx, ty, bw, t.height, Ui.BUBBLE, Ui.BORDER);
                     t.layout.draw(g, font, bx + padX, ty + padY, viewTop, viewTop + vh);
                 } else if (t.error) {
+                    if (!t.segments.isEmpty()) {
+                        drawSegments(g, t.segments, ty, mx, my, viewTop, viewTop + vh);
+                    }
                     int padX = 9, padY = 6;
-                    int boxH = t.actionSummary != null ? t.height - ACTION_ROW_GAP - ACTION_ROW_H : t.height;
-                    Ui.panel(g, laneX, ty, laneW, boxH, Ui.STATUS_FAILED_BG, Ui.STATUS_FAILED_BORDER);
-                    Ui.drawBold(g, font, "Error", laneX + padX, ty + padY, Ui.STATUS_FAILED);
-                    t.layout.draw(g, font, laneX + padX, ty + padY + 12, viewTop, viewTop + vh);
+                    int boxY = ty + t.errorBoxY;
+                    int boxH = t.height - t.errorBoxY - (t.actionSummary != null ? ACTION_ROW_GAP + ACTION_ROW_H : 0);
+                    if (boxY + boxH >= viewTop && boxY <= viewTop + vh) {
+                        Ui.panel(g, laneX, boxY, laneW, boxH, Ui.STATUS_FAILED_BG, Ui.STATUS_FAILED_BORDER);
+                        Ui.drawBold(g, font, "Error", laneX + padX, boxY + padY, Ui.STATUS_FAILED);
+                        t.layout.draw(g, font, laneX + padX, boxY + padY + 12, viewTop, viewTop + vh);
+                    }
                 } else {
                     int contentY = ty;
                     if (t.showAuthor) {
-                        Ui.drawBold(g, font, t.author, laneX + 2, contentY, Ui.MUTED);
+                        if (contentY + 13 >= viewTop && contentY <= viewTop + vh) {
+                            Ui.drawBold(g, font, t.author, laneX + 2, contentY, Ui.MUTED);
+                        }
                         contentY += 13;
                     }
-                    t.layout.draw(g, font, laneX + 2, contentY, viewTop, viewTop + vh);
+                    if (!t.segments.isEmpty()) {
+                        drawSegments(g, t.segments, ty, mx, my, viewTop, viewTop + vh);
+                    } else if (t.layout != null) {
+                        t.layout.draw(g, font, laneX + 2, contentY, viewTop, viewTop + vh);
+                    }
                 }
                 if (t.actionSummary != null) {
                     int rowY = ty + t.height - ACTION_ROW_H;
@@ -1122,8 +1425,19 @@ final class ChatPanel extends McaiScreen {
             } else {
                 int th = todoHeight();
                 if (th > 0) drawTodos(g, baseViewBottom - th, th);
-                String st = session.busy && !session.activity.isBlank() ? session.activity
-                    : session.status == null ? "" : session.status;
+                String st;
+                if (session.stopping) {
+                    st = session.status == null || session.status.isBlank() ? "Stopping…" : session.status;
+                } else if (session.busy && session.hasRunningTool()) {
+                    String act = session.activity == null ? "" : session.activity;
+                    st = isGlobalActivity(act) ? act : "";
+                } else if (session.busy && !session.activity.isBlank()) {
+                    st = duplicatesLastTool(session.activity)
+                        ? (session.tool != null ? session.tool.label + " is working…" : "Working…")
+                        : session.activity;
+                } else {
+                    st = session.status == null ? "" : session.status;
+                }
                 boolean showStatus = !st.isBlank() && !st.equals("Ready") && !st.equals("Reply ready");
                 if (showStatus) {
                     int actionsW = (shown(undo) ? undo.getWidth() + 4 : 0) + (shown(retry) ? 48 : 0);

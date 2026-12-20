@@ -138,6 +138,10 @@ final class Ui {
         return s == null || s.isEmpty() ? 0 : font.width(bold(s));
     }
 
+    static int monoWidth(Font font, String s) {
+        return s == null || s.isEmpty() ? 0 : font.width(mono(s));
+    }
+
     static String fit(Font font, String s, int maxWidth) {
         return fit(font, s, maxWidth, SANS_STYLE);
     }
@@ -294,6 +298,24 @@ final class Ui {
         g.fill(x + 2, y + 2, x + 3, y + 3, color);
         g.fill(x + 3, y + 1, x + 4, y + 2, color);
         g.fill(x + 4, y, x + 5, y + 1, color);
+    }
+
+    static void drawCross(GuiGraphicsExtractor g, int x, int y, int color) {
+        for (int i = 0; i < 5; i++) {
+            g.fill(x + i, y + i, x + i + 1, y + i + 1, color);
+            g.fill(x + 4 - i, y + i, x + 5 - i, y + i + 1, color);
+        }
+    }
+
+    static void drawSpinner(GuiGraphicsExtractor g, int cx, int cy, int color) {
+        int[] ox = {0, 2, 2, 2, 0, -2, -2, -2};
+        int[] oy = {-2, -2, 0, 2, 2, 2, 0, -2};
+        int step = (int) ((System.currentTimeMillis() / 110L) & 7L);
+        for (int i = 0; i < 8; i++) {
+            int age = (step - i) & 7;
+            int alpha = age == 0 ? 255 : age == 1 ? 190 : age == 2 ? 125 : age == 3 ? 75 : 40;
+            g.fill(cx + ox[i], cy + oy[i], cx + ox[i] + 1, cy + oy[i] + 1, withAlpha(color, alpha));
+        }
     }
 
     static void drawGear(GuiGraphicsExtractor g, int left, int top, int color) {
