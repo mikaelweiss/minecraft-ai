@@ -87,7 +87,6 @@ final class AgySession implements LiveSession {
     private final Map<String, CompletableFuture<JsonObject>> pendingRpc = new HashMap<>();
 
     private final Set<String> openTools = new HashSet<>();
-    private final Set<String> commands = new HashSet<>();
     private final Set<String> shells = new HashSet<>();
     private final Map<String, String> toolNames = new HashMap<>();
     private final Map<String, String> toolLabels = new HashMap<>();
@@ -203,7 +202,6 @@ final class AgySession implements LiveSession {
             parkedPrompts.clear();
             pendingPrompts.clear();
             openTools.clear();
-            commands.clear();
             shells.clear();
             toolNames.clear();
             toolLabels.clear();
@@ -568,7 +566,6 @@ final class AgySession implements LiveSession {
                 turnText.setLength(0);
                 textEnded = false;
                 openTools.clear();
-                commands.clear();
                 shells.clear();
                 toolNames.clear();
                 toolLabels.clear();
@@ -700,7 +697,6 @@ final class AgySession implements LiveSession {
                 String delta = extractText(update.get("content"));
                 if (delta.isEmpty()) return;
                 synchronized (stateLock) {
-                    backgroundCommandsLocked();
                     cancelParkLocked();
                     if (textEnded) {
                         if (!delta.isBlank()) {
@@ -717,7 +713,6 @@ final class AgySession implements LiveSession {
             case "agent_thought_chunk" -> {
                 synchronized (stateLock) {
                     if (turnText.length() > 0) textEnded = true;
-                    backgroundCommandsLocked();
                     cancelParkLocked();
                 }
             }
@@ -784,14 +779,10 @@ final class AgySession implements LiveSession {
             if (!id.isEmpty()) {
                 if (done) {
                     openTools.remove(id);
-                    commands.remove(id);
                     shells.remove(id);
                 } else {
                     openTools.add(id);
-                    if ("run_command".equals(name) && !shells.contains(id)) {
-                        if (isDaemonCommand(update.get("args"))) shells.add(id);
-                        else commands.add(id);
-                    }
+                    if ("run_command".equals(name) && isDaemonCommand(update.get("args"))) shells.add(id);
                 }
             }
 
@@ -868,13 +859,6 @@ final class AgySession implements LiveSession {
             lastTodos = snapshot;
         }
         emit(() -> events.todos(snapshot));
-    }
-
-    private void backgroundCommandsLocked() {
-        for (String id : commands) {
-            if (openTools.contains(id)) shells.add(id);
-        }
-        commands.clear();
     }
 
     private boolean onlyShellsLocked() {
@@ -1102,7 +1086,6 @@ final class AgySession implements LiveSession {
             parkedPrompts.clear();
             pendingPrompts.clear();
             openTools.clear();
-            commands.clear();
             shells.clear();
             toolNames.clear();
             toolLabels.clear();
