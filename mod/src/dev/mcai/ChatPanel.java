@@ -665,7 +665,7 @@ final class ChatPanel extends McaiScreen {
 
     private List<Todo> visibleTodos() {
         if (session.chat.archived() || card != null || toolCard != null || session.todos.isEmpty()) return List.of();
-        if (!session.busy && session.todos.stream().allMatch(t -> "completed".equals(t.status()))) return List.of();
+        if (!session.busy) return List.of();
         return session.todos;
     }
 
