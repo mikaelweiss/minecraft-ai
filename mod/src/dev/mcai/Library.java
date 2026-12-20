@@ -74,7 +74,9 @@ final class Library {
                     : Files.isSameFile(source,file)))
                 throw new IOException("Unload " + source.getFileName() + " before moving or renaming");
         }
-        return Files.move(file,dest);
+        Path moved = Files.move(file,dest);
+        if (!folder) LeaveAloneMask.moveSidecar(file, dest);
+        return moved;
     }
 
     record Saved(String name, String digest) {}
@@ -118,6 +120,7 @@ final class Library {
             var receipt = new Saved(name,hash(temp));
             Files.copy(temp,dest);
             Files.move(temp,source,StandardCopyOption.REPLACE_EXISTING);
+            LeaveAloneMask.copySidecar(source, dest);
             Workspace.write(workspace.resolve("out/saved.json"),Workspace.JSON.toJson(receipt));
             return root.relativize(dest);
         } finally { Files.deleteIfExists(temp); }

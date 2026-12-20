@@ -55,6 +55,7 @@ final class Preview {
         material = null;
         placement = null;
         schematic = null;
+        LeaveAloneMask.sync();
     }
 
     private static int conflicts(Level level, List<Block> blocks, BlockPos origin, Rotation turn, int stride) {
@@ -182,6 +183,7 @@ final class Preview {
         placement.setShouldBeSaved(false);
         placement.setRotation(fit.turn, null);
         DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, true);
+        LeaveAloneMask.sync();
         return "Preview at " + fit.origin.toShortString() + " · " + fit.turn.ordinal() * 90 + "°\n" + report(level);
     }
 }

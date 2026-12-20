@@ -93,6 +93,7 @@ final class Placements {
         var placement = SchematicPlacement.createFor(schematic, origin, name, true, true);
         if (turn != Rotation.NONE) placement.setRotation(turn, null);
         DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, printMessages);
+        LeaveAloneMask.sync();
         return placement;
     }
 
@@ -101,6 +102,7 @@ final class Placements {
         if (!manager.removeSchematicPlacement(p)) throw new IOException("Cannot remove placement");
         if (manager.getAllPlacementsOfSchematic(p.getSchematic()).isEmpty())
             SchematicHolder.getInstance().removeSchematic(p.getSchematic());
+        LeaveAloneMask.sync();
     }
 
     static List<Object> list() {
@@ -159,6 +161,7 @@ final class Placements {
         Files.createDirectories(root);
         UUID id = UUID.randomUUID();
         Files.copy(build, file(id));
+        LeaveAloneMask.copySidecar(build, file(id));
         save(new Plan(id, name, dimension, Area.xyz(target), pose, false, false));
         retryAt = 0;
         return id;
@@ -622,6 +625,7 @@ final class Placements {
             }
             default -> throw new IOException("Unknown placement command");
         }
+        LeaveAloneMask.sync();
         if ((action.equals("move") || action.equals("rotate")) && s.mc.level != null)
             for (var owner : s.book.sessions.values()) {
                 var view = owner.placements.shown.get(id);

@@ -132,6 +132,7 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
         } finally {
             for (var p : placements) if (p.enabled) p.item.setEnabled(true);
         }
+        LeaveAloneMask.sync();
         for (var schematic : schematics)
             DataManager.getSchematicPlacementManager().markAllPlacementsOfSchematicForRebuild(schematic);
         for (var owner : s.book.sessions.values()) {
@@ -170,6 +171,7 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
         Files.createDirectories(backupsDir);
         var backups = new ArrayList<ActionHistory.FileBackup>(files.size());
         var createdBackups = new ArrayList<Path>(files.size());
+        var previousMasks = new LinkedHashMap<Path, byte[]>();
         int idx = 0;
         try {
             for (var file : files) {
@@ -177,6 +179,14 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
                 Path backupPath = backupsDir.resolve(backupName);
                 Files.copy(file, backupPath, StandardCopyOption.REPLACE_EXISTING);
                 createdBackups.add(backupPath);
+                Path maskSrc = LeaveAloneMask.sidecar(file);
+                if (maskSrc != null && Files.isRegularFile(maskSrc, LinkOption.NOFOLLOW_LINKS)) {
+                    byte[] maskBytes = Files.readAllBytes(maskSrc);
+                    previousMasks.put(file, maskBytes);
+                    Path maskBackup = LeaveAloneMask.sidecar(backupPath);
+                    Files.write(maskBackup, maskBytes);
+                    createdBackups.add(maskBackup);
+                }
                 backups.add(new ActionHistory.FileBackup(
                     file.toString(),
                     s.dir.relativize(backupPath).toString(),
@@ -196,12 +206,23 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
             for (var file : files) {
                 if (!before.equals(Library.hash(file))) throw new IOException("Schematic changed");
                 replace(file,revised);
+                LeaveAloneMask.copySidecar(source, file);
                 written.add(file);
             }
             reloadSet(s, name, schematics, placements);
         } catch (Exception failure) {
             for (var file : written) {
                 try { replace(file, previous); } catch (IOException ignored) {}
+                try {
+                    byte[] prevMask = previousMasks.get(file);
+                    if (prevMask != null) {
+                        Path dstMask = LeaveAloneMask.sidecar(file);
+                        if (dstMask != null) replace(dstMask, prevMask);
+                        LeaveAloneMask.invalidate(file);
+                    } else {
+                        LeaveAloneMask.deleteSidecar(file);
+                    }
+                } catch (IOException ignored) {}
             }
             if (!written.isEmpty()) {
                 try { reloadSet(s, name, schematics, placements); } catch (IOException ignored) {}
@@ -219,6 +240,8 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
         Path workspace = s.dir.toAbsolutePath().normalize();
         var targets = new LinkedHashMap<Path, byte[]>();
         var currentBytes = new LinkedHashMap<Path, byte[]>();
+        var backupMasks = new LinkedHashMap<Path, byte[]>();
+        var currentMasks = new LinkedHashMap<Path, byte[]>();
         var realTargets = new LinkedHashSet<Path>();
 
         for (var b : backups) {
@@ -239,6 +262,14 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
             Path realTarget = targetFile.toRealPath();
             targets.put(realTarget, Files.readAllBytes(backupFile));
             currentBytes.put(realTarget, Files.readAllBytes(realTarget));
+            Path bMask = LeaveAloneMask.sidecar(backupFile);
+            if (bMask != null && Files.isRegularFile(bMask, LinkOption.NOFOLLOW_LINKS)) {
+                backupMasks.put(realTarget, Files.readAllBytes(bMask));
+            }
+            Path cMask = LeaveAloneMask.sidecar(realTarget);
+            if (cMask != null && Files.isRegularFile(cMask, LinkOption.NOFOLLOW_LINKS)) {
+                currentMasks.put(realTarget, Files.readAllBytes(cMask));
+            }
             realTargets.add(realTarget);
         }
 
@@ -262,13 +293,32 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
         var written = new ArrayList<Path>();
         try {
             for (var entry : targets.entrySet()) {
-                replace(entry.getKey(), entry.getValue());
-                written.add(entry.getKey());
+                Path target = entry.getKey();
+                replace(target, entry.getValue());
+                byte[] maskBytes = backupMasks.get(target);
+                if (maskBytes != null) {
+                    Path dstMask = LeaveAloneMask.sidecar(target);
+                    if (dstMask != null) replace(dstMask, maskBytes);
+                    LeaveAloneMask.invalidate(target);
+                } else {
+                    LeaveAloneMask.deleteSidecar(target);
+                }
+                written.add(target);
             }
             if (!schematics.isEmpty()) reloadSet(s, name, schematics, placements);
         } catch (Exception failure) {
             for (var path : written) {
                 try { replace(path, currentBytes.get(path)); } catch (IOException ignored) {}
+                try {
+                    byte[] curMask = currentMasks.get(path);
+                    if (curMask != null) {
+                        Path dstMask = LeaveAloneMask.sidecar(path);
+                        if (dstMask != null) replace(dstMask, curMask);
+                        LeaveAloneMask.invalidate(path);
+                    } else {
+                        LeaveAloneMask.deleteSidecar(path);
+                    }
+                } catch (IOException ignored) {}
             }
             if (!written.isEmpty() && !schematics.isEmpty()) {
                 try { reloadSet(s, name, schematics, placements); } catch (IOException ignored) {}

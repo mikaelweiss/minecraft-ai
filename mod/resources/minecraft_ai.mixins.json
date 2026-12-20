@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "dev.mcai.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "minVersion": "0.8",
+  "client": [
+    "ChunkRendererSchematicVboMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

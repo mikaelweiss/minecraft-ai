@@ -1228,7 +1228,7 @@ export function compilePart(def: PartDef): CompiledBuild {
   const grid = new VoxelGrid();
   for (const op of bp.ops) {
     if (op.kind === "carve") {
-      grid.carve(op.x, op.y, op.z);
+      grid.carve(op.x, op.y, op.z, op.relPath || def.name);
     } else if (op.block) {
       grid.set(
         op.x,

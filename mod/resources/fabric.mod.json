@@ -7,6 +7,7 @@
   "license": "MIT",
   "environment": "client",
   "entrypoints": { "client": ["dev.mcai.MinecraftAI"] },
+  "mixins": ["minecraft_ai.mixins.json"],
   "depends": {
     "fabricloader": ">=0.20.1",
     "fabric-api": "*",

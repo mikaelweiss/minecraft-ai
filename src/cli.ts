@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { formatMaterials, materialsOf, ownedNear } from "./materials";
 import { parseArgs } from "node:util";
 import { ensureAssets } from "./assets";
 import { formatLintReport } from "./linter";
 import { writeLitematic } from "./litematic";
+import { writeLeaveAloneMask } from "./mask";
 import { loadBuild } from "./loader";
 import { writeStructureNbt } from "./nbt";
 import { renderBuildSheet, renderPerspectiveView } from "./renderer";
@@ -308,6 +309,12 @@ async function build(input: Input): Promise<void> {
   writeFileSync(nbtPath, writeStructureNbt(loaded.grid).buffer);
   const litematicPath = join(outDir, "build.litematic");
   writeFileSync(litematicPath, writeLitematic(loaded.grid, { name: loaded.label }));
+  const maskPath = join(outDir, "build.mask");
+  if (loaded.mode === "ts") {
+    writeFileSync(maskPath, writeLeaveAloneMask(loaded.grid));
+  } else if (existsSync(maskPath)) {
+    rmSync(maskPath, { force: true });
+  }
 
   const paths = loaded.grid.listPaths();
   const bounds = loaded.grid.bounds();

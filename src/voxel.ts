@@ -430,6 +430,7 @@ export function topSegment(path: string | undefined, focusPrefix?: string): stri
 
 export class VoxelGrid {
   private blocks = new Map<string, BlockSpec>();
+  private carved = new Map<string, string | undefined>();
   public entities: EntitySpec[] = [];
   public overlaps: OverlapRecord[] = [];
   public pathBoxes = new Map<string, BoundingBox>();
@@ -449,8 +450,11 @@ export class VoxelGrid {
 
     if (isAirId(cleanId)) {
       this.blocks.delete(key);
+      this.carved.set(key, block.path);
       return;
     }
+
+    this.carved.delete(key);
 
     const existing = this.blocks.get(key);
     if (
@@ -490,8 +494,27 @@ export class VoxelGrid {
     });
   }
 
-  carve(x: number, y: number, z: number): void {
-    this.blocks.delete(keyOf(Math.round(x), Math.round(y), Math.round(z)));
+  carve(x: number, y: number, z: number, path?: string): void {
+    const key = keyOf(Math.round(x), Math.round(y), Math.round(z));
+    this.blocks.delete(key);
+    this.carved.set(key, path);
+  }
+
+  isCarved(x: number, y: number, z: number): boolean {
+    return this.carved.has(keyOf(Math.round(x), Math.round(y), Math.round(z)));
+  }
+
+  get carvedCount(): number {
+    return this.carved.size;
+  }
+
+  carvedEntries(): Array<{ x: number; y: number; z: number; path?: string }> {
+    const out: Array<{ x: number; y: number; z: number; path?: string }> = [];
+    for (const [key, path] of this.carved) {
+      const { x, y, z } = parseKey(key);
+      out.push(path !== undefined ? { x, y, z, path } : { x, y, z });
+    }
+    return out;
   }
 
   get(x: number, y: number, z: number): BlockSpec | undefined {
@@ -559,6 +582,13 @@ export class VoxelGrid {
       sub.set(e.x, e.y, e.z, e.block, { allowOverwrite: true });
     }
 
+    for (const c of this.carvedEntries()) {
+      if (options.maxY !== undefined && c.y > options.maxY) continue;
+      if (options.minY !== undefined && c.y < options.minY) continue;
+      if (!matchPath(c.path ?? "")) continue;
+      sub.carve(c.x, c.y, c.z, c.path);
+    }
+
     for (const ent of this.entities) {
       if (options.maxY !== undefined && ent.pos[1] > options.maxY + 1) continue;
       if (options.minY !== undefined && ent.pos[1] < options.minY) continue;
@@ -618,6 +648,7 @@ export class VoxelGrid {
         { allowOverwrite: true },
       );
     }
+    for (const c of this.carvedEntries()) copy.carve(c.x, c.y, c.z, c.path);
     for (const ent of this.entities) copy.addEntity(ent);
     copy.applyAutoConnections();
     return copy;

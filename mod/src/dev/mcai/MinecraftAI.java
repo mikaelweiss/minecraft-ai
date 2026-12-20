@@ -54,6 +54,7 @@ public final class MinecraftAI implements ClientModInitializer {
             if (chunks != null) chunks.remove(chunk.getPos());
         });
         ClientPlayConnectionEvents.DISCONNECT.register((listener, mc) -> {
+            LeaveAloneMask.clear();
             var current = book;
             if (current != null) current.sessions.values().forEach(Session::close);
             book = null;
@@ -69,9 +70,11 @@ public final class MinecraftAI implements ClientModInitializer {
             ContainerMemory.tick(mc);
             if (level != mc.level) {
                 if (book != null) book.sessions.values().forEach(Session::suspend);
+                LeaveAloneMask.clear();
                 level = mc.level;
             }
             if (level == null || mc.player == null || failed) return;
+            LeaveAloneMask.sync();
             if (book == null) {
                 try { book = new Chats(mc); }
                 catch (Exception e) {
