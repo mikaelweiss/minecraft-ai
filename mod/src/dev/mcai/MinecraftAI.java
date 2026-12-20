@@ -298,6 +298,7 @@ final class Session {
             if (stopping) {
                 closeLive();
                 busy = false;
+                book.touch(chat);
                 stopping = false;
                 activity = "";
                 if (!streaming.isEmpty() || !turnItems.isEmpty()) {
@@ -455,6 +456,7 @@ final class Session {
         } catch (IOException ex) { status = ex.getMessage(); return false; }
         target = Area.focus(mc);
         jobDimension = Area.dimension(mc);
+        book.touch(chat);
         if (canSteer()) {
             String partial = streaming.toString().strip();
             var flushedItems = new ArrayList<Agent.Item>();
@@ -528,9 +530,7 @@ final class Session {
         if (live != null && (provider != liveTool || !choice.equals(liveChoice)
                 || (provider != Agent.Provider.CLAUDE && bypass != liveBypass) || !live.alive()))
             closeLive();
-        if (!todos.isEmpty() && todos.stream().allMatch(t -> "completed".equals(t.status()))) {
-            todos = List.of();
-        }
+        todos = List.of();
         String question = history.getLast().text();
         boolean seedHistory = false;
         if (live == null) {
@@ -701,6 +701,7 @@ final class Session {
             return;
         }
         busy = false;
+        book.touch(chat);
         stopping = false;
         activity = "";
         flushedPartial = null;

@@ -99,12 +99,20 @@ final class Chats {
     void select(Chat chat) {
         active = session(chat);
         active.unread = false;
-        chats.removeIf(c -> c.id().equals(chat.id()));
-        chats.addFirst(chat);
+        if (chats.stream().noneMatch(c -> c.id().equals(chat.id()))) chats.addFirst(chat);
         try {
             Workspace.write(Workspace.ROOT.resolve("current.txt"), chat.dir().toString());
             persist();
         } catch (IOException ex) { active.status = ex.getMessage(); }
+    }
+
+    /** Moves a chat to the top: when the person posts, a turn ends, or it comes back from the archive. */
+    void touch(Chat chat) {
+        int i = -1;
+        for (int j = 0; j < chats.size(); j++) if (chats.get(j).id().equals(chat.id())) { i = j; break; }
+        if (i <= 0) return;
+        chats.addFirst(chats.remove(i));
+        try { persist(); } catch (IOException ignored) {}
     }
 
     void update(Chat chat) throws IOException {
@@ -133,7 +141,7 @@ final class Chats {
                 s.chat = updated;
                 if (updated.archived()) s.closeLive();
             }
-            if (!updated.archived()) select(updated);
+            if (!updated.archived()) { touch(updated); select(updated); }
             else if (active == s) chats.stream().filter(c -> !c.archived()).findFirst().ifPresentOrElse(this::select, this::create);
         } catch (IOException e) { active.status = e.getMessage(); }
     }
