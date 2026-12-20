@@ -489,7 +489,11 @@ pub fn parse_sim_status_output(raw: &str) -> ParsedSimStatus {
     let tick_info = if tick_lines.is_empty() {
         None
     } else {
-        Some(tick_lines.join(" · "))
+        let joined = tick_lines
+            .join(" · ")
+            .replace("normallyTarget tick rate:", "normally · Target tick rate:")
+            .replace(")Percentiles:", ") · Percentiles:");
+        Some(joined)
     };
 
     ParsedSimStatus {

@@ -1350,10 +1350,7 @@ mod tests {
         }
 
         // Keep heavy Mojang/Fabric caches in real HOME so we don't re-download per temp dir
-        let _server_jar = EnvRestore::set(
-            "MINECRAFT_SERVER_JAR",
-            real_home_path.join(".mcai/server-26.4.jar"),
-        );
+        let _cache_dir = EnvRestore::set("MCAI_CACHE_DIR", real_home_path.join(".mcai"));
         let _fabric_dir = EnvRestore::set(
             "MCAI_FABRIC_DIR",
             real_home_path.join(".mcai/fabric-26.4"),
