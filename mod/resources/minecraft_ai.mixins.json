@@ -1,5 +1,5 @@
 {
-  "required": true,
+  "required": false,
   "package": "dev.mcai.mixin",
   "compatibilityLevel": "JAVA_25",
   "minVersion": "0.8",
@@ -8,6 +8,6 @@
     "ClientLevelMixin"
   ],
   "injectors": {
-    "defaultRequire": 1
+    "defaultRequire": 0
   }
 }
