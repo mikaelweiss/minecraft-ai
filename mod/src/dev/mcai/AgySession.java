@@ -92,6 +92,8 @@ final class AgySession implements LiveSession {
     private final Map<String, String> toolNames = new HashMap<>();
     private final Map<String, String> toolLabels = new HashMap<>();
     private final Map<String, String> toolEmitted = new HashMap<>();
+    private final Map<String, String> toolKinds = new HashMap<>();
+    private final Set<String> startedTools = new HashSet<>();
     private int parkSeq;
     private Thread parkThread;
     private String lastTitle = "";
@@ -206,6 +208,8 @@ final class AgySession implements LiveSession {
             toolNames.clear();
             toolLabels.clear();
             toolEmitted.clear();
+            toolKinds.clear();
+            startedTools.clear();
             cancelParkLocked();
             p = process;
             out = stdin;
@@ -569,6 +573,8 @@ final class AgySession implements LiveSession {
                 toolNames.clear();
                 toolLabels.clear();
                 toolEmitted.clear();
+                toolKinds.clear();
+                startedTools.clear();
             }
         }
         if (errorText != null) {
@@ -749,17 +755,29 @@ final class AgySession implements LiveSession {
         String id = str(update, "toolCallId");
         String status = str(update, "status");
         String rawName = str(update, "name");
+        String rawAcpKind = str(update, "kind");
         String activityToEmit = null;
         List<Todo> stepsToEmit = null;
+        boolean emitToolStart = false;
+        String toolKind = null;
+        String toolRowLabel = null;
+        String toolRowDetail = null;
+        boolean emitToolFinish = false;
+        boolean toolOk = false;
+        Integer toolExitCode = null;
+        String toolOutput = null;
 
         synchronized (stateLock) {
             if (turnText.length() > 0) textEnded = true;
             cancelParkLocked();
 
             String name = rawName;
+            String acpKind = rawAcpKind;
             if (!id.isEmpty()) {
                 if (!name.isEmpty()) toolNames.put(id, name);
                 else name = toolNames.getOrDefault(id, "");
+                if (!acpKind.isEmpty()) toolKinds.put(id, acpKind);
+                else acpKind = toolKinds.getOrDefault(id, "");
             }
 
             boolean done = "completed".equals(status) || "failed".equals(status);
@@ -788,6 +806,11 @@ final class AgySession implements LiveSession {
                     else label = toolLabels.getOrDefault(id, "");
                 }
 
+                toolKind = acpToolKind(name, acpKind);
+                toolRowLabel = formatToolLabel(toolKind, name, update);
+                toolRowDetail = formatToolDetail(toolKind, name, update);
+                emitToolStart = !id.isEmpty() ? startedTools.add(id) : !done;
+
                 if ("failed".equals(status)) {
                     activityToEmit = label.isEmpty() ? "Tool failed" : "Failed: " + label;
                 } else if ("completed".equals(status)) {
@@ -803,16 +826,35 @@ final class AgySession implements LiveSession {
                     if (!id.isEmpty()) toolEmitted.put(id, label);
                     activityToEmit = label;
                 }
+
+                if (done) {
+                    emitToolFinish = true;
+                    toolExitCode = exitCode(update.get("rawOutput"));
+                    toolOk = !"failed".equals(status) && (toolExitCode == null || toolExitCode == 0);
+                    toolOutput = LiveEvents.trimOutput(extractToolOutput(update));
+                }
             }
 
             if (done && !id.isEmpty()) {
                 toolNames.remove(id);
                 toolLabels.remove(id);
                 toolEmitted.remove(id);
+                toolKinds.remove(id);
+                startedTools.remove(id);
             }
         }
 
         if (stepsToEmit != null) emitTodos(stepsToEmit);
+        if (emitToolStart) {
+            String k = toolKind, l = toolRowLabel, d = toolRowDetail;
+            emit(() -> events.toolStarted(id, k, l, d));
+        }
+        if (emitToolFinish) {
+            boolean ok = toolOk;
+            Integer code = toolExitCode;
+            String out = toolOutput;
+            emit(() -> events.toolFinished(id, ok, code, out));
+        }
         if (activityToEmit != null && !activityToEmit.isEmpty()) {
             String line = clip(singleLine(activityToEmit), ACTIVITY_CAP);
             emit(() -> events.activity(line));
@@ -915,6 +957,122 @@ final class AgySession implements LiveSession {
         return clip(singleLine(line), ACTIVITY_CAP);
     }
 
+    private static String acpToolKind(String name, String acpKind) {
+        if ("run_command".equals(name) || "execute".equals(acpKind)) return "command";
+        if ("read_file".equals(name) || "read".equals(acpKind)) return "read";
+        if ("write_file".equals(name) || "edit_file".equals(name) || "edit".equals(acpKind)) return "edit";
+        if ("search".equals(acpKind) || "grep_search".equals(name) || "find_by_name".equals(name)) return "search";
+        if ("fetch".equals(acpKind) || "search_web".equals(name) || "read_url_content".equals(name)) return "web";
+        return "other";
+    }
+
+    private static JsonObject toolInputArgs(JsonObject u) {
+        JsonObject raw = obj(u, "rawInput");
+        if (raw != null && !raw.isEmpty()) return raw;
+        return obj(u, "args");
+    }
+
+    private String formatToolLabel(String kind, String name, JsonObject u) {
+        String title = str(u, "title");
+        String path = firstLocation(u);
+        JsonObject args = toolInputArgs(u);
+        return switch (kind) {
+            case "command" -> {
+                String cmd = firstNonBlank(str(args, "CommandLine"), str(args, "command"), title, str(args, "toolSummary"));
+                yield clip(singleLine(cmd), ACTIVITY_CAP);
+            }
+            case "read", "edit" -> {
+                String rawPath = !path.isEmpty() ? path
+                    : firstNonBlank(str(args, "Path"), str(args, "path"), str(args, "TargetFile"), stripFilePrefix(title));
+                String display = rawPath.isEmpty() ? title : relativize(rawPath);
+                yield clip(singleLine(display), ACTIVITY_CAP);
+            }
+            case "search" -> {
+                String q = firstNonBlank(str(args, "Query"), str(args, "Pattern"), str(args, "query"), str(args, "pattern"), title);
+                yield clip(singleLine(q), ACTIVITY_CAP);
+            }
+            case "web" -> {
+                String q = firstNonBlank(str(args, "query"), str(args, "url"), str(args, "Url"), title);
+                yield clip(singleLine(q), ACTIVITY_CAP);
+            }
+            default -> {
+                String summary = firstNonBlank(title, str(args, "toolSummary"));
+                if (!summary.isEmpty()) yield clip(singleLine(summary), ACTIVITY_CAP);
+                yield name;
+            }
+        };
+    }
+
+    private String formatToolDetail(String kind, String name, JsonObject u) {
+        String title = str(u, "title");
+        String path = firstLocation(u);
+        JsonObject args = toolInputArgs(u);
+        return switch (kind) {
+            case "command" -> firstNonBlank(str(args, "CommandLine"), str(args, "command"), title).strip();
+            case "read", "edit" -> (!path.isEmpty() ? path
+                : firstNonBlank(str(args, "Path"), str(args, "path"), str(args, "TargetFile"), stripFilePrefix(title))).strip();
+            case "search" -> firstNonBlank(str(args, "Query"), str(args, "Pattern"), str(args, "query"), str(args, "pattern"), title).strip();
+            case "web" -> firstNonBlank(str(args, "query"), str(args, "url"), str(args, "Url"), title).strip();
+            default -> {
+                String summary = firstNonBlank(title, str(args, "toolSummary")).strip();
+                if (!summary.isEmpty()) yield summary;
+                yield args != null && !args.isEmpty() ? clip(JSON.toJson(args), 500) : "";
+            }
+        };
+    }
+
+    private static String extractToolOutput(JsonObject u) {
+        var out = new StringBuilder();
+        JsonElement content = u.get("content");
+        if (content != null && content.isJsonArray()) {
+            for (JsonElement el : content.getAsJsonArray()) {
+                if (!el.isJsonObject()) continue;
+                JsonObject part = el.getAsJsonObject();
+                String type = str(part, "type");
+                if ("content".equals(type)) {
+                    String text = str(obj(part, "content"), "text");
+                    if (!text.isEmpty()) {
+                        if (!out.isEmpty()) out.append('\n');
+                        out.append(text);
+                    }
+                } else if ("diff".equals(type)) {
+                    String p = str(part, "path");
+                    if (!p.isEmpty()) {
+                        if (!out.isEmpty()) out.append('\n');
+                        out.append("Updated ").append(p);
+                    }
+                } else {
+                    String text = str(part, "text");
+                    if (!text.isEmpty()) {
+                        if (!out.isEmpty()) out.append('\n');
+                        out.append(text);
+                    }
+                }
+            }
+        } else if (content != null && content.isJsonObject()) {
+            String text = str(content.getAsJsonObject(), "text");
+            if (!text.isEmpty()) out.append(text);
+        }
+        if (!out.isEmpty()) return out.toString();
+
+        JsonElement rawOutput = u.get("rawOutput");
+        if (rawOutput == null || rawOutput.isJsonNull()) return "";
+        if (rawOutput.isJsonPrimitive()) return rawOutput.getAsString();
+        if (rawOutput.isJsonObject()) {
+            JsonObject ro = rawOutput.getAsJsonObject();
+            String direct = str(ro, "output");
+            if (!direct.isEmpty()) return direct;
+            String stdout = str(ro, "stdout");
+            String stderr = str(ro, "stderr");
+            if (!stdout.isEmpty() || !stderr.isEmpty()) {
+                return stdout.isEmpty() ? stderr : stderr.isEmpty() ? stdout : stdout + "\n" + stderr;
+            }
+            String fallback = firstNonBlank(str(ro, "error"), str(ro, "content"), str(ro, "text"));
+            if (!fallback.isEmpty()) return fallback;
+        }
+        return "";
+    }
+
     private String relativize(String rawPath) {
         try {
             Path p = resolvePath(Path.of(rawPath));
@@ -949,6 +1107,8 @@ final class AgySession implements LiveSession {
             toolNames.clear();
             toolLabels.clear();
             toolEmitted.clear();
+            toolKinds.clear();
+            startedTools.clear();
             cancelParkLocked();
             p = process;
             out = stdin;
@@ -1159,7 +1319,9 @@ final class AgySession implements LiveSession {
 
     private static Integer exitCode(JsonElement rawOutput) {
         if (rawOutput == null || !rawOutput.isJsonObject()) return null;
-        JsonElement code = rawOutput.getAsJsonObject().get("exit_code");
+        JsonObject ro = rawOutput.getAsJsonObject();
+        JsonElement code = ro.get("exit_code");
+        if (code == null) code = ro.get("exitCode");
         return code != null && code.isJsonPrimitive() && code.getAsJsonPrimitive().isNumber() ? code.getAsInt() : null;
     }
 

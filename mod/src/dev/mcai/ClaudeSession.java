@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 final class ClaudeSession implements LiveSession {
     private static final int ERROR_LIMIT = 1500;
@@ -17,6 +18,7 @@ final class ClaudeSession implements LiveSession {
     private static final int TITLE_DESC_CAP = 1000;
     private static final String TITLE_REQ = "mcai-title";
     private static final String SHUTDOWN = "";
+    private static final Pattern EXIT_CODE_PREFIX = Pattern.compile("^Exit code (-?\\d+)\\s*");
 
     private final Path dir;
     private final Models.Choice choice;
@@ -34,6 +36,7 @@ final class ClaudeSession implements LiveSession {
     private final Map<String, String> steers = new LinkedHashMap<>();
     private final Map<Integer, StringBuilder> streamBlocks = new TreeMap<>();
     private final Map<String, String> toolNames = new HashMap<>();
+    private final Set<String> startedTools = new HashSet<>();
     private final StringBuilder turnText = new StringBuilder();
     private final StringBuilder stderr = new StringBuilder();
 
@@ -250,6 +253,7 @@ final class ClaudeSession implements LiveSession {
             turnText.setLength(0);
             streamBlocks.clear();
             toolNames.clear();
+            startedTools.clear();
             streamMessageId = "";
         }
         outbound.offer(SHUTDOWN);
@@ -385,8 +389,14 @@ final class ClaudeSession implements LiveSession {
                     String id = str(block, "id");
                     String name = str(block, "name");
                     JsonObject input = obj(block, "input");
+                    boolean emitStart = false;
                     if (!id.isEmpty()) {
-                        synchronized (stateLock) { toolNames.put(id, name); }
+                        synchronized (stateLock) {
+                            toolNames.put(id, name);
+                            if (!internalTool(name) && !name.isEmpty()) emitStart = startedTools.add(id);
+                        }
+                    } else if (!internalTool(name) && !name.isEmpty()) {
+                        emitStart = true;
                     }
                     if ("TodoWrite".equals(name)) {
                         var parsed = parseTodos(input);
@@ -394,6 +404,10 @@ final class ClaudeSession implements LiveSession {
                     } else if (!internalTool(name) && !name.isEmpty()) {
                         String display = displayNames.getOrDefault(id, name);
                         setActivity(toolActivity(name, display, input));
+                        if (emitStart) {
+                            events.toolStarted(id, claudeToolKind(name),
+                                claudeToolLabel(name, display, input), claudeToolDetail(name, input));
+                        }
                     }
                 }
             }
@@ -404,6 +418,8 @@ final class ClaudeSession implements LiveSession {
         JsonObject msg = obj(root, "message");
         JsonArray content = arr(msg, "content");
         if (content == null) return;
+        boolean ownResult = content.size() == 1;
+        JsonObject toolUseResult = ownResult ? obj(root, "tool_use_result") : null;
         boolean nonInternal = false;
         for (JsonElement el : content) {
             if (!el.isJsonObject()) continue;
@@ -411,8 +427,35 @@ final class ClaudeSession implements LiveSession {
             if (!"tool_result".equals(str(item, "type"))) continue;
             String id = str(item, "tool_use_id");
             String name;
-            synchronized (stateLock) { name = toolNames.remove(id); }
-            if (!internalTool(name)) nonInternal = true;
+            boolean wasStarted;
+            synchronized (stateLock) {
+                name = toolNames.remove(id);
+                wasStarted = !id.isEmpty() && startedTools.remove(id);
+            }
+            if (internalTool(name)) continue;
+            nonInternal = true;
+            if (!wasStarted) continue;
+            boolean isError = bool(item, "is_error");
+            String output = extractToolResultContent(item.get("content"));
+            Integer exitCode = null;
+            if ("Bash".equals(name)) {
+                if (isError) {
+                    String leading = output.stripLeading();
+                    var m = EXIT_CODE_PREFIX.matcher(leading);
+                    if (m.find()) {
+                        try { exitCode = Integer.parseInt(m.group(1)); } catch (NumberFormatException ignored) {}
+                        output = leading.substring(m.end());
+                    }
+                } else if (toolUseResult == null || !bool(toolUseResult, "interrupted")) {
+                    exitCode = 0;
+                }
+            }
+            if (exitCode == null && toolUseResult != null) {
+                int code = num(toolUseResult, "exitCode", num(toolUseResult, "exit_code", Integer.MIN_VALUE));
+                if (code != Integer.MIN_VALUE) exitCode = code;
+            }
+            boolean ok = !isError && (exitCode == null || exitCode == 0);
+            events.toolFinished(id, ok, exitCode, LiveEvents.trimOutput(output));
         }
         if (nonInternal && busy && !interrupted) setActivity("Thinking…");
     }
@@ -601,6 +644,7 @@ final class ClaudeSession implements LiveSession {
             turnText.setLength(0);
             streamBlocks.clear();
             toolNames.clear();
+            startedTools.clear();
             streamMessageId = "";
             if (!continueQueued) {
                 interrupted = false;
@@ -709,6 +753,95 @@ final class ClaudeSession implements LiveSession {
             case "WebSearch" -> singleLine(str(input, "query"));
             default -> singleLine(str(input, "description"));
         };
+    }
+
+    private static String claudeToolKind(String name) {
+        return switch (name) {
+            case "Bash" -> "command";
+            case "Read" -> "read";
+            case "Write", "Edit", "MultiEdit", "NotebookEdit" -> "edit";
+            case "Glob", "Grep" -> "search";
+            case "WebSearch", "WebFetch" -> "web";
+            default -> "other";
+        };
+    }
+
+    private String claudeToolLabel(String name, String displayName, JsonObject input) {
+        return switch (name) {
+            case "Bash" -> {
+                String cmd = singleLine(str(input, "command"));
+                if (cmd.isEmpty()) cmd = singleLine(str(input, "description"));
+                yield clip(cmd, 160);
+            }
+            case "Read", "Write", "Edit", "MultiEdit" -> clip(displayPath(str(input, "file_path")), 160);
+            case "NotebookEdit" -> clip(displayPath(str(input, "notebook_path")), 160);
+            case "Glob", "Grep" -> clip(singleLine(str(input, "pattern")), 160);
+            case "WebSearch" -> clip(singleLine(str(input, "query")), 160);
+            case "WebFetch" -> clip(singleLine(str(input, "url")), 160);
+            case "Agent", "Task" -> {
+                String d = singleLine(str(input, "description"));
+                if (d.isEmpty()) d = singleLine(str(input, "subagent_type"));
+                yield d.isEmpty() ? "Subagent" : "Subagent: " + clip(d, 140);
+            }
+            case "Skill" -> {
+                String s = singleLine(str(input, "skill"));
+                yield s.isEmpty() ? "Skill" : "Skill " + clip(s, 140);
+            }
+            default -> {
+                String label = displayName.isEmpty() ? cleanToolName(name) : displayName;
+                String d = singleLine(str(input, "description"));
+                yield d.isEmpty() ? label : label + ": " + clip(d, 120);
+            }
+        };
+    }
+
+    private String claudeToolDetail(String name, JsonObject input) {
+        return switch (name) {
+            case "Bash" -> {
+                String cmd = str(input, "command").strip();
+                yield cmd.isEmpty() ? str(input, "description").strip() : cmd;
+            }
+            case "Read", "Write", "Edit", "MultiEdit" -> str(input, "file_path").strip();
+            case "NotebookEdit" -> str(input, "notebook_path").strip();
+            case "Glob", "Grep" -> {
+                String pat = str(input, "pattern").strip();
+                String path = displayPath(str(input, "path"));
+                yield path.isEmpty() ? pat : pat + " (" + path + ")";
+            }
+            case "WebSearch" -> str(input, "query").strip();
+            case "WebFetch" -> str(input, "url").strip();
+            case "Agent", "Task" -> {
+                String d = str(input, "description").strip();
+                yield d.isEmpty() ? str(input, "prompt").strip() : d;
+            }
+            default -> {
+                String d = str(input, "description").strip();
+                if (!d.isEmpty()) yield d;
+                yield input != null && !input.isEmpty() ? clip(Workspace.JSON.toJson(input), 500) : "";
+            }
+        };
+    }
+
+    private static String extractToolResultContent(JsonElement content) {
+        if (content == null || content.isJsonNull()) return "";
+        if (content.isJsonPrimitive()) return content.getAsString();
+        if (content.isJsonArray()) {
+            var sb = new StringBuilder();
+            for (JsonElement el : content.getAsJsonArray()) {
+                if (el.isJsonPrimitive()) {
+                    if (!sb.isEmpty()) sb.append('\n');
+                    sb.append(el.getAsString());
+                } else if (el.isJsonObject()) {
+                    String text = str(el.getAsJsonObject(), "text");
+                    if (!text.isEmpty()) {
+                        if (!sb.isEmpty()) sb.append('\n');
+                        sb.append(text);
+                    }
+                }
+            }
+            return sb.toString();
+        }
+        return Workspace.JSON.toJson(content);
     }
 
     private String displayPath(String raw) {

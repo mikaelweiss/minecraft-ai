@@ -105,8 +105,45 @@ final class Session {
     final Creative creative = new Creative();
     final Map<Agent.Provider,List<Models.Model>> models;
     Agent.Provider tool;
+    static final class LiveItem {
+        final boolean tool;
+        final StringBuilder text;
+        final String id;
+        String kind, label, detail, state, output;
+        Integer exitCode;
+
+        private LiveItem(String initialText) {
+            this.tool = false;
+            this.text = new StringBuilder(initialText);
+            this.id = null;
+        }
+
+        private LiveItem(String id, String kind, String label, String detail) {
+            this.tool = true;
+            this.text = null;
+            this.id = id;
+            this.kind = kind == null || kind.isEmpty() ? "other" : kind;
+            this.label = label == null ? "" : label;
+            this.detail = detail == null ? "" : detail;
+            this.state = "running";
+            this.output = "";
+        }
+
+        static LiveItem text(String s) { return new LiveItem(s); }
+        static LiveItem tool(String id, String kind, String label, String detail) { return new LiveItem(id, kind, label, detail); }
+
+        Agent.Item snapshot(String runningFallback) {
+            if (!tool) return Agent.Item.text(text.toString());
+            String finalState = runningFallback != null && "running".equals(state) ? runningFallback : state;
+            return Agent.Item.tool(id, kind, label, detail, finalState, exitCode,
+                output == null || output.isEmpty() ? null : output);
+        }
+    }
+
     String draft = "", status = "Opening chat…", activity = "";
     final StringBuilder streaming = new StringBuilder();
+    final List<LiveItem> turnItems = new ArrayList<>();
+    final Set<String> expandedTools = new HashSet<>();
     int streamVersion;
     List<Todo> todos = List.of();
     boolean ready, busy, unread, capturing, stopping;
@@ -261,14 +298,18 @@ final class Session {
             if (stopping) {
                 closeLive();
                 busy = false;
+                book.touch(chat);
                 stopping = false;
                 activity = "";
-                if (!streaming.isEmpty()) {
+                if (!streaming.isEmpty() || !turnItems.isEmpty()) {
                     String partial = streaming.toString().strip();
+                    var items = snapshotTurnItems("failed", partial, false);
+                    String msgText = joinedText(items, partial);
                     streaming.setLength(0);
+                    turnItems.clear();
                     streamVersion++;
-                    if (!partial.isEmpty()) {
-                        history.add(new Agent.Message(tool.label, partial));
+                    if (!msgText.isEmpty() || hasTools(items)) {
+                        history.add(new Agent.Message(tool.label, msgText, hasTools(items) ? items : null));
                         actionHistory.attachTurn(history.size() - 1);
                         save();
                     }
@@ -415,11 +456,26 @@ final class Session {
         } catch (IOException ex) { status = ex.getMessage(); return false; }
         target = Area.focus(mc);
         jobDimension = Area.dimension(mc);
+        book.touch(chat);
         if (canSteer()) {
             String partial = streaming.toString().strip();
+            var flushedItems = new ArrayList<Agent.Item>();
+            var remainingItems = new ArrayList<LiveItem>();
+            for (var item : turnItems) {
+                if (item.tool && "running".equals(item.state)) {
+                    remainingItems.add(item);
+                } else if (item.tool) {
+                    flushedItems.add(item.snapshot(null));
+                } else {
+                    String t = item.text.toString().strip();
+                    if (!t.isEmpty()) flushedItems.add(Agent.Item.text(t));
+                }
+            }
+            String flushedText = joinedText(flushedItems, partial);
+            boolean hasFlushed = !flushedText.isEmpty() || hasTools(flushedItems);
             int added = 0;
-            if (!partial.isEmpty()) {
-                history.add(new Agent.Message(tool.label, partial));
+            if (hasFlushed) {
+                history.add(new Agent.Message(tool.label, flushedText, hasTools(flushedItems) ? flushedItems : null));
                 added++;
             }
             history.add(new Agent.Message("You", question));
@@ -429,12 +485,14 @@ final class Session {
                 draft = question;
                 return false;
             }
-            if (!partial.isEmpty()) actionHistory.attachTurn(history.size() - 2);
-            if (!streaming.isEmpty()) {
+            if (hasFlushed) actionHistory.attachTurn(history.size() - 2);
+            if (!streaming.isEmpty() || turnItems.size() != remainingItems.size()) {
                 streaming.setLength(0);
+                turnItems.clear();
+                turnItems.addAll(remainingItems);
                 streamVersion++;
             }
-            flushedPartial = partial.isEmpty() ? null : partial;
+            flushedPartial = flushedText.isEmpty() ? null : flushedText;
             status = "Steering " + tool.label + "…";
             actionHistory.clearPendingUiNotes();
             live.send(Agent.liveTurn(null, context, undoNotes, question));
@@ -472,9 +530,7 @@ final class Session {
         if (live != null && (provider != liveTool || !choice.equals(liveChoice)
                 || (provider != Agent.Provider.CLAUDE && bypass != liveBypass) || !live.alive()))
             closeLive();
-        if (!todos.isEmpty() && todos.stream().allMatch(t -> "completed".equals(t.status()))) {
-            todos = List.of();
-        }
+        todos = List.of();
         String question = history.getLast().text();
         boolean seedHistory = false;
         if (live == null) {
@@ -492,6 +548,7 @@ final class Session {
                         if (closed || live != ref[0]) return;
                         captureSessionId(ref[0]);
                         streaming.append(delta);
+                        appendLiveText(delta);
                         streamVersion++;
                         activity = "";
                         if (busy && !stopping) status = provider.label + " is replying…";
@@ -502,6 +559,22 @@ final class Session {
                         if (closed || live != ref[0]) return;
                         captureSessionId(ref[0]);
                         activity = line == null ? "" : line;
+                    });
+                }
+                @Override public void toolStarted(String id, String kind, String label, String detail) {
+                    mc.execute(() -> {
+                        if (closed || live != ref[0]) return;
+                        captureSessionId(ref[0]);
+                        startLiveTool(id, kind, label, detail);
+                        streamVersion++;
+                    });
+                }
+                @Override public void toolFinished(String id, boolean ok, Integer exitCode, String output) {
+                    mc.execute(() -> {
+                        if (closed || live != ref[0]) return;
+                        captureSessionId(ref[0]);
+                        finishLiveTool(id, ok, exitCode, output);
+                        streamVersion++;
                     });
                 }
                 @Override public void todos(List<Todo> items) {
@@ -542,8 +615,9 @@ final class Session {
         busy = true;
         stopping = false;
         flushedPartial = null;
-        if (!streaming.isEmpty()) {
+        if (!streaming.isEmpty() || !turnItems.isEmpty()) {
             streaming.setLength(0);
+            turnItems.clear();
             streamVersion++;
         }
         activity = "";
@@ -611,8 +685,15 @@ final class Session {
         if (stillBusy) {
             if (flushedPartial != null && text.startsWith(flushedPartial))
                 text = text.substring(flushedPartial.length()).strip();
-            if (!text.isEmpty()) {
-                history.add(new Agent.Message(tool.label, stripTitle(text)));
+            text = stripTitle(text);
+            var items = snapshotTurnItems("done", text, true);
+            String msgText = joinedText(items, text);
+            if (!turnItems.isEmpty()) {
+                turnItems.clear();
+                streamVersion++;
+            }
+            if (!msgText.isEmpty() || hasTools(items)) {
+                history.add(new Agent.Message(tool.label, msgText, hasTools(items) ? items : null));
                 actionHistory.attachTurn(history.size() - 1);
                 save();
             }
@@ -620,12 +701,18 @@ final class Session {
             return;
         }
         busy = false;
+        book.touch(chat);
         stopping = false;
         activity = "";
         flushedPartial = null;
         deny("Request ended");
         denyTools();
         if (errorMsg != null) {
+            var errItems = snapshotTurnItems("failed", "", false);
+            if (!turnItems.isEmpty()) {
+                turnItems.clear();
+                streamVersion++;
+            }
             if (dropResume) clearSavedSessionId();
             if (!source.alive() || dropResume) {
                 live = null;
@@ -634,16 +721,22 @@ final class Session {
                 try { source.close(); } catch (Exception ignored) {}
             }
             status = "Request failed";
-            history.add(new Agent.Message("Error", errorMsg));
+            history.add(new Agent.Message("Error", errorMsg, hasTools(errItems) ? errItems : null));
             actionHistory.attachTurn(history.size() - 1);
             save();
             markUnread();
             return;
         }
         if (wasStopping) {
+            var items = snapshotTurnItems("failed", text, false);
+            String msgText = joinedText(items, text);
+            if (!turnItems.isEmpty()) {
+                turnItems.clear();
+                streamVersion++;
+            }
             status = "Stopped";
-            if (!text.isEmpty()) {
-                history.add(new Agent.Message(tool.label, text));
+            if (!msgText.isEmpty() || hasTools(items)) {
+                history.add(new Agent.Message(tool.label, msgText, hasTools(items) ? items : null));
                 actionHistory.attachTurn(history.size() - 1);
                 save();
             } else if (actionHistory.hasCurrentTurnActions()) {
@@ -655,6 +748,12 @@ final class Session {
         }
         liveCompletedTurn = true;
         text = stripTitle(text);
+        var items = snapshotTurnItems("done", text, true);
+        String msgText = joinedText(items, text);
+        if (!turnItems.isEmpty()) {
+            turnItems.clear();
+            streamVersion++;
+        }
         status = "Reply ready";
         if (published && !handled) {
             try {
@@ -663,15 +762,126 @@ final class Session {
                 status = show(previewDim, previewAnchor, Placements.pose(dir, List.of()));
             } catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
         }
-        if (!text.isEmpty()) {
-            history.add(new Agent.Message(tool.label, text));
+        boolean withTools = hasTools(items);
+        if (!msgText.isEmpty() || withTools) {
+            history.add(new Agent.Message(tool.label, msgText, withTools ? items : null));
             actionHistory.attachTurn(history.size() - 1);
         } else if (actionHistory.hasCurrentTurnActions()) {
             history.add(new Agent.Message(tool.label, ""));
             actionHistory.attachTurn(history.size() - 1);
         }
         save();
-        if (!text.isEmpty()) markUnread();
+        if (!msgText.isEmpty() || withTools) markUnread();
+    }
+
+    boolean hasLiveContent() {
+        return !turnItems.isEmpty() || !streaming.isEmpty();
+    }
+
+    boolean hasRunningTool() {
+        for (var item : turnItems) if (item.tool && "running".equals(item.state)) return true;
+        return false;
+    }
+
+    private void appendLiveText(String delta) {
+        if (delta == null || delta.isEmpty()) return;
+        if (!turnItems.isEmpty() && !turnItems.getLast().tool) {
+            turnItems.getLast().text.append(delta);
+            return;
+        }
+        String clean = stripLeadingNewlines(delta);
+        if (!clean.isEmpty()) turnItems.add(LiveItem.text(clean));
+    }
+
+    private void startLiveTool(String id, String kind, String label, String detail) {
+        if (id != null && !id.isBlank()) {
+            for (int i = turnItems.size() - 1; i >= 0; i--) {
+                var item = turnItems.get(i);
+                if (item.tool && id.equals(item.id)) {
+                    if (kind != null && !kind.isBlank()) item.kind = kind;
+                    if (label != null && !label.isBlank()) item.label = label;
+                    if (detail != null && !detail.isBlank()) item.detail = detail;
+                    return;
+                }
+            }
+        }
+        if (!turnItems.isEmpty() && !turnItems.getLast().tool) {
+            var prev = turnItems.getLast().text;
+            int end = prev.length();
+            while (end > 0 && (prev.charAt(end - 1) == '\n' || prev.charAt(end - 1) == '\r')) end--;
+            prev.setLength(end);
+            if (prev.toString().isBlank()) turnItems.removeLast();
+        }
+        String key = (id == null || id.isBlank()) ? "tool-" + turnItems.size() : id;
+        turnItems.add(LiveItem.tool(key, kind, label, detail));
+    }
+
+    private void finishLiveTool(String id, boolean ok, Integer exitCode, String output) {
+        LiveItem target = null;
+        if (id != null && !id.isBlank()) {
+            for (int i = turnItems.size() - 1; i >= 0; i--) {
+                var item = turnItems.get(i);
+                if (item.tool && id.equals(item.id)) { target = item; break; }
+            }
+        }
+        if (target == null) {
+            for (int i = turnItems.size() - 1; i >= 0; i--) {
+                var item = turnItems.get(i);
+                if (item.tool && "running".equals(item.state)) { target = item; break; }
+            }
+        }
+        if (target == null) return;
+        target.state = ok ? "done" : "failed";
+        target.exitCode = exitCode;
+        if (output != null && !output.isEmpty()) target.output = output;
+    }
+
+    private List<Agent.Item> snapshotTurnItems(String runningFallback, String fallbackText, boolean stripLastTitle) {
+        var out = new ArrayList<Agent.Item>(turnItems.size());
+        boolean anyText = false;
+        for (var item : turnItems) {
+            if (item.tool) {
+                out.add(item.snapshot(runningFallback));
+            } else {
+                String t = item.text.toString().strip();
+                if (!t.isEmpty()) {
+                    out.add(Agent.Item.text(t));
+                    anyText = true;
+                }
+            }
+        }
+        if (stripLastTitle && !out.isEmpty() && !out.getLast().isTool()) {
+            String cleaned = stripTitle(out.getLast().text());
+            if (cleaned.isEmpty()) out.removeLast();
+            else out.set(out.size() - 1, Agent.Item.text(cleaned));
+        }
+        if (!anyText && fallbackText != null && !fallbackText.isEmpty()) {
+            out.add(Agent.Item.text(fallbackText));
+        }
+        return out;
+    }
+
+    private static boolean hasTools(List<Agent.Item> items) {
+        if (items == null) return false;
+        for (var item : items) if (item.isTool()) return true;
+        return false;
+    }
+
+    private static String joinedText(List<Agent.Item> items, String fallback) {
+        var sb = new StringBuilder();
+        for (var item : items) {
+            if (!item.isTool() && item.text() != null && !item.text().isBlank()) {
+                if (!sb.isEmpty()) sb.append("\n\n");
+                sb.append(item.text().strip());
+            }
+        }
+        return sb.isEmpty() ? (fallback == null ? "" : fallback) : sb.toString();
+    }
+
+    private static String stripLeadingNewlines(String s) {
+        int i = 0;
+        while (i < s.length() && (s.charAt(i) == '\r' || s.charAt(i) == '\n')) i++;
+        return s.substring(i);
     }
 
     private String stripTitle(String text) {

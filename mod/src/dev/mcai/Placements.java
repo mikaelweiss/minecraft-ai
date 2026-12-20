@@ -622,6 +622,11 @@ final class Placements {
             }
             default -> throw new IOException("Unknown placement command");
         }
+        if ((action.equals("move") || action.equals("rotate")) && s.mc.level != null)
+            for (var owner : s.book.sessions.values()) {
+                var view = owner.placements.shown.get(id);
+                if (view != null && view.placement == p) return "Updated " + id + "\n" + view.report(s.mc.level);
+            }
         return "Updated " + id;
     }
 }
