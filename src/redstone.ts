@@ -84,7 +84,7 @@ interface WireGrid {
   entries(): Array<{ x: number; y: number; z: number; block: BlockSpec }>;
 }
 
-function fullCube(b: BlockSpec | undefined): boolean {
+export function fullCube(b: BlockSpec | undefined): boolean {
   if (!b) return false;
   const { id } = b;
   if (isSlabId(id)) return b.states?.type === "double";
@@ -93,7 +93,7 @@ function fullCube(b: BlockSpec | undefined): boolean {
   return topSupport(b) === "full";
 }
 
-function conductor(b: BlockSpec | undefined): boolean {
+export function isConductor(b: BlockSpec | undefined): boolean {
   if (!b || neverConductor.has(b.id) || b.id.endsWith("_glass") || b.id.endsWith("_leaves")) return false;
   return fullCube(b);
 }
@@ -108,29 +108,35 @@ function wireConnects(b: BlockSpec | undefined, dir: Side | null): boolean {
   return source && dir !== null;
 }
 
+/** Computes Minecraft wire connection sides for a wire at (x, y, z) without mutating the grid. */
+export function computeWireSides(grid: WireGrid, x: number, y: number, z: number): Record<Side, "up" | "side" | "none"> {
+  const canUp = !isConductor(grid.get(x, y + 1, z));
+  const side = {} as Record<Side, "up" | "side" | "none">;
+  for (const s of WIRE_SIDES) {
+    const [dx, dz] = STEP[s];
+    const rel = grid.get(x + dx, y, z + dz);
+    side[s] = "none";
+    if (canUp && rel && (isTrapdoorId(rel.id) || supportsRedstone("redstone_wire", rel))
+      && grid.get(x + dx, y + 1, z + dz)?.id === "redstone_wire") {
+      side[s] = fullCube(rel) ? "up" : "side";
+      continue;
+    }
+    if (wireConnects(rel, s) || (!isConductor(rel) && grid.get(x + dx, y - 1, z + dz)?.id === "redstone_wire")) side[s] = "side";
+  }
+  const ns = side.north === "none" && side.south === "none";
+  const ew = side.east === "none" && side.west === "none";
+  if (ns) { if (side.west === "none") side.west = "side"; if (side.east === "none") side.east = "side"; }
+  if (ew) { if (side.north === "none") side.north = "side"; if (side.south === "none") side.south = "side"; }
+  return side;
+}
+
 /** Fills in north/east/south/west on wires that set none, the way the game does when a player places them. */
 export function connectWires(grid: WireGrid): void {
   for (const { x, y, z, block } of grid.entries()) {
     if (block.id !== "redstone_wire") continue;
     const states = block.states ?? {};
     if (WIRE_SIDES.some(s => states[s] !== undefined)) continue;
-    const canUp = !conductor(grid.get(x, y + 1, z));
-    const side = {} as Record<Side, "up" | "side" | "none">;
-    for (const s of WIRE_SIDES) {
-      const [dx, dz] = STEP[s];
-      const rel = grid.get(x + dx, y, z + dz);
-      side[s] = "none";
-      if (canUp && rel && (isTrapdoorId(rel.id) || supportsRedstone("redstone_wire", rel))
-        && grid.get(x + dx, y + 1, z + dz)?.id === "redstone_wire") {
-        side[s] = fullCube(rel) ? "up" : "side";
-        continue;
-      }
-      if (wireConnects(rel, s) || (!conductor(rel) && grid.get(x + dx, y - 1, z + dz)?.id === "redstone_wire")) side[s] = "side";
-    }
-    const ns = side.north === "none" && side.south === "none";
-    const ew = side.east === "none" && side.west === "none";
-    if (ns) { if (side.west === "none") side.west = "side"; if (side.east === "none") side.east = "side"; }
-    if (ew) { if (side.north === "none") side.north = "side"; if (side.south === "none") side.south = "side"; }
+    const side = computeWireSides(grid, x, y, z);
     block.states = { ...states, ...side, power: states.power ?? "0" };
   }
 }

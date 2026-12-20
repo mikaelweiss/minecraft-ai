@@ -13,6 +13,7 @@ import { diffGrids, simBot, simItems, simPlace, simRcon, simScan, simStart, simS
 import { renderHorizontalSlice, renderKeySlices, renderVerticalSliceX, renderVerticalSliceZ } from "./slices";
 import { update, version } from "./update";
 import { startViewer } from "./viewer";
+import { analyzeWiring, formatWiringReport } from "./wiring";
 
 const SDK_PATH = resolve(join(import.meta.dir, "index.ts"));
 
@@ -312,6 +313,7 @@ async function build(input: Input): Promise<void> {
   const bounds = loaded.grid.bounds();
   const need = materialsOf(loaded.grid.entries().map(e => e.block));
   const owned = ownedNear(dirname(absIn));
+  const wiring = analyzeWiring(loaded.grid);
   writeFileSync(
     join(outDir, "manifest.json"),
     JSON.stringify(
@@ -324,6 +326,7 @@ async function build(input: Input): Promise<void> {
         paths,
         entities: loaded.grid.entities,
         lint: loaded.lint,
+        wiring,
         materials: Object.fromEntries([...need.entries()].sort((a, b) => b[1] - a[1])),
       },
       null,
@@ -347,6 +350,8 @@ async function build(input: Input): Promise<void> {
     for (const err of loaded.errors) console.log(`  - ${err}`);
   }
   console.log(`\n${formatLintReport(loaded.lint)}`);
+  const wiringText = formatWiringReport(wiring);
+  if (wiringText) console.log(`\n${wiringText}`);
   console.log(`\n${formatMaterials(need, owned)}`);
 
   if (paths.length > 0) {
