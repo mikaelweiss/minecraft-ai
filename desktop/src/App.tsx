@@ -11,13 +11,29 @@ import { ChatSidebar } from "@/components/ChatSidebar";
 import { ChatView } from "@/components/ChatView";
 import { SimulationPane } from "@/components/SimulationPane";
 import {
+  createChat,
+  getLabState,
   isTauriRuntime,
-  listChats,
+  listenLabEvent,
+  listModels,
   loadChat,
+  renameChat,
+  sendMessage,
+  setArchived,
+  setChatConfig,
+  sortChatsByActivity,
+  startWorld,
+  stopTurn,
+  stopWorld,
   type ChatDetail,
-  type ChatListResult,
   type ChatSummary,
-} from "@/lib/chats";
+  type LiveTurnSnapshot,
+  type Message,
+  type ModelInfo,
+  type RendersSnapshot,
+  type ToolId,
+  type WorldStatus,
+} from "@/lib/lab";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_SIDEBAR_WIDTH = 268;
@@ -25,16 +41,14 @@ const MIN_SIDEBAR_WIDTH = 216;
 const MAX_SIDEBAR_WIDTH = 400;
 
 export function App() {
-  const [listResult, setListResult] = useState<ChatListResult>({
-    rootDir: "~/Library/Application Support/ModrinthApp/profiles",
-    profiles: [],
-    chats: [],
-  });
-  const [selectedProfile, setSelectedProfile] = useState("all");
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [installedTools, setInstalledTools] = useState<ToolId[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ChatDetail | null>(null);
-  const [listLoading, setListLoading] = useState(true);
-  const [listError, setListError] = useState<string | null>(null);
+  const [modelsByTool, setModelsByTool] = useState<Partial<Record<ToolId, ModelInfo[]>>>({});
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [bootLoading, setBootLoading] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -42,36 +56,54 @@ export function App() {
   const [draggingSidebar, setDraggingSidebar] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(true);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selectedId;
 
-  const selectedChat = listResult.chats.find((c) => c.key === selectedKey) ?? null;
-
-  const refreshList = useCallback(async () => {
-    setListLoading(true);
-    setListError(null);
-    try {
-      const next = await listChats();
-      setListResult(next);
-      setSelectedKey((prev) => {
-        if (prev && next.chats.some((c) => c.key === prev)) return prev;
-        const firstActive = next.chats.find((c) => !c.archived) ?? next.chats[0];
-        return firstActive?.key ?? null;
-      });
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setListLoading(false);
-    }
+  const upsertChat = useCallback((summary: ChatSummary) => {
+    setChats((prev) => {
+      const idx = prev.findIndex((c) => c.id === summary.id);
+      const next =
+        idx >= 0 ? [...prev.slice(0, idx), summary, ...prev.slice(idx + 1)] : [summary, ...prev];
+      return sortChatsByActivity(next);
+    });
+    setDetail((prev) =>
+      prev && prev.summary.id === summary.id ? { ...prev, summary } : prev,
+    );
   }, []);
 
-  useEffect(() => {
-    void refreshList();
-  }, [refreshList]);
+  const ensureModelsLoaded = useCallback(
+    async (tool: ToolId) => {
+      if (modelsByTool[tool]) return;
+      setModelsLoading(true);
+      try {
+        const list = await listModels(tool);
+        setModelsByTool((prev) => ({ ...prev, [tool]: list }));
+      } catch {
+        // Ignore model list errors; user can still use CLI Default
+      } finally {
+        setModelsLoading(false);
+      }
+    },
+    [modelsByTool],
+  );
 
-  const loadSelected = useCallback(async (chat: ChatSummary, isCancelled?: () => boolean) => {
+  const handleNewChat = useCallback(async () => {
+    try {
+      const created = await createChat();
+      upsertChat(created.summary);
+      setSelectedId(created.summary.id);
+      setDetail(created);
+      setDetailError(null);
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : String(err));
+    }
+  }, [upsertChat]);
+
+  const loadSelected = useCallback(async (id: string, isCancelled?: () => boolean) => {
     setDetailLoading(true);
     setDetailError(null);
     try {
-      const loaded = await loadChat(chat.profile, chat.id);
+      const loaded = await loadChat(id);
       if (!isCancelled?.()) {
         setDetail(loaded);
       }
@@ -87,23 +119,156 @@ export function App() {
     }
   }, []);
 
+  // Boot: load existing conversations; if none exist, create a fresh empty one (without starting its world).
   useEffect(() => {
-    if (!selectedChat) {
+    let cancelled = false;
+    const boot = async () => {
+      setBootLoading(true);
+      setBootError(null);
+      try {
+        const state = await getLabState();
+        if (cancelled) return;
+        setInstalledTools(state.installedTools);
+        const sorted = sortChatsByActivity(state.chats);
+        if (sorted.length === 0 && isTauriRuntime()) {
+          const created = await createChat();
+          if (cancelled) return;
+          setChats([created.summary]);
+          setSelectedId(created.summary.id);
+          setDetail(created);
+        } else {
+          setChats(sorted);
+          const firstActive = sorted.find((c) => !c.archived) ?? sorted[0] ?? null;
+          setSelectedId(firstActive?.id ?? null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setBootError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setBootLoading(false);
+        }
+      }
+    };
+    void boot();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load detail when selectedId changes (unless already loaded by createChat).
+  useEffect(() => {
+    if (!selectedId) {
       setDetail(null);
       setDetailError(null);
       setDetailLoading(false);
       return;
     }
+    if (detail?.summary.id === selectedId) {
+      return;
+    }
     let cancelled = false;
-    void loadSelected(selectedChat, () => cancelled);
+    void loadSelected(selectedId, () => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [selectedChat?.key, loadSelected]);
+  }, [selectedId, loadSelected]);
 
+  // Fetch models whenever active tool changes.
+  useEffect(() => {
+    if (detail?.summary.tool) {
+      void ensureModelsLoaded(detail.summary.tool);
+    }
+  }, [detail?.summary.tool, ensureModelsLoaded]);
+
+  // Subscribe to backend live events.
+  useEffect(() => {
+    let active = true;
+    const unlisteners: Array<() => void> = [];
+
+    const setup = async () => {
+      const subs = await Promise.all([
+        listenLabEvent<ChatSummary>("lab:chat-updated", (summary) => {
+          if (active) upsertChat(summary);
+        }),
+        listenLabEvent<{ chatId: string; messages: Message[] }>(
+          "lab:messages-updated",
+          (payload) => {
+            if (!active) return;
+            setDetail((prev) =>
+              prev && prev.summary.id === payload.chatId
+                ? { ...prev, messages: payload.messages }
+                : prev,
+            );
+          },
+        ),
+        listenLabEvent<LiveTurnSnapshot>("lab:turn-state", (snap) => {
+          if (!active) return;
+          setChats((prev) =>
+            prev.map((c) => (c.id === snap.chatId ? { ...c, busy: snap.busy } : c)),
+          );
+          setDetail((prev) =>
+            prev && prev.summary.id === snap.chatId
+              ? {
+                  ...prev,
+                  summary: { ...prev.summary, busy: snap.busy },
+                  liveTurn: snap.busy || snap.items.length > 0 ? snap : null,
+                }
+              : prev,
+          );
+        }),
+        listenLabEvent<WorldStatus>("lab:world-status", (world) => {
+          if (!active) return;
+          setChats((prev) =>
+            prev.map((c) => (c.id === world.chatId ? { ...c, worldState: world.state } : c)),
+          );
+          setDetail((prev) =>
+            prev && prev.summary.id === world.chatId
+              ? {
+                  ...prev,
+                  summary: { ...prev.summary, worldState: world.state },
+                  world,
+                }
+              : prev,
+          );
+        }),
+        listenLabEvent<RendersSnapshot>("lab:renders-updated", (snap) => {
+          if (!active) return;
+          setDetail((prev) =>
+            prev && prev.summary.id === snap.chatId
+              ? {
+                  ...prev,
+                  renderFiles: snap.renderFiles,
+                  manifest: snap.manifest,
+                  trials: snap.trials,
+                  schematics: snap.schematics,
+                }
+              : prev,
+          );
+        }),
+      ]);
+      if (active) {
+        unlisteners.push(...subs);
+      } else {
+        subs.forEach((u) => u());
+      }
+    };
+
+    void setup();
+    return () => {
+      active = false;
+      unlisteners.forEach((u) => u());
+    };
+  }, [upsertChat]);
+
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        void handleNewChat();
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setSidebarOpen(true);
         window.setTimeout(() => searchInputRef.current?.focus(), 0);
@@ -118,25 +283,115 @@ export function App() {
         event.preventDefault();
         setPreviewOpen((v) => !v);
       } else if (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-        if (listResult.chats.length === 0) return;
+        if (chats.length === 0) return;
         event.preventDefault();
-        const visible =
-          selectedProfile === "all"
-            ? listResult.chats
-            : listResult.chats.filter((c) => c.profile === selectedProfile);
-        if (visible.length === 0) return;
-        const index = visible.findIndex((c) => c.key === selectedKey);
+        const index = chats.findIndex((c) => c.id === selectedId);
         const delta = event.key === "ArrowDown" ? 1 : -1;
-        const nextIndex =
-          index < 0
-            ? 0
-            : (index + delta + visible.length) % visible.length;
-        setSelectedKey(visible[nextIndex].key);
+        const nextIndex = index < 0 ? 0 : (index + delta + chats.length) % chats.length;
+        setSelectedId(chats[nextIndex].id);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [listResult.chats, selectedKey, selectedProfile]);
+  }, [chats, selectedId, handleNewChat]);
+
+  const handleRenameChat = useCallback(
+    async (id: string, title: string) => {
+      try {
+        const updated = await renameChat(id, title);
+        upsertChat(updated);
+      } catch (err) {
+        setBootError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [upsertChat],
+  );
+
+  const handleSetArchived = useCallback(
+    async (id: string, archived: boolean) => {
+      try {
+        const updated = await setArchived(id, archived);
+        upsertChat(updated);
+        if (archived && selectedIdRef.current === id) {
+          const nextActive = chats.find((c) => c.id !== id && !c.archived);
+          if (nextActive) {
+            setSelectedId(nextActive.id);
+          } else {
+            await handleNewChat();
+          }
+        } else if (!archived) {
+          setSelectedId(id);
+        }
+      } catch (err) {
+        setBootError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [chats, handleNewChat, upsertChat],
+  );
+
+  const handleChangeConfig = useCallback(
+    async (cfg: { tool?: ToolId; model?: string; effort?: string }) => {
+      if (!selectedId) return;
+      try {
+        const updated = await setChatConfig({ id: selectedId, ...cfg });
+        upsertChat(updated);
+        if (cfg.tool) {
+          void ensureModelsLoaded(cfg.tool);
+        }
+      } catch (err) {
+        setBootError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [selectedId, upsertChat, ensureModelsLoaded],
+  );
+
+  const handleSendMessage = useCallback(
+    async (text: string) => {
+      if (!selectedId) return;
+      await sendMessage(selectedId, text);
+    },
+    [selectedId],
+  );
+
+  const handleStopTurn = useCallback(() => {
+    if (!selectedId) return;
+    void stopTurn(selectedId).catch((err: unknown) => {
+      setBootError(err instanceof Error ? err.message : String(err));
+    });
+  }, [selectedId]);
+
+  const handleStartWorld = useCallback((chatId: string) => {
+    void startWorld(chatId).catch((err: unknown) => {
+      setDetail((prev) =>
+        prev && prev.summary.id === chatId
+          ? {
+              ...prev,
+              world: {
+                ...prev.world,
+                state: "stopped",
+                error: err instanceof Error ? err.message : String(err),
+              },
+            }
+          : prev,
+      );
+    });
+  }, []);
+
+  const handleStopWorld = useCallback((chatId: string) => {
+    void stopWorld(chatId).catch((err: unknown) => {
+      setDetail((prev) =>
+        prev && prev.summary.id === chatId
+          ? {
+              ...prev,
+              world: {
+                ...prev.world,
+                error: err instanceof Error ? err.message : String(err),
+              },
+            }
+          : prev,
+      );
+    });
+  }, []);
 
   const startSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -159,6 +414,8 @@ export function App() {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   };
+
+  const activeCount = chats.filter((c) => !c.archived).length;
 
   return (
     <div
@@ -188,13 +445,13 @@ export function App() {
             data-tauri-drag-region
             className="text-xs font-semibold tracking-tight text-sidebar-foreground"
           >
-            Minecraft AI
+            Minecraft AI Lab
           </span>
           <span
             data-tauri-drag-region
             className="text-xs text-muted-foreground tabular-nums"
           >
-            {listResult.chats.length > 0 ? `· ${listResult.chats.length} chats` : ""}
+            {activeCount > 0 ? `· ${activeCount} ${activeCount === 1 ? "chat" : "chats"}` : ""}
           </span>
         </div>
 
@@ -204,8 +461,8 @@ export function App() {
             variant="ghost"
             size="icon-sm"
             onClick={() => setPreviewOpen((v) => !v)}
-            aria-label={previewOpen ? "Hide simulation pane" : "Show simulation pane"}
-            title={previewOpen ? "Hide simulation pane (⇧⌘P)" : "Show simulation pane (⇧⌘P)"}
+            aria-label={previewOpen ? "Hide test world pane" : "Show test world pane"}
+            title={previewOpen ? "Hide test world pane (⇧⌘P)" : "Show test world pane (⇧⌘P)"}
             className="text-muted-foreground hover:text-sidebar-foreground"
           >
             <PanelRight className="size-4" />
@@ -213,12 +470,12 @@ export function App() {
         </div>
       </header>
 
-      {listError && (
+      {bootError && (
         <div className="px-3 pb-2">
           <Alert variant="destructive">
             <AlertCircle />
-            <AlertTitle>Couldn&apos;t scan Modrinth profiles</AlertTitle>
-            <AlertDescription>{listError}</AlertDescription>
+            <AlertTitle>Redstone Lab error</AlertTitle>
+            <AlertDescription>{bootError}</AlertDescription>
           </Alert>
         </div>
       )}
@@ -228,22 +485,20 @@ export function App() {
           aria-hidden={!sidebarOpen || undefined}
           className={cn(
             "relative h-full shrink-0 overflow-hidden bg-sidebar text-sidebar-foreground",
-            !draggingSidebar && "transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+            !draggingSidebar &&
+              "transition-[width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
             !sidebarOpen && "pointer-events-none opacity-0",
           )}
           style={{ width: sidebarOpen ? sidebarWidth : 0 }}
         >
           <div className="h-full" style={{ width: sidebarWidth }}>
             <ChatSidebar
-              profiles={listResult.profiles}
-              selectedProfile={selectedProfile}
-              onSelectProfile={setSelectedProfile}
-              chats={listResult.chats}
-              selectedKey={selectedKey}
-              onSelectChat={(chat) => setSelectedKey(chat.key)}
-              loading={listLoading}
-              onRefresh={() => void refreshList()}
-              rootDir={listResult.rootDir}
+              chats={chats}
+              selectedId={selectedId}
+              onSelectChat={(chat) => setSelectedId(chat.id)}
+              onNewChat={() => void handleNewChat()}
+              onRenameChat={(id, title) => void handleRenameChat(id, title)}
+              onSetArchived={(id, archived) => void handleSetArchived(id, archived)}
               searchInputRef={searchInputRef}
             />
           </div>
@@ -266,35 +521,63 @@ export function App() {
           <main className="window-card flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-background text-foreground">
             {previewOpen ? (
               <ResizablePanelGroup orientation="horizontal">
-                <ResizablePanel id="chat" defaultSize="65%" minSize="40%">
+                <ResizablePanel id="chat" defaultSize="64%" minSize="40%">
                   <ChatView
                     detail={detail}
-                    loading={listLoading || detailLoading}
+                    loading={bootLoading || detailLoading}
                     error={detailError}
+                    installedTools={installedTools}
+                    modelsByTool={modelsByTool}
+                    modelsLoading={modelsLoading}
                     previewOpen={previewOpen}
                     onTogglePreview={() => setPreviewOpen((v) => !v)}
-                    onRetry={() => {
-                      if (selectedChat) void loadSelected(selectedChat);
-                      else void refreshList();
+                    onNewChat={() => void handleNewChat()}
+                    onSendMessage={handleSendMessage}
+                    onStopTurn={handleStopTurn}
+                    onRenameChat={(title) => {
+                      if (selectedId) void handleRenameChat(selectedId, title);
+                    }}
+                    onSetArchived={(archived) => {
+                      if (selectedId) void handleSetArchived(selectedId, archived);
+                    }}
+                    onChangeConfig={(cfg) => void handleChangeConfig(cfg)}
+                    onRetryLoad={() => {
+                      if (selectedId) void loadSelected(selectedId);
                     }}
                   />
                 </ResizablePanel>
                 <ResizableHandle />
-                <ResizablePanel id="simulation" defaultSize="35%" minSize="22%" maxSize="55%">
-                  <SimulationPane detail={detail} />
+                <ResizablePanel id="simulation" defaultSize="36%" minSize="22%" maxSize="55%">
+                  <SimulationPane
+                    detail={detail}
+                    onStartWorld={handleStartWorld}
+                    onStopWorld={handleStopWorld}
+                  />
                 </ResizablePanel>
               </ResizablePanelGroup>
             ) : (
               <div className="h-full min-h-0 min-w-0 flex-1">
                 <ChatView
                   detail={detail}
-                  loading={listLoading || detailLoading}
+                  loading={bootLoading || detailLoading}
                   error={detailError}
+                  installedTools={installedTools}
+                  modelsByTool={modelsByTool}
+                  modelsLoading={modelsLoading}
                   previewOpen={previewOpen}
                   onTogglePreview={() => setPreviewOpen((v) => !v)}
-                  onRetry={() => {
-                    if (selectedChat) void loadSelected(selectedChat);
-                    else void refreshList();
+                  onNewChat={() => void handleNewChat()}
+                  onSendMessage={handleSendMessage}
+                  onStopTurn={handleStopTurn}
+                  onRenameChat={(title) => {
+                    if (selectedId) void handleRenameChat(selectedId, title);
+                  }}
+                  onSetArchived={(archived) => {
+                    if (selectedId) void handleSetArchived(selectedId, archived);
+                  }}
+                  onChangeConfig={(cfg) => void handleChangeConfig(cfg)}
+                  onRetryLoad={() => {
+                    if (selectedId) void loadSelected(selectedId);
                   }}
                 />
               </div>

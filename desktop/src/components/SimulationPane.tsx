@@ -1,51 +1,77 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
   Box,
-  Compass,
   FileCode2,
   Image as ImageIcon,
   Layers,
-  MapPin,
+  Loader2,
   Play,
-  RotateCcw,
-  StepForward,
+  Server,
+  Square,
 } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  formatDimension,
-  readPreviewImage,
-  type ChatDetail,
-} from "@/lib/chats";
+import { readRenderImage, type ChatDetail } from "@/lib/lab";
 import { cn } from "@/lib/utils";
-
-type PaneTab = "simulation" | "renders";
 
 interface SimulationPaneProps {
   detail: ChatDetail | null;
+  onStartWorld: (chatId: string) => void;
+  onStopWorld: (chatId: string) => void;
 }
 
-export function SimulationPane({ detail }: SimulationPaneProps) {
-  const [tab, setTab] = useState<PaneTab>("simulation");
-  const [selectedRender, setSelectedRender] = useState<string | null>(null);
+export function SimulationPane({
+  detail,
+  onStartWorld,
+  onStopWorld,
+}: SimulationPaneProps) {
+  const [selectedName, setSelectedName] = useState<string | null>(null);
   const [renderSrc, setRenderSrc] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
 
   const renderFiles = detail?.renderFiles ?? [];
-  const hasRenders = renderFiles.length > 0;
+  const newestKey = renderFiles.length > 0 ? `${renderFiles[0].name}:${renderFiles[0].modifiedMs}` : "";
 
+  // Reset selection when switching chats or when a newer render arrives.
   useEffect(() => {
-    setTab("simulation");
-    setSelectedRender(detail?.renderFiles[0] ?? null);
-    setRenderSrc(null);
-    setRenderError(null);
-  }, [detail?.summary.key]);
+    if (!detail || renderFiles.length === 0) {
+      setSelectedName(null);
+      setRenderSrc(null);
+      setRenderError(null);
+      return;
+    }
+    setSelectedName((prev) => {
+      if (prev && renderFiles.some((f) => f.name === prev)) {
+        return prev;
+      }
+      return renderFiles[0].name;
+    });
+  }, [detail?.summary.id, newestKey]);
 
+  // Auto-switch to the newest file when a build updates renders.
   useEffect(() => {
-    if (tab !== "renders" || !detail || !selectedRender) return;
+    if (renderFiles.length > 0) {
+      setSelectedName(renderFiles[0].name);
+    }
+  }, [newestKey]);
+
+  const selectedFile = useMemo(
+    () => renderFiles.find((f) => f.name === selectedName) ?? renderFiles[0] ?? null,
+    [renderFiles, selectedName],
+  );
+
+  // Re-fetch image whenever selected file or its modifiedMs/size changes.
+  useEffect(() => {
+    if (!detail || !selectedFile) {
+      setRenderSrc(null);
+      return;
+    }
     let active = true;
     setRenderError(null);
-    void readPreviewImage(detail.summary.profile, detail.summary.id, selectedRender)
+    void readRenderImage(detail.summary.id, selectedFile.name)
       .then((url) => {
         if (active) setRenderSrc(url);
       })
@@ -55,158 +81,211 @@ export function SimulationPane({ detail }: SimulationPaneProps) {
     return () => {
       active = false;
     };
-  }, [tab, detail?.summary.profile, detail?.summary.id, selectedRender]);
+  }, [detail?.summary.id, selectedFile?.name, selectedFile?.modifiedMs, selectedFile?.size]);
+
+  useEffect(() => {
+    if (detail?.world.state !== "running") {
+      setStopping(false);
+    }
+  }, [detail?.world.state, detail?.summary.id]);
+
+  if (!detail) {
+    return (
+      <aside
+        aria-label="Test world and renders"
+        className="flex h-full min-h-0 flex-col bg-background"
+      >
+        <header className="flex h-10 shrink-0 items-center gap-1.5 border-b px-3.5">
+          <Box aria-hidden className="size-3.5 text-muted-foreground" />
+          <span className="text-sm font-medium">Test World</span>
+        </header>
+        <div className="grid flex-1 place-items-center p-6 text-center text-xs text-muted-foreground">
+          Select or create a chat to inspect its test world and renders.
+        </div>
+      </aside>
+    );
+  }
+
+  const { world, manifest, trials, schematics } = detail;
+  const isRunning = world.state === "running";
+  const isStarting = world.state === "starting";
 
   return (
     <aside
-      aria-label="Simulation preview"
+      aria-label="Test world and renders"
       className="flex h-full min-h-0 flex-col bg-background"
     >
       <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3.5">
         <div className="flex items-center gap-1.5">
-          <Box aria-hidden className="size-3.5 text-muted-foreground" />
-          <span className="text-sm font-medium">Simulation</span>
+          <Server aria-hidden className="size-3.5 text-muted-foreground" />
+          <span className="text-sm font-medium">Test World</span>
         </div>
-
-        {hasRenders && (
-          <div
-            role="tablist"
-            aria-label="Preview view"
-            className="flex items-center gap-0.5 rounded-lg bg-foreground/[0.05] p-[2px]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "simulation"}
-              onClick={() => setTab("simulation")}
-              className={cn(
-                "h-6 rounded-md px-2 text-xs transition-colors",
-                tab === "simulation"
-                  ? "bg-background font-medium text-foreground shadow-xs dark:bg-input/40"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              Viewport
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "renders"}
-              onClick={() => setTab("renders")}
-              className={cn(
-                "flex h-6 items-center gap-1 rounded-md px-2 text-xs transition-colors",
-                tab === "renders"
-                  ? "bg-background font-medium text-foreground shadow-xs dark:bg-input/40"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <ImageIcon aria-hidden className="size-3" />
-              Renders
-            </button>
-          </div>
-        )}
+        <WorldBadge state={world.state} />
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-        {tab === "renders" && hasRenders ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap gap-1">
-              {renderFiles.map((file) => (
-                <Button
-                  key={file}
-                  type="button"
-                  size="xs"
-                  variant={selectedRender === file ? "secondary" : "outline"}
-                  onClick={() => setSelectedRender(file)}
-                >
-                  {file.replace(/\.png$/, "")}
-                </Button>
-              ))}
-            </div>
-            <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg border bg-card">
-              {renderError ? (
-                <p className="px-4 text-center text-xs text-destructive">{renderError}</p>
-              ) : renderSrc ? (
-                <img
-                  src={renderSrc}
-                  alt={selectedRender ?? "Schematic render"}
-                  className="h-full w-full object-contain"
+        <section aria-label="Test world controls" className="grid gap-2.5">
+          <div className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-medium">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-2 shrink-0 rounded-full",
+                    isRunning
+                      ? "bg-status-done"
+                      : isStarting
+                        ? "animate-pulse bg-status-working"
+                        : "bg-muted-foreground/45",
+                  )}
                 />
-              ) : (
-                <p className="text-xs text-muted-foreground">Loading render…</p>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <div className="relative flex aspect-[4/3] w-full flex-col items-center justify-center overflow-hidden rounded-lg border border-dashed bg-card/60 p-4 text-center">
-              <IsometricGridSvg />
-              <div className="relative z-10 grid justify-items-center gap-1.5">
-                <Badge variant="outline" className="bg-background/85 text-[11px] backdrop-blur-xs">
-                  Simulation view placeholder
-                </Badge>
-                <p className="max-w-[230px] text-xs leading-relaxed text-muted-foreground">
-                  {detail?.manifest?.label
-                    ? `Ready for ${detail.manifest.label} tick playback and 3D block inspection.`
-                    : "GameTestServer tick playback and 3D schematic preview will render here."}
-                </p>
+                <span>
+                  {isRunning ? "Running" : isStarting ? "Starting…" : "Stopped"}
+                </span>
+                {world.pid && (
+                  <span className="font-mono text-[11px] font-normal text-muted-foreground tabular-nums">
+                    pid {world.pid}
+                  </span>
+                )}
               </div>
+              <p className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                localhost:{world.port} · RCON {world.rconPort}
+              </p>
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-2">
-              <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isRunning ? (
                 <Button
                   type="button"
                   variant="outline"
-                  size="icon-xs"
-                  disabled
-                  aria-label="Play simulation"
-                  title="Simulation playback coming soon"
+                  size="xs"
+                  disabled={stopping}
+                  onClick={() => {
+                    setStopping(true);
+                    onStopWorld(detail.summary.id);
+                  }}
                 >
-                  <Play />
+                  {stopping ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <Square className="size-3 fill-current" />
+                  )}
+                  Stop
                 </Button>
+              ) : (
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled
-                  aria-label="Step one tick"
-                  title="Step tick coming soon"
+                  variant="outline"
+                  size="xs"
+                  disabled={isStarting}
+                  onClick={() => onStartWorld(detail.summary.id)}
                 >
-                  <StepForward />
+                  {isStarting ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <Play className="size-3 fill-current" />
+                  )}
+                  {isStarting ? "Starting" : "Start"}
                 </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled
-                  aria-label="Reset simulation"
-                  title="Reset coming soon"
-                >
-                  <RotateCcw />
-                </Button>
-              </div>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                tick 0 · 20 tps
-              </span>
+              )}
             </div>
           </div>
-        )}
 
-        {detail?.manifest && (
+          {world.tickInfo && (
+            <div className="rounded-lg border bg-card px-3 py-2 text-xs">
+              <div className="text-[11px] text-muted-foreground">Tick status</div>
+              <div className="mt-0.5 font-mono text-[11.5px] leading-relaxed text-foreground/90">
+                {world.tickInfo}
+              </div>
+              {world.players && (
+                <div className="mt-1 text-[11px] text-muted-foreground">{world.players}</div>
+              )}
+            </div>
+          )}
+
+          {world.error && (
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertDescription className="text-xs whitespace-pre-wrap">
+                {world.error}
+              </AlertDescription>
+            </Alert>
+          )}
+        </section>
+
+        <section aria-label="Latest renders" className="grid gap-2">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <ImageIcon aria-hidden className="size-3.5" />
+              Renders
+              {renderFiles.length > 0 && (
+                <span className="tabular-nums opacity-75">({renderFiles.length})</span>
+              )}
+            </h2>
+            {selectedFile && (
+              <span className="font-mono text-[10.5px] text-muted-foreground">
+                {selectedFile.name}
+              </span>
+            )}
+          </div>
+
+          {renderFiles.length === 0 ? (
+            <div className="flex aspect-[4/3] w-full flex-col items-center justify-center rounded-lg border border-dashed bg-card/50 p-4 text-center">
+              <ImageIcon aria-hidden className="mb-2 size-6 text-muted-foreground/45" />
+              <p className="text-xs font-medium text-foreground/80">No renders yet</p>
+              <p className="mt-1 max-w-[220px] text-[11.5px] leading-relaxed text-muted-foreground">
+                Renders in <code className="font-mono">workspace/out/*.png</code> appear here
+                automatically as builds run.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg border bg-card">
+                {renderError ? (
+                  <p className="px-4 text-center text-xs text-destructive">{renderError}</p>
+                ) : renderSrc ? (
+                  <img
+                    src={renderSrc}
+                    alt={selectedFile?.name ?? "Build render"}
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <p className="text-xs text-muted-foreground">Loading render…</p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {renderFiles.map((file) => (
+                  <Button
+                    key={file.name}
+                    type="button"
+                    size="xs"
+                    variant={selectedFile?.name === file.name ? "secondary" : "outline"}
+                    onClick={() => setSelectedName(file.name)}
+                    className="font-mono text-[11px]"
+                  >
+                    {file.name.replace(/\.png$/, "")}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {manifest && (
           <section aria-label="Build output" className="grid gap-2">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <Layers aria-hidden className="size-3.5" />
-                Build output
+                Latest build
               </h2>
-              {detail.manifest.lintOk !== null && (
+              {manifest.lintOk !== null && (
                 <span
                   className={cn(
                     "inline-flex items-center gap-1.5 text-xs font-medium",
-                    detail.manifest.lintErrors > 0
+                    manifest.lintErrors > 0
                       ? "text-status-failed"
-                      : detail.manifest.lintWarnings > 0
+                      : manifest.lintWarnings > 0
                         ? "text-status-attention"
                         : "text-status-done",
                   )}
@@ -215,47 +294,41 @@ export function SimulationPane({ detail }: SimulationPaneProps) {
                     aria-hidden
                     className={cn(
                       "size-1.5 rounded-full",
-                      detail.manifest.lintErrors > 0
+                      manifest.lintErrors > 0
                         ? "bg-status-failed"
-                        : detail.manifest.lintWarnings > 0
+                        : manifest.lintWarnings > 0
                           ? "bg-status-attention"
                           : "bg-status-done",
                     )}
                   />
-                  {detail.manifest.lintErrors > 0
-                    ? `${detail.manifest.lintErrors} lint error${detail.manifest.lintErrors === 1 ? "" : "s"}`
-                    : detail.manifest.lintWarnings > 0
-                      ? `${detail.manifest.lintWarnings} warning${detail.manifest.lintWarnings === 1 ? "" : "s"}`
+                  {manifest.lintErrors > 0
+                    ? `${manifest.lintErrors} lint error${manifest.lintErrors === 1 ? "" : "s"}`
+                    : manifest.lintWarnings > 0
+                      ? `${manifest.lintWarnings} warning${manifest.lintWarnings === 1 ? "" : "s"}`
                       : "Lint passed"}
                 </span>
               )}
             </div>
             <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border text-xs">
-              <StatCell label="Schematic" value={detail.manifest.label ?? "build.litematic"} />
+              <StatCell label="Schematic" value={manifest.label ?? "build.litematic"} />
               <StatCell
                 label="Dimensions"
                 value={
-                  detail.manifest.bounds
-                    ? `${detail.manifest.bounds.width}×${detail.manifest.bounds.height}×${detail.manifest.bounds.depth}`
+                  manifest.bounds
+                    ? `${manifest.bounds.width}×${manifest.bounds.height}×${manifest.bounds.depth}`
                     : "—"
                 }
                 mono
               />
               <StatCell
                 label="Blocks"
-                value={
-                  detail.manifest.blockCount !== null
-                    ? detail.manifest.blockCount.toLocaleString()
-                    : "—"
-                }
+                value={manifest.blockCount !== null ? manifest.blockCount.toLocaleString() : "—"}
                 mono
               />
               <StatCell
                 label="Entities"
                 value={
-                  detail.manifest.entityCount !== null
-                    ? detail.manifest.entityCount.toLocaleString()
-                    : "0"
+                  manifest.entityCount !== null ? manifest.entityCount.toLocaleString() : "0"
                 }
                 mono
               />
@@ -263,20 +336,20 @@ export function SimulationPane({ detail }: SimulationPaneProps) {
           </section>
         )}
 
-        {detail && (detail.trials.length > 0 || detail.schematics.length > 0) && (
+        {(trials.length > 0 || schematics.length > 0) && (
           <section aria-label="Workspace files" className="grid gap-2">
             <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <FileCode2 aria-hidden className="size-3.5" />
               Workspace artifacts
             </h2>
             <div className="grid gap-2 rounded-lg border bg-card p-2.5 text-xs">
-              {detail.schematics.length > 0 && (
+              {schematics.length > 0 && (
                 <div className="grid gap-1">
                   <span className="text-[11px] text-muted-foreground">
-                    Schematics &amp; areas ({detail.schematics.length})
+                    Schematics ({schematics.length})
                   </span>
                   <div className="flex flex-wrap gap-1">
-                    {detail.schematics.map((file) => (
+                    {schematics.map((file) => (
                       <span
                         key={file}
                         className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85"
@@ -287,13 +360,13 @@ export function SimulationPane({ detail }: SimulationPaneProps) {
                   </div>
                 </div>
               )}
-              {detail.trials.length > 0 && (
+              {trials.length > 0 && (
                 <div className="grid gap-1">
                   <span className="text-[11px] text-muted-foreground">
-                    Java simulation trials ({detail.trials.length})
+                    Java trials ({trials.length})
                   </span>
                   <div className="flex flex-wrap gap-1">
-                    {detail.trials.map((trial) => (
+                    {trials.map((trial) => (
                       <span
                         key={trial}
                         className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85"
@@ -307,64 +380,44 @@ export function SimulationPane({ detail }: SimulationPaneProps) {
             </div>
           </section>
         )}
-
-        {detail?.context && (
-          <section aria-label="World context" className="grid gap-2">
-            <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Compass aria-hidden className="size-3.5" />
-              Last world context
-            </h2>
-            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border text-xs">
-              <StatCell label="Dimension" value={formatDimension(detail.context.dimension)} />
-              <StatCell
-                label="Mode"
-                value={
-                  detail.context.mode
-                    ? detail.context.mode.charAt(0).toUpperCase() + detail.context.mode.slice(1)
-                    : "—"
-                }
-              />
-              <StatCell
-                label="Player"
-                value={detail.context.player ? detail.context.player.join(", ") : "—"}
-                mono
-              />
-              <StatCell
-                label="Guide marks"
-                value={String(detail.context.markCount)}
-                mono
-              />
-            </dl>
-
-            {detail.context.schematics.length > 0 && (
-              <div className="grid gap-1.5 pt-1">
-                <p className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                  <MapPin aria-hidden className="size-3" />
-                  Litematica placements ({detail.context.schematics.length})
-                </p>
-                <ul className="divide-y rounded-lg border bg-card text-xs">
-                  {detail.context.schematics.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5"
-                    >
-                      <span className="min-w-0 truncate font-medium">{item.name}</span>
-                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                        {item.origin ? item.origin.join(", ") : "—"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
-        )}
       </div>
     </aside>
   );
 }
 
-function StatCell({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+function WorldBadge({ state }: { state: string }) {
+  if (state === "running") {
+    return (
+      <Badge variant="secondary" className="gap-1.5 text-[11px] text-status-done">
+        <span className="size-1.5 rounded-full bg-status-done" />
+        Running
+      </Badge>
+    );
+  }
+  if (state === "starting") {
+    return (
+      <Badge variant="secondary" className="gap-1.5 text-[11px] text-status-working">
+        <Loader2 className="size-3 animate-spin" />
+        Starting
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="outline" className="text-[11px] text-muted-foreground">
+      Stopped
+    </Badge>
+  );
+}
+
+function StatCell({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+}) {
   return (
     <div className="bg-card px-2.5 py-2">
       <dt className="text-[11px] text-muted-foreground">{label}</dt>
@@ -372,39 +425,5 @@ function StatCell({ label, value, mono = false }: { label: string; value: string
         {value}
       </dd>
     </div>
-  );
-}
-
-function IsometricGridSvg() {
-  return (
-    <svg
-      aria-hidden
-      viewBox="0 0 320 240"
-      className="pointer-events-none absolute inset-0 h-full w-full text-foreground/[0.08]"
-    >
-      <g stroke="currentColor" strokeWidth="1" fill="none">
-        {Array.from({ length: 9 }, (_, i) => {
-          const offset = (i - 4) * 24;
-          return (
-            <g key={i}>
-              <line x1={160 + offset - 120} y1={130 + offset * 0.5 - 60} x2={160 + offset + 120} y2={130 + offset * 0.5 + 60} />
-              <line x1={160 + offset + 120} y1={130 - offset * 0.5 - 60} x2={160 + offset - 120} y2={130 - offset * 0.5 + 60} />
-            </g>
-          );
-        })}
-        <polygon
-          points="160,64 204,86 160,108 116,86"
-          className="fill-status-done/12 stroke-status-done/40"
-        />
-        <polygon
-          points="116,86 160,108 160,154 116,132"
-          className="fill-foreground/[0.04] stroke-foreground/20"
-        />
-        <polygon
-          points="204,86 160,108 160,154 204,132"
-          className="fill-foreground/[0.07] stroke-foreground/20"
-        />
-      </g>
-    </svg>
   );
 }
