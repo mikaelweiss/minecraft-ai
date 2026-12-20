@@ -25,9 +25,18 @@ final class Agent {
         Tools in this workspace (./mcai):
         - ./mcai build <file> [--out out]: compiles a build (.ts, .litematic, .schem, .nbt, .mcfunction), renders annotated.png, lints it, and writes out/build.litematic, out/build.nbt, out/build.mcfunction, and out/manifest.json.
         - ./mcai inspect <file> [--y N | --slice-x N | --slice-z N | --cutaway-y N | --focus path | --out out]: prints a slice or renders a focused view of any supported build or schematic file.
-        - ./mcai api: prints the TypeScript build SDK reference and import path.
+        - ./mcai api: prints the TypeScript build SDK reference and import path; b.include(file) starts a build from an existing .nbt (e.g. a capture's area.nbt), .litematic, or .schem, and later calls edit it.
         - ./mcai source [ClassName]: prints the decompiled Minecraft server source directory or matching Java file paths.
         - ./mcai experiment <Trial.java> [--build file] [--world snapshot]: runs a Java trial in an unthrottled TestWorld (no players or Fabric mods). --build provides input.nbt (e.g. area.nbt); --world runs a disposable copy of a snapshot at its original coordinates (its mcai.json records the captured area). ./mcai experiment --help prints the Java API.
+        - ./mcai check spawn <file> [--time night|day|TICKS] [--dimension overworld|nether|end] [--world snapshot] [--json]: places a build or schematic in a TestWorld and reports positions where hostile mobs can spawn, using the game's spawn rules and light engine.
+        - ./mcai check fluids <file> [--max-ticks 2000] [--pad 16] [--world snapshot] [--json]: places a build, runs ticks until water and lava settle, and reports fluid that flowed outside the build or reached containers or redstone.
+        - ./mcai check layers <file> [--y N] [--ground] [--all] [--json]: reports, layer by layer from the bottom, groups of blocks a survival player cannot walk between using already-placed blocks, and the fewest temporary bridge blocks that connect them.
+        - ./mcai sim start | stop | status: runs a persistent headless Minecraft server (superflat, peaceful, RCON; Fabric+Carpet when cached) shared by all chats.
+        - ./mcai sim place <file> --at X,Y,Z [--clear-pad 2]: clears the padded volume and places a build or schematic (with block entities and entities) at X,Y,Z.
+        - ./mcai sim tick step N | sprint N | rate R | freeze | unfreeze | query: controls the server tick (sprint runs N ticks as fast as the machine allows).
+        - ./mcai sim items --at X,Y,Z --size SX,SY,SZ [--pad 4]: reports item counts in containers, in entities, and loose inside or outside the volume.
+        - ./mcai sim scan --at X,Y,Z --size SX,SY,SZ [--slices] [--render out.png] [--diff file]: reads the live blocks and entities back, optionally as slices, a rendered sheet, or a diff against a file.
+        - ./mcai sim rcon "COMMAND" ... | bot spawn|kill [--at X,Y,Z] [--gamemode survival]: runs server commands (e.g. /give, /summon, /setblock, /data) or spawns a Carpet fake player.
         - ./mcai game help: prints the full live-game tool reference and JSON return shapes (also importable in TS from ./world).
         - ./mcai game status: returns live player position, facing, target block, dimension, time, mode, difficulty, build flags (mayBuild, canBuild), singleplayer/multiplayer, view/simulation distance, server info (brand, version, protocol, ip, name, motd, lan/realm), guide, schematics, and snapshot path.
         - ./mcai game block X Y Z: returns {pos, id, states} for a loaded block.
