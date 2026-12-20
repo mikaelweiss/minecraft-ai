@@ -3,3 +3,6 @@ out/
 .DS_Store
 *.log
 __pycache__/
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
