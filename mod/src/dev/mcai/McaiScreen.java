@@ -88,11 +88,11 @@ abstract class McaiScreen extends Screen {
 
     @Override public final boolean keyPressed(KeyEvent event) {
         if (popover != null) {
+            if (popover.keyPressed(this, event)) return true;
             if (event.isEscape()) {
                 closePopover();
                 return true;
             }
-            popover.keyPressed(this, event);
             return true;
         }
         return onKeyPressed(event);
@@ -175,6 +175,14 @@ abstract class McaiScreen extends Screen {
     static boolean shown(AbstractWidget widget) {
         return widget.isVisible();
     }
+
+    static KeyEvent keyEvent(int key, int keycode, int modifiers) {
+        return new KeyEvent(key, keycode, modifiers, false);
+    }
+
+    static boolean isRepeat(KeyEvent event) {
+        return event.repeat();
+    }
     //?} else {
     /*@Override public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float delta) {
         if (background) super.extractBackground(g, mx, my, delta);
@@ -199,6 +207,14 @@ abstract class McaiScreen extends Screen {
 
     static boolean shown(AbstractWidget widget) {
         return widget.visible;
+    }
+
+    static KeyEvent keyEvent(int key, int keycode, int modifiers) {
+        return new KeyEvent(key, keycode, modifiers);
+    }
+
+    static boolean isRepeat(KeyEvent event) {
+        return false;
     }
     *///?}
 }

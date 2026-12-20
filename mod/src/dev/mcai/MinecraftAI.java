@@ -30,6 +30,7 @@ public final class MinecraftAI implements ClientModInitializer {
     private static KeyMapping chat;
 
     static String chatKey() { return "[" + chat.getTranslatedKeyMessage().getString() + "]"; }
+    static KeyMapping openChatKey() { return chat; }
 
     @Override public void onInitializeClient() {
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mcai.chat", InputConstants.KEY_Y, KeyMapping.Category.MISC));
@@ -79,7 +80,7 @@ public final class MinecraftAI implements ClientModInitializer {
             ticks++;
             for (var session : book.sessions.values()) session.tick(ticks);
             while (open.consumeClick()) {
-                if (mc.gui.screen() == null) mc.gui.setScreen(new ChatPanel(book.active));
+                if (mc.gui.screen() == null) mc.gui.setScreen(new ChatPanel(book.active, true));
             }
         });
     }

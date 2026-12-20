@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -33,9 +34,11 @@ final class Popover {
         }
     }
 
-    sealed interface Entry permits Item, Toggle {}
+    sealed interface Entry permits Item, Toggle, Section, Keybind {}
     record Item(String label, boolean checked, boolean enabled, Runnable action) implements Entry {}
     record Toggle(String label, String description, BooleanSupplier state, Runnable action) implements Entry {}
+    record Section(String label) implements Entry {}
+    record Keybind(String label, Supplier<String> keyLabel, BooleanSupplier modified, Predicate<KeyEvent> rebind, Runnable reset) implements Entry {}
     interface Save { void accept(String value) throws Exception; }
 
     static Item item(String label, Runnable action) {
@@ -54,10 +57,21 @@ final class Popover {
         return new Toggle(label, description, state, action);
     }
 
+    static Section section(String label) {
+        return new Section(label);
+    }
+
+    static Keybind keybind(String label, Supplier<String> keyLabel, BooleanSupplier modified, Predicate<KeyEvent> rebind, Runnable reset) {
+        return new Keybind(label, keyLabel, modified, rebind, reset);
+    }
+
     private static final int PAD = 4;
     private static final int HEADER_H = 22;
     private static final int ITEM_H = 19;
+    private static final int SECTION_H = 20;
+    private static final int KEYBIND_H = 22;
     private static final int MARGIN = 4;
+    private static final String LISTENING_LABEL = "Press a key...";
 
     private final Rect anchor;
     private final String title;
@@ -78,10 +92,11 @@ final class Popover {
     private int[] rowHeights = new int[0];
     private final List<List<FormattedCharSequence>> toggleLines = new ArrayList<>();
     private boolean hasChecks;
+    private int keyBtnW, resetBtnW;
 
     private Rect fieldBox, cancelBox, saveBox;
     private double scroll, dragOffset = -1;
-    private int keyFocus = -1;
+    private int keyFocus = -1, listeningIdx = -1;
     private int lastHoverMx = Integer.MIN_VALUE, lastHoverMy = Integer.MIN_VALUE;
 
     private Popover(Rect anchor, String title, List<? extends Entry> entries, EditBox field, Save save) {
@@ -177,11 +192,22 @@ final class Popover {
     private void layoutList(Font font, int screenW, int screenH, int maxAllowedW) {
         hasChecks = false;
         boolean hasToggle = false;
+        boolean hasKeybind = false;
+        int maxKeyW = Ui.boldWidth(font, LISTENING_LABEL);
+        int maxKbLabelW = 0;
         for (var e : entries) {
             if (e instanceof Item it && it.checked()) hasChecks = true;
             if (e instanceof Toggle) hasToggle = true;
+            if (e instanceof Keybind kb) {
+                hasKeybind = true;
+                maxKbLabelW = Math.max(maxKbLabelW, Ui.width(font, kb.label()));
+                maxKeyW = Math.max(maxKeyW, Ui.width(font, kb.keyLabel().get()));
+            }
         }
-        int naturalW = Math.max(Math.max(anchor.w(), minW), hasToggle ? 236 : 108);
+        resetBtnW = Math.max(34, Ui.width(font, "Reset") + 10);
+        keyBtnW = Math.clamp(maxKeyW + 14, 76, 118);
+
+        int naturalW = Math.max(Math.max(anchor.w(), minW), hasKeybind ? 280 : hasToggle ? 236 : 108);
         if (hasTitle()) naturalW = Math.max(naturalW, Ui.boldWidth(font, title) + 18);
         int checkSpace = hasChecks ? 14 : 0;
         for (var e : entries) {
@@ -189,9 +215,14 @@ final class Popover {
                 naturalW = Math.max(naturalW, Ui.width(font, it.label()) + 16 + checkSpace + PAD * 2);
             } else if (e instanceof Toggle t) {
                 naturalW = Math.max(naturalW, Ui.boldWidth(font, t.label()) + 54 + PAD * 2);
+            } else if (e instanceof Section s) {
+                naturalW = Math.max(naturalW, Ui.boldWidth(font, s.label()) + 16 + PAD * 2);
             }
         }
-        int capW = hasToggle ? 260 : 280;
+        if (hasKeybind) {
+            naturalW = Math.max(naturalW, maxKbLabelW + 16 + keyBtnW + 4 + resetBtnW + 8 + PAD * 2);
+        }
+        int capW = hasKeybind ? 320 : hasToggle ? 260 : 280;
         w = Math.min(Math.min(capW, maxAllowedW), naturalW);
 
         measureRows(font, false);
@@ -233,11 +264,31 @@ final class Popover {
                     : font.split(Ui.text(t.description()), Math.max(40, rowW - 12));
                 toggleLines.add(lines);
                 rowHeights[i] = 22 + (lines.isEmpty() ? 0 : lines.size() * 11 + 4);
+            } else if (e instanceof Section) {
+                rowHeights[i] = SECTION_H;
+                toggleLines.add(List.of());
+            } else if (e instanceof Keybind) {
+                rowHeights[i] = KEYBIND_H;
+                toggleLines.add(List.of());
             }
             curY += rowHeights[i];
             if (i + 1 < entries.size()) curY += 1;
         }
         contentH = curY;
+    }
+
+    private Rect resetRect(int rowX, int rowW, int ry, int rh) {
+        int bh = Math.min(18, rh - 4);
+        int by = ry + (rh - bh) / 2;
+        return new Rect(rowX + rowW - resetBtnW - 2, by, resetBtnW, bh);
+    }
+
+    private Rect keyRect(int rowX, int rowW, int ry, int rh) {
+        int bh = Math.min(18, rh - 4);
+        int by = ry + (rh - bh) / 2;
+        int rx = rowX + rowW - resetBtnW - 2;
+        int kw = Math.max(52, Math.min(keyBtnW, rowW - resetBtnW - 56));
+        return new Rect(rx - 4 - kw, by, kw, bh);
     }
 
     private void place(int screenW, int screenH, int naturalH) {
@@ -291,6 +342,7 @@ final class Popover {
     private boolean isInteractive(int index) {
         if (index < 0 || index >= entries.size()) return false;
         var e = entries.get(index);
+        if (e instanceof Section) return false;
         return !(e instanceof Item it) || it.enabled();
     }
 
@@ -322,6 +374,7 @@ final class Popover {
 
     void mouseClicked(McaiScreen owner, MouseButtonEvent event, boolean doubleClick) {
         if (!contains(event.x(), event.y())) {
+            listeningIdx = -1;
             owner.closePopover(this);
             return;
         }
@@ -344,12 +397,35 @@ final class Popover {
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return;
         if (maxScroll > 0 && event.x() >= x + w - 10 && event.x() < x + w - 1
                 && event.y() >= listTop && event.y() < listBottom) {
+            listeningIdx = -1;
             dragOffset = event.y() - thumbTop();
             if (dragOffset < 0 || dragOffset > thumbHeight()) dragOffset = thumbHeight() / 2.0;
             dragThumb(event.y());
             return;
         }
         int hit = rowAt(event.x(), event.y());
+        if (hit >= 0 && entries.get(hit) instanceof Keybind kb) {
+            int rowX = x + PAD;
+            int rowW = w - PAD * 2 - (maxScroll > 0 ? 6 : 0);
+            int ry = listTop + rowTops[hit] - (int) Math.round(scroll);
+            int rh = rowHeights[hit];
+            if (resetRect(rowX, rowW, ry, rh).contains(event.x(), event.y())) {
+                listeningIdx = -1;
+                if (kb.modified().getAsBoolean()) {
+                    kb.reset().run();
+                    if (lastFont != null) layout(lastFont, lastScreenW, lastScreenH);
+                }
+                return;
+            }
+            if (keyRect(rowX, rowW, ry, rh).contains(event.x(), event.y())) {
+                listeningIdx = listeningIdx == hit ? -1 : hit;
+                keyFocus = -1;
+                return;
+            }
+            listeningIdx = -1;
+            return;
+        }
+        listeningIdx = -1;
         if (hit >= 0) activate(owner, hit);
     }
 
@@ -374,16 +450,30 @@ final class Popover {
         scroll = Math.clamp(scroll - dy * 12.0, 0, maxScroll);
     }
 
-    void keyPressed(McaiScreen owner, KeyEvent event) {
+    boolean keyPressed(McaiScreen owner, KeyEvent event) {
         if (field != null) {
+            if (event.isEscape()) return false;
             if (event.isConfirmation()) {
                 submit(owner);
-                return;
+                return true;
             }
             field.keyPressed(event);
-            return;
+            return true;
         }
-        if (entries.isEmpty()) return;
+        if (listeningIdx >= 0 && listeningIdx < entries.size() && entries.get(listeningIdx) instanceof Keybind kb) {
+            if (event.isEscape()) {
+                listeningIdx = -1;
+                return true;
+            }
+            if (McaiScreen.isRepeat(event)) return true;
+            if (kb.rebind().test(event)) {
+                listeningIdx = -1;
+                if (lastFont != null) layout(lastFont, lastScreenW, lastScreenH);
+            }
+            return true;
+        }
+        if (event.isEscape()) return false;
+        if (entries.isEmpty()) return true;
         if (event.isDown() || event.isUp()) {
             int step = event.isDown() ? 1 : -1;
             int n = entries.size();
@@ -397,8 +487,14 @@ final class Popover {
                 }
             }
         } else if (event.isConfirmation() && keyFocus >= 0) {
-            activate(owner, keyFocus);
+            if (entries.get(keyFocus) instanceof Keybind) {
+                listeningIdx = keyFocus;
+                ensureVisible(keyFocus);
+            } else {
+                activate(owner, keyFocus);
+            }
         }
+        return true;
     }
 
     private void ensureVisible(int index) {
@@ -510,6 +606,52 @@ final class Popover {
                     Ui.draw(g, font, line, rowX + 6, dy, Ui.MUTED);
                     dy += 11;
                 }
+            } else if (e instanceof Section s) {
+                if (i > 0) g.fill(x + 6, ry + 3, x + w - 6, ry + 4, Ui.DIVIDER);
+                Ui.drawBold(g, font, Ui.fitBold(font, s.label(), Math.max(20, rowW - 12)),
+                    rowX + 6, ry + (i > 0 ? 8 : 5), Ui.MUTED);
+            } else if (e instanceof Keybind kb) {
+                boolean listening = i == listeningIdx;
+                boolean modified = kb.modified().getAsBoolean();
+                Rect kBox = keyRect(rowX, rowW, ry, rh);
+                Rect rBox = resetRect(rowX, rowW, ry, rh);
+                boolean inClip = my >= listTop && my < listBottom;
+                boolean keyHover = inClip && kBox.contains(mx, my);
+                boolean resetHover = inClip && modified && rBox.contains(mx, my);
+                if (i == keyFocus && !listening) {
+                    Ui.pill(g, rowX, ry, rowW, rh, Ui.HOVER, 0);
+                }
+                int labelAvail = Math.max(16, kBox.x() - (rowX + 6) - 6);
+                String fittedLabel = Ui.fit(font, kb.label(), labelAvail);
+                int labelColor = (listening || i == hoverIdx || i == keyFocus) ? Ui.INK : Ui.PROSE;
+                Ui.draw(g, font, fittedLabel, rowX + 6, ry + (rh - 8) / 2, labelColor);
+                if (i == hoverIdx && !keyHover && !resetHover && !fittedLabel.equals(kb.label())) {
+                    tooltip = kb.label();
+                }
+
+                String rawKey = listening ? LISTENING_LABEL : kb.keyLabel().get();
+                int keyTextMax = Math.max(12, kBox.w() - 8);
+                String shownKey = listening ? Ui.fitBold(font, rawKey, keyTextMax) : Ui.fit(font, rawKey, keyTextMax);
+                int kBg = listening ? Ui.STATUS_ATTENTION_BG : keyHover ? Ui.HOVER : Ui.INPUT_BG;
+                int kBorder = listening ? Ui.STATUS_ATTENTION
+                    : modified ? (keyHover ? Ui.STATUS_ATTENTION : Ui.STATUS_ATTENTION_BORDER)
+                    : keyHover ? Ui.FOCUS_RING : Ui.BORDER_STRONG;
+                int kFg = (listening || modified) ? Ui.STATUS_ATTENTION : keyHover ? Ui.INK : Ui.PROSE;
+                Ui.pill(g, kBox.x(), kBox.y(), kBox.w(), kBox.h(), kBg, kBorder);
+                Ui.drawCentered(g, font, listening ? Ui.bold(shownKey) : Ui.text(shownKey),
+                    kBox.x() + kBox.w() / 2, kBox.y() + (kBox.h() - 8) / 2, kFg);
+                if (keyHover) {
+                    g.requestCursor(CursorTypes.POINTING_HAND);
+                    if (!shownKey.equals(rawKey)) tooltip = rawKey;
+                }
+
+                int rBg = resetHover ? Ui.HOVER : 0;
+                int rBorder = modified ? Ui.BORDER_STRONG : Ui.BORDER;
+                int rFg = !modified ? Ui.DIM : resetHover ? Ui.INK : Ui.MUTED;
+                Ui.pill(g, rBox.x(), rBox.y(), rBox.w(), rBox.h(), rBg, rBorder);
+                Ui.drawCentered(g, font, Ui.text("Reset"),
+                    rBox.x() + rBox.w() / 2, rBox.y() + (rBox.h() - 8) / 2, rFg);
+                if (resetHover) g.requestCursor(CursorTypes.POINTING_HAND);
             }
         }
         g.disableScissor();

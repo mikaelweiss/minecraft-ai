@@ -22,6 +22,7 @@ final class Chats {
         boolean bypass;
         boolean libraryColumns;
         Map<Provider, Models.Choice> choices = new EnumMap<>(Provider.class);
+        Map<String, String> shortcuts = new LinkedHashMap<>();
         Settings() { choices.put(Provider.AGY, new Models.Choice("gemini-4-neon", "high")); }
         Models.Choice choice(Provider provider) { return choices.getOrDefault(provider, Models.Choice.DEFAULT); }
     }
@@ -42,8 +43,12 @@ final class Chats {
         Files.createDirectories(Workspace.ROOT);
         Path home = Workspace.world(mc, "minecraft:overworld");
         index = home.resolveSibling(home.getFileName() + ".threads.json");
-        if (Files.exists(SETTINGS)) settings = Workspace.JSON.fromJson(Files.readString(SETTINGS), Settings.class);
-        else {
+        if (Files.exists(SETTINGS)) {
+            var loaded = Workspace.JSON.fromJson(Files.readString(SETTINGS), Settings.class);
+            if (loaded != null) settings = loaded;
+            if (settings.choices == null) settings.choices = new EnumMap<>(Provider.class);
+            if (settings.shortcuts == null) settings.shortcuts = new LinkedHashMap<>();
+        } else {
             Path preferred = Workspace.ROOT.resolve("provider");
             if (Files.exists(preferred)) settings.tool = Provider.valueOf(Files.readString(preferred).strip());
         }

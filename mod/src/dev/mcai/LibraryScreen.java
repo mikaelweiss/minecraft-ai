@@ -10,6 +10,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
@@ -38,11 +40,21 @@ final class LibraryScreen extends McaiScreen {
     private Button toggle;
     private Item pressed;
     private double downX, downY;
+    private boolean swallowInitialChar;
+    private long swallowInitialCharUntil;
 
     LibraryScreen(ChatPanel parent) {
+        this(parent, false);
+    }
+
+    LibraryScreen(ChatPanel parent, boolean swallowInitialChar) {
         super(Component.literal("Schematics"), false);
         this.parent = parent;
         columnView = parent.session.book.settings.libraryColumns;
+        if (swallowInitialChar) {
+            this.swallowInitialChar = true;
+            this.swallowInitialCharUntil = System.currentTimeMillis() + 200L;
+        }
     }
 
     private Button button(int x,int y,int width,String label,Runnable action) {
@@ -392,6 +404,20 @@ final class LibraryScreen extends McaiScreen {
         if (item!=null && item.entry.folder()) return item.entry.path();
         for (var col : columns) if (col.box.contains(mx,my)) return col.folder;
         return null;
+    }
+
+    @Override boolean onKeyPressed(KeyEvent event) {
+        swallowInitialChar = false;
+        return super.onKeyPressed(event);
+    }
+
+    @Override boolean onCharTyped(CharacterEvent event) {
+        if (swallowInitialChar && System.currentTimeMillis() <= swallowInitialCharUntil) {
+            swallowInitialChar = false;
+            return true;
+        }
+        swallowInitialChar = false;
+        return super.onCharTyped(event);
     }
 
     @Override boolean onMouseClicked(MouseButtonEvent e,boolean twice) {

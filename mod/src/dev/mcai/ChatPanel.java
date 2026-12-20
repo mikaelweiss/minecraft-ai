@@ -8,6 +8,7 @@ import java.util.List;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -16,19 +17,23 @@ final class ChatPanel extends McaiScreen {
     private static final int HEADER_H = 26;
     private static final int ROW_H = 19;
     private static final int ROW_STEP = 21;
+    private static final long CHORD_WINDOW_MS = 1000L;
+    private static final long CHAR_GUARD_MS = 200L;
     private static final String BYPASS_DESC =
         "When on, AI tools can change placements and place blocks without asking. Applies to all chats and worlds in Survival and Creative.";
 
     Session session;
     private MultiLineEditBox input;
     private EditBox renameField;
-    private Ui.Btn sidebarToggle, rename, archive, more, provider, model, effort, send, stop, retry, undo, gear;
+    private Ui.Btn sidebarToggle, rename, archive, more, provider, model, effort, send, stop, retry, undo, gear, schematics;
     private Permission card;
     private Session.ToolApproval toolCard;
     private Agent.Provider shownTool;
     private boolean sidebarOpen = true, userToggledSidebar;
     private boolean archived, todosCollapsed, hasStreamingTurn, renaming;
-    private String renameDraft = "", settingsError = "";
+    private boolean chordArmed, swallowOpenChar, swallowNextChar;
+    private long chordDeadline, swallowOpenCharUntil, swallowNextCharUntil;
+    private String renameDraft = "", settingsError = "", lastSchematicsTip = "", lastSendTip = "";
     private int left, total, sidebar, x, y, h, cx, cy, cw, ch, laneX, laneW, composerY, composerH, cardY, viewTop, baseViewBottom;
     private int titleHitLeft, titleHitRight, renameBoxLeft, renameBoxWidth;
     private int firstChat, revision, builtCount = -1, builtStreamVersion = -1, builtWidth = -1, historyContentHeight, contentHeight;
@@ -42,9 +47,20 @@ final class ChatPanel extends McaiScreen {
     private final List<Turn> turns = new ArrayList<>();
 
     ChatPanel(Session session) {
+        this(session, false);
+    }
+
+    ChatPanel(Session session, boolean openedByKey) {
         super(Component.literal("Minecraft AI"), false);
         this.session = session;
         session.unread = false;
+        if (openedByKey) {
+            long now = System.currentTimeMillis();
+            chordArmed = true;
+            chordDeadline = now + CHORD_WINDOW_MS;
+            swallowOpenChar = true;
+            swallowOpenCharUntil = now + CHAR_GUARD_MS;
+        }
     }
 
     private List<Models.Model> models() {
@@ -85,9 +101,11 @@ final class ChatPanel extends McaiScreen {
     }
 
     private void openSettings() {
+        chordArmed = false;
         settingsError = "";
         var book = session.book;
-        var bypass = Popover.toggle("Bypass permissions", BYPASS_DESC, () -> book.settings.bypass, () -> {
+        var entries = new ArrayList<Popover.Entry>();
+        entries.add(Popover.toggle("Bypass permissions", BYPASS_DESC, () -> book.settings.bypass, () -> {
             book.settings.bypass = !book.settings.bypass;
             try {
                 book.saveSettings();
@@ -96,8 +114,49 @@ final class ChatPanel extends McaiScreen {
                 book.settings.bypass = !book.settings.bypass;
                 settingsError = "Unable to save settings";
             }
-        });
-        openPopover(Popover.menu(Popover.Rect.of(gear), "Settings", List.of(bypass)).error(() -> settingsError));
+        }));
+        entries.add(Popover.section("Keyboard shortcuts"));
+        entries.add(Popover.keybind("Open chat", Shortcuts::openChatButtonLabel, Shortcuts::isOpenChatModified,
+            event -> {
+                if (!Shortcuts.setOpenChat(minecraft, event)) return false;
+                settingsError = "";
+                return true;
+            },
+            () -> {
+                Shortcuts.resetOpenChat(minecraft);
+                settingsError = "";
+            }));
+        for (var action : Shortcuts.Action.values()) {
+            entries.add(Popover.keybind(action.label,
+                () -> Shortcuts.get(book.settings, action).buttonLabel(),
+                () -> Shortcuts.isModified(book.settings, action),
+                event -> {
+                    var binding = Shortcuts.fromEvent(event);
+                    if (binding == null) return false;
+                    var previous = Shortcuts.get(book.settings, action);
+                    Shortcuts.set(book.settings, action, binding);
+                    try {
+                        book.saveSettings();
+                        settingsError = "";
+                    } catch (IOException e) {
+                        Shortcuts.set(book.settings, action, previous);
+                        settingsError = "Unable to save settings";
+                    }
+                    return true;
+                },
+                () -> {
+                    var previous = Shortcuts.get(book.settings, action);
+                    Shortcuts.reset(book.settings, action);
+                    try {
+                        book.saveSettings();
+                        settingsError = "";
+                    } catch (IOException e) {
+                        Shortcuts.set(book.settings, action, previous);
+                        settingsError = "Unable to save settings";
+                    }
+                }));
+        }
+        openPopover(Popover.menu(Popover.Rect.of(gear), "Settings", entries).error(() -> settingsError));
     }
 
     private boolean canArchive() {
@@ -228,6 +287,8 @@ final class ChatPanel extends McaiScreen {
         revision = book.revision;
         chatRows.clear();
         chatButtons.clear();
+        schematics = null;
+        lastSchematicsTip = "";
         if (!sidebarOpen) return;
 
         var create = btn(left + 5, y + 6, sidebar - 30, 20, sidebar < 96 ? "New" : "New Chat", Ui.Kind.GHOST, () -> {
@@ -251,10 +312,12 @@ final class ChatPanel extends McaiScreen {
         archToggle.icon = Ui.Icon.ARCHIVE;
         archToggle.leftAlign = true;
 
-        var schematics = btn(left + 5, y + h - 24, sidebar - 10, 19, "Schematics", Ui.Kind.GHOST, () ->
+        schematics = btn(left + 5, y + h - 24, sidebar - 10, 19, "Schematics", Ui.Kind.GHOST, () ->
             minecraft.gui.setScreen(new LibraryScreen(this)));
         schematics.icon = Ui.Icon.SCHEMATICS;
         schematics.leftAlign = true;
+        lastSchematicsTip = Shortcuts.schematicsTooltip(book.settings);
+        schematics.setTooltip(tip(lastSchematicsTip));
 
         var chats = filtered();
         int listTop = y + 43;
@@ -368,7 +431,7 @@ final class ChatPanel extends McaiScreen {
         int footerY = composerY + 6 + inputH + 3;
         send = btn(laneX + laneW - 25, footerY, 20, 20, "", Ui.Kind.PRIMARY, this::submit);
         send.icon = Ui.Icon.SEND;
-        send.setTooltip(tip("Enter sends · Shift+Enter for newline"));
+        lastSendTip = "";
 
         stop = btn(laneX + laneW - 49, footerY, 20, 20, "", Ui.Kind.DANGER, session::cancel);
         stop.icon = Ui.Icon.STOP;
@@ -506,8 +569,17 @@ final class ChatPanel extends McaiScreen {
         undo.setX(laneX + laneW - 44);
         retry.setX(shown(undo) ? undo.getX() - 48 : laneX + laneW - 44);
 
+        if (schematics != null) {
+            String nextTip = Shortcuts.schematicsTooltip(session.book.settings);
+            if (!nextTip.equals(lastSchematicsTip)) {
+                lastSchematicsTip = nextTip;
+                schematics.setTooltip(tip(nextTip));
+            }
+        }
+
         boolean talking = session.talking();
         boolean liveTalking = session.liveProvider() && talking;
+        String sendTip;
         if (liveTalking) {
             show(stop, writable);
             stop.active = writable;
@@ -515,14 +587,18 @@ final class ChatPanel extends McaiScreen {
             send.kind = Ui.Kind.PRIMARY;
             send.icon = Ui.Icon.SEND;
             send.active = session.canSend() && !input.getValue().isBlank();
-            send.setTooltip(tip("Enter steers · Shift+Enter for newline"));
+            sendTip = Shortcuts.sendTooltip(session.book.settings, true);
         } else {
             show(stop, false);
             stop.active = false;
             send.kind = talking ? Ui.Kind.DANGER : Ui.Kind.PRIMARY;
             send.icon = talking ? Ui.Icon.STOP : Ui.Icon.SEND;
             send.active = talking || (session.canSend() && !input.getValue().isBlank());
-            send.setTooltip(tip(talking ? "Stop" : "Enter sends · Shift+Enter for newline"));
+            sendTip = talking ? "Stop" : Shortcuts.sendTooltip(session.book.settings, false);
+        }
+        if (!sendTip.equals(lastSendTip)) {
+            lastSendTip = sendTip;
+            send.setTooltip(tip(sendTip));
         }
 
         if (writable) layoutComposerFooter(toolLabel, modelLabel, effortLabel);
@@ -613,7 +689,11 @@ final class ChatPanel extends McaiScreen {
     }
 
     @Override boolean onKeyPressed(KeyEvent event) {
+        long now = System.currentTimeMillis();
+        swallowOpenChar = false;
+        swallowNextChar = false;
         if (renaming) {
+            chordArmed = false;
             if (event.isConfirmation() || event.key() == InputConstants.KEY_TAB) {
                 finishRename(true);
                 return true;
@@ -624,16 +704,65 @@ final class ChatPanel extends McaiScreen {
             }
             return super.onKeyPressed(event);
         }
+        var settings = session.book.settings;
+        if (chordArmed) {
+            if (now > chordDeadline) {
+                chordArmed = false;
+            } else if (!Shortcuts.isModifierKey(event.key())) {
+                chordArmed = false;
+                if (!isRepeat(event) && Shortcuts.get(settings, Shortcuts.Action.SCHEMATICS).matches(event)) {
+                    swallowNextChar = true;
+                    swallowNextCharUntil = now + CHAR_GUARD_MS;
+                    minecraft.gui.setScreen(new LibraryScreen(this, true));
+                    return true;
+                }
+            }
+        }
         if ((card != null || toolCard != null) && event.isConfirmation()) return true;
-        if (event.isConfirmation() && input.isFocused() && !event.hasShiftDown()) {
-            if (session.canSend()) submit();
+        if (input.isFocused()) {
+            if (Shortcuts.get(settings, Shortcuts.Action.SEND).matches(event)) {
+                if (session.canSend()) submit();
+                swallowNextChar = true;
+                swallowNextCharUntil = now + CHAR_GUARD_MS;
+                return true;
+            }
+            if (Shortcuts.get(settings, Shortcuts.Action.NEWLINE).matches(event)) {
+                input.keyPressed(keyEvent(InputConstants.KEY_RETURN, InputConstants.KEYCODE_RETURN, 0));
+                swallowNextChar = true;
+                swallowNextCharUntil = now + CHAR_GUARD_MS;
+                return true;
+            }
+            if (event.isConfirmation()) return true;
+        }
+        if (Shortcuts.get(settings, Shortcuts.Action.SCROLL_UP).matches(event)) {
+            scrollBy(Math.max(24, viewHeight() - 16));
+            swallowNextChar = true;
+            swallowNextCharUntil = now + CHAR_GUARD_MS;
             return true;
         }
-        if (event.key() == InputConstants.KEY_PAGEUP || event.key() == InputConstants.KEY_PAGEDOWN) {
-            scrollBy((event.key() == InputConstants.KEY_PAGEUP ? 1 : -1) * Math.max(24, viewHeight() - 16));
+        if (Shortcuts.get(settings, Shortcuts.Action.SCROLL_DOWN).matches(event)) {
+            scrollBy(-Math.max(24, viewHeight() - 16));
+            swallowNextChar = true;
+            swallowNextCharUntil = now + CHAR_GUARD_MS;
             return true;
         }
         return super.onKeyPressed(event);
+    }
+
+    @Override boolean onCharTyped(CharacterEvent event) {
+        long now = System.currentTimeMillis();
+        if (swallowNextChar && now <= swallowNextCharUntil) {
+            swallowNextChar = false;
+            return true;
+        }
+        swallowNextChar = false;
+        if (swallowOpenChar && now <= swallowOpenCharUntil) {
+            swallowOpenChar = false;
+            return true;
+        }
+        swallowOpenChar = false;
+        chordArmed = false;
+        return super.onCharTyped(event);
     }
 
     @Override boolean onMouseScrolled(double mx, double my, double dx, double dy) {
@@ -660,6 +789,7 @@ final class ChatPanel extends McaiScreen {
     }
 
     @Override boolean onMouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        chordArmed = false;
         if (renaming) {
             if (inRenameBox(event.x(), event.y())) {
                 super.onMouseClicked(event, doubleClick);
