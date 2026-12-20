@@ -28,15 +28,19 @@ public final class MinecraftAI implements ClientModInitializer {
     private int ticks;
     private boolean failed;
     private static KeyMapping chat;
+    private static KeyMapping previewToggle;
 
     static String chatKey() {
         return chat == null || chat.isUnbound() ? "" : "[" + chat.getTranslatedKeyMessage().getString() + "]";
     }
     static KeyMapping openChatKey() { return chat; }
+    static KeyMapping finishedPreviewKey() { return previewToggle; }
 
     @Override public void onInitializeClient() {
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mcai.chat", InputConstants.KEY_Y, KeyMapping.Category.MISC));
         chat = open;
+        var togglePreview = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mcai.finished_preview", InputConstants.UNKNOWN.getValue(), KeyMapping.Category.MISC));
+        previewToggle = togglePreview;
         ContainerMemory.register();
         HudNotice.register(() -> book);
         ClientPlayConnectionEvents.JOIN.register((listener, sender, mc) -> {
@@ -47,13 +51,17 @@ public final class MinecraftAI implements ClientModInitializer {
                 .append(open.getTranslatedKeyMessage().copy().withStyle(ChatFormatting.AQUA))
                 .append("]"));
         });
-        ClientChunkEvents.CHUNK_LOAD.register((world, chunk) ->
-            WorldQuery.loaded.computeIfAbsent(world, k -> new HashSet<>()).add(chunk.getPos()));
+        ClientChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
+            WorldQuery.loaded.computeIfAbsent(world, k -> new HashSet<>()).add(chunk.getPos());
+            FinishedPreview.onChunkEvent(world, chunk.getPos());
+        });
         ClientChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> {
             var chunks = WorldQuery.loaded.get(world);
             if (chunks != null) chunks.remove(chunk.getPos());
+            FinishedPreview.onChunkEvent(world, chunk.getPos());
         });
         ClientPlayConnectionEvents.DISCONNECT.register((listener, mc) -> {
+            FinishedPreview.clearOnDisconnect();
             LeaveAloneMask.clear();
             var current = book;
             if (current != null) current.sessions.values().forEach(Session::close);
@@ -62,6 +70,7 @@ public final class MinecraftAI implements ClientModInitializer {
             level = null;
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
+            FinishedPreview.clearOnDisconnect();
             var current = book;
             if (current != null) current.sessions.values().forEach(Session::close);
             book = null;
@@ -69,12 +78,14 @@ public final class MinecraftAI implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             ContainerMemory.tick(mc);
             if (level != mc.level) {
+                FinishedPreview.clearOnDisconnect();
                 if (book != null) book.sessions.values().forEach(Session::suspend);
                 LeaveAloneMask.clear();
                 level = mc.level;
             }
             if (level == null || mc.player == null || failed) return;
             LeaveAloneMask.sync();
+            FinishedPreview.tick(mc);
             if (book == null) {
                 try { book = new Chats(mc); }
                 catch (Exception e) {
@@ -85,6 +96,9 @@ public final class MinecraftAI implements ClientModInitializer {
             }
             ticks++;
             for (var session : book.sessions.values()) session.tick(ticks);
+            while (togglePreview.consumeClick()) {
+                if (mc.gui.screen() == null) FinishedPreview.toggle(mc, book);
+            }
             while (open.consumeClick()) {
                 if (mc.gui.screen() == null) {
                     var urgent = HudNotice.mostUrgent(book);
@@ -1172,6 +1186,7 @@ final class Session {
             switch (req.action) {
                 case "snapshot" -> {
                     if (!dimension.equals(here)) throw new IllegalStateException("Player changed dimensions");
+                    FinishedPreview.restore(mc, null);
                     capture(true, req);
                 }
                 case "status" -> reply(req, context(null));
@@ -1221,12 +1236,15 @@ final class Session {
                     reply(req, status + ". The file and linked placements are up to date.");
                 }
                 case "preview" -> {
+                    FinishedPreview.restore(mc, null);
                     status = show(dimension, anchor, Placements.pose(dir, args));
                     Workspace.reply(dir, req.id, true, status);
                 }
                 case "schematics", "library", "load", "gallery", "move", "rotate", "hide", "show", "unload" -> {
                     if (!dimension.equals(here) && !req.action.equals("schematics") && !req.action.equals("library"))
                         throw new IllegalStateException("Switch back to " + dimension);
+                    if (req.action.equals("move") || req.action.equals("rotate") || req.action.equals("hide") || req.action.equals("unload"))
+                        FinishedPreview.restore(mc, null);
                     Object result = Placements.manage(this, req.action, args, dimension);
                     if (req.action.equals("hide") || req.action.equals("unload") || req.action.equals("gallery")) handled = true;
                     reply(req, result);
@@ -1249,6 +1267,7 @@ final class Session {
                     boolean playerInventory = req.action.equals("inventory") && args.size() == 1 && args.getFirst().equals("player");
                     if (!playerInventory && !dimension.equals(here))
                         throw new IllegalStateException("Player left " + dimension + ". Check game status.");
+                    if (!playerInventory) FinishedPreview.restore(mc, null);
                     if (req.action.equals("capture")) capture(false, req);
                     else WorldQuery.read(this, req);
                 }

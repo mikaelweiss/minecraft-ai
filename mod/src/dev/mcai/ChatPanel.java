@@ -152,6 +152,16 @@ final class ChatPanel extends McaiScreen {
                 Shortcuts.resetOpenChat(minecraft);
                 settingsError = "";
             }));
+        entries.add(Popover.keybind("Show as built", Shortcuts::finishedPreviewButtonLabel, Shortcuts::isFinishedPreviewModified,
+            event -> {
+                if (!Shortcuts.setFinishedPreview(minecraft, event)) return false;
+                settingsError = "";
+                return true;
+            },
+            () -> {
+                Shortcuts.resetFinishedPreview(minecraft);
+                settingsError = "";
+            }));
         for (var action : Shortcuts.Action.values()) {
             entries.add(Popover.keybind(action.label,
                 () -> Shortcuts.get(book.settings, action).buttonLabel(),

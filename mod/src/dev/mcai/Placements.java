@@ -98,6 +98,7 @@ final class Placements {
     }
 
     static void remove(SchematicPlacement p) throws IOException {
+        FinishedPreview.restore(net.minecraft.client.Minecraft.getInstance(), "Preview ended (placement unloaded)");
         var manager = DataManager.getSchematicPlacementManager();
         if (!manager.removeSchematicPlacement(p)) throw new IOException("Cannot remove placement");
         if (manager.getAllPlacementsOfSchematic(p.getSchematic()).isEmpty())

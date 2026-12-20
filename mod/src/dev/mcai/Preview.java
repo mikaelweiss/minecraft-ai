@@ -49,6 +49,7 @@ final class Preview {
 
     void hide() {
         if (placement == null) return;
+        FinishedPreview.restore(net.minecraft.client.Minecraft.getInstance(), "Preview ended (placement hidden)");
         DataManager.getSchematicPlacementManager().removeSchematicPlacement(placement);
         if (DataManager.getSchematicPlacementManager().getAllPlacementsOfSchematic(schematic).isEmpty())
             SchematicHolder.getInstance().removeSchematic(schematic);

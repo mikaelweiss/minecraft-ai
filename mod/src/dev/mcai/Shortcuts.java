@@ -196,6 +196,40 @@ final class Shortcuts {
         mc.options.save();
     }
 
+    static String finishedPreviewButtonLabel() {
+        KeyMapping km = MinecraftAI.finishedPreviewKey();
+        return km == null ? InputConstants.UNKNOWN.getDisplayName().getString() : km.getTranslatedKeyMessage().getString();
+    }
+
+    static String finishedPreviewDisplay() {
+        KeyMapping km = MinecraftAI.finishedPreviewKey();
+        return km == null || km.isUnbound() ? "" : km.getTranslatedKeyMessage().getString();
+    }
+
+    static boolean isFinishedPreviewModified() {
+        KeyMapping km = MinecraftAI.finishedPreviewKey();
+        return km != null && !km.isDefault();
+    }
+
+    static boolean setFinishedPreview(Minecraft mc, KeyEvent event) {
+        KeyMapping km = MinecraftAI.finishedPreviewKey();
+        if (km == null) return false;
+        var key = InputConstants.getKey(event);
+        if (key.equals(InputConstants.UNKNOWN)) return false;
+        km.setKey(key);
+        KeyMapping.resetMapping();
+        mc.options.save();
+        return true;
+    }
+
+    static void resetFinishedPreview(Minecraft mc) {
+        KeyMapping km = MinecraftAI.finishedPreviewKey();
+        if (km == null) return;
+        km.setKey(km.getDefaultKey());
+        KeyMapping.resetMapping();
+        mc.options.save();
+    }
+
     static String schematicsTooltip(Chats.Settings settings) {
         String open = openChatDisplay();
         String second = get(settings, Action.SCHEMATICS).display();

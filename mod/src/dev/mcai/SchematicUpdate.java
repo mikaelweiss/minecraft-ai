@@ -125,6 +125,7 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
     }
 
     private static void reloadSet(Session s, String label, Set<LitematicaSchematic> schematics, List<Placement> placements) throws IOException {
+        FinishedPreview.restore(s.mc, "Preview ended (schematic updated)");
         try {
             for (var p : placements) if (p.enabled) p.item.setEnabled(false);
             for (var schematic : schematics) if (!schematic.readFromFile())

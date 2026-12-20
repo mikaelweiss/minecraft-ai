@@ -14,6 +14,7 @@ final class Creative {
 
     void edit(Session s, Session.Request req, boolean undo) {
         var mc = s.mc;
+        FinishedPreview.restore(mc, null);
         var server = mc.getSingleplayerServer();
         String here = Area.dimension(mc);
         if (editing || server == null || !mc.player.isCreative() || (undo ? !canUndo(here) : !s.talking()))

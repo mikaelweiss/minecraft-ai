@@ -62,36 +62,45 @@ final class HudNotice {
         long now = System.currentTimeMillis();
         var live = new java.util.HashSet<String>();
         var cards = new ArrayList<Card>();
-        for (var chat : book.chats) {
-            if (chat.archived()) continue;
-            var s = book.sessions.get(chat.id());
-            if (s == null || s.closed) continue;
-            Card card = null;
-            String key = null;
-            if (s.pending != null) {
-                card = new Card(s, Kind.NEEDS_YOU, titleOf(s), permissionDetail(s.pending));
-                key = chat.id() + ":permission:" + System.identityHashCode(s.pending);
-            } else if (s.pendingTool != null) {
-                card = new Card(s, Kind.NEEDS_YOU, titleOf(s), toolDetail(s.pendingTool));
-                key = chat.id() + ":tool:" + System.identityHashCode(s.pendingTool);
-            } else if (s.unread && !s.busy) {
-                boolean error = isLastError(s);
-                card = new Card(s, error ? Kind.ERROR : Kind.REPLY_READY, titleOf(s), error ? errorDetail(s) : replyDetail(s));
-                key = chat.id() + ":reply:" + s.history.size();
+        if (FinishedPreview.isActive()) {
+            String key = Shortcuts.finishedPreviewDisplay();
+            String detail = FinishedPreview.activeName()
+                + (key.isEmpty() ? " · Client preview" : " · [" + key + "] to restore");
+            cards.add(new Card(null, Kind.WORKING, "Showing as built", detail));
+        }
+        if (book != null) {
+            for (var chat : book.chats) {
+                if (chat.archived()) continue;
+                var s = book.sessions.get(chat.id());
+                if (s == null || s.closed) continue;
+                Card card = null;
+                String key = null;
+                if (s.pending != null) {
+                    card = new Card(s, Kind.NEEDS_YOU, titleOf(s), permissionDetail(s.pending));
+                    key = chat.id() + ":permission:" + System.identityHashCode(s.pending);
+                } else if (s.pendingTool != null) {
+                    card = new Card(s, Kind.NEEDS_YOU, titleOf(s), toolDetail(s.pendingTool));
+                    key = chat.id() + ":tool:" + System.identityHashCode(s.pendingTool);
+                } else if (s.unread && !s.busy) {
+                    boolean error = isLastError(s);
+                    card = new Card(s, error ? Kind.ERROR : Kind.REPLY_READY, titleOf(s), error ? errorDetail(s) : replyDetail(s));
+                    key = chat.id() + ":reply:" + s.history.size();
+                }
+                if (card == null) continue;
+                live.add(key);
+                long since = firstSeen.computeIfAbsent(key, k -> now);
+                if (now - since < SHOW_MS) cards.add(card);
             }
-            if (card == null) continue;
-            live.add(key);
-            long since = firstSeen.computeIfAbsent(key, k -> now);
-            if (now - since < SHOW_MS) cards.add(card);
         }
         firstSeen.keySet().retainAll(live);
-        cards.sort(java.util.Comparator.comparingInt(c -> c.kind.ordinal()));
+        cards.sort(java.util.Comparator.comparingInt(c -> c.session == null ? -1 : c.kind.ordinal()));
         return cards;
     }
 
     private static void render(GuiGraphicsExtractor g, Chats book) {
         var mc = Minecraft.getInstance();
-        if (book == null || mc.level == null || mc.player == null) return;
+        if (mc.level == null || mc.player == null) return;
+        if (book == null && !FinishedPreview.isActive()) return;
         if (mc.gui.hud.isHidden() || mc.gui.screen() != null) return;
 
         var cards = collect(book);
