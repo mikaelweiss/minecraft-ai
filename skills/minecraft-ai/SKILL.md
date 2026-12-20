@@ -167,6 +167,7 @@ export default part("main", (b) => { ... });
 ### `PartBuilder` Methods (`b`)
 
 - `b.set([x, y, z], block, states?, { overwrite?, nbt? })`
+- `b.include(file, { at?, overwrite? })`: copies every block, block entity, and entity from a `.nbt`, `.litematic`, or `.schem` file (path relative to the current directory) at the coordinates `mcai inspect` shows, offset by `at`; later calls replace those blocks.
 - `b.entity(id, [x, y, z], nbt?)`
 - `b.carve([x, y, z])`
 - `b.carveBox([x1, y1, z1], [x2, y2, z2])`

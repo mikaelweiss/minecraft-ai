@@ -26,6 +26,7 @@ Define reusable units in local (0, 0, 0) coordinates:
 
 Builder methods on b:
   b.set([x, y, z], block, states?, { overwrite?, nbt? })
+  b.include(file, { at?: [x, y, z], overwrite? })                // copies every block, block entity, and entity from a .nbt, .litematic, or .schem file (path relative to the current directory) at the coordinates ./mcai inspect shows, offset by at; later set/carve/fill calls replace those blocks. A game capture's area.nbt (0, 0, 0) is capture.json "min" in the world
   b.entity(id, [x, y, z], nbt?)                                   // e.g. b.entity("hopper_minecart", [0.5, 2.0625, 4.5], { Motion: [0, 0, 0.2] })
   b.carve([x, y, z])
   b.carveBox([x1, y1, z1], [x2, y2, z2])

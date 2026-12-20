@@ -20,6 +20,11 @@ import {
   rotationBetween,
   transformBlockStates,
 } from "./voxel";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { readLitematic } from "./litematic";
+import { readStructureNbt } from "./nbt";
+import { readSpongeSchematic } from "./schematic";
 
 export type Pos3 = [number, number, number];
 export type BlockInput = string | [string, BlockStateInput];
@@ -835,6 +840,46 @@ export class PartBuilder {
         }
         this.set(pos, entry, undefined, { overwrite: options?.overwrite });
       }
+    }
+    return this;
+  }
+
+  include(file: string, options?: { at?: Pos3; overwrite?: boolean }): this {
+    const abs = resolve(file);
+    let grid: VoxelGrid;
+    try {
+      const buf = readFileSync(abs);
+      if (abs.endsWith(".litematic")) grid = readLitematic(buf);
+      else if (abs.endsWith(".schem")) grid = readSpongeSchematic(buf);
+      else if (abs.endsWith(".nbt")) grid = readStructureNbt(buf).grid;
+      else throw new Error("expected a .nbt, .litematic, or .schem file");
+    } catch (e) {
+      this.pushError(`include("${file}"): ${e instanceof Error ? e.message : String(e)}`);
+      return this;
+    }
+    const [dx, dy, dz] = (options?.at ?? [0, 0, 0]).map((n) => Math.round(n)) as Pos3;
+    for (const { x, y, z, block } of grid.entries()) {
+      this.ops.push({
+        kind: "set",
+        x: x + dx,
+        y: y + dy,
+        z: z + dz,
+        block: {
+          id: block.id,
+          states: block.states ? { ...block.states } : undefined,
+          nbt: block.nbt ? structuredClone(block.nbt) : undefined,
+        },
+        relPath: this.scopePath,
+        overwrite: options?.overwrite ?? false,
+      });
+    }
+    for (const ent of grid.entities) {
+      this.entities.push({
+        id: ent.id,
+        pos: [ent.pos[0] + dx, ent.pos[1] + dy, ent.pos[2] + dz],
+        nbt: ent.nbt ? structuredClone(ent.nbt) : undefined,
+        relPath: this.scopePath,
+      });
     }
     return this;
   }
