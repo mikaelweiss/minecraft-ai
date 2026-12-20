@@ -33,7 +33,9 @@ Compiles or loads `<file>`, renders views, runs the static linter, and exports M
 - `--cutaway-y <N>`: excludes blocks above `Y = N`.
 - `--out <dir>`: output directory (default: `out/` beside `<file>`).
 - Writes: `annotated.png`, `iso_se.png`, `iso_nw.png`, `front.png`, `right.png`, `top.png`, `build.mcfunction` (2-pass rails + entities), `build.nbt` (vanilla structure), `build.litematic` (Litematica), and `manifest.json`.
-- Prints: block/entity counts, part exports, bounds, build errors, lint report, component hierarchy paths, entities, key ASCII slices, and output file paths.
+- Prints: block/entity counts, part exports, bounds, build errors, lint report, materials, component hierarchy paths, entities, key ASCII slices, and output file paths.
+- Materials: the items a survival player spends to build it (wire → redstone, water → water bucket, container contents included). Inside a mod chat workspace each row also shows how many are in containers the player has opened on the current server. `manifest.json` has the full list under `materials`.
+- Redstone wire without `north`/`east`/`south`/`west` states gets the connections the game would give it when placed by hand.
 
 ### `mcai inspect <file> [--export name] [--focus path] [--y N] [--slice-x N] [--slice-z N] [--cutaway-y N] [--out dir]`
 Prints one ASCII cross-section or renders a focused view of a component.
