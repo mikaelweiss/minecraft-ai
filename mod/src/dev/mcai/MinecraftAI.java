@@ -894,6 +894,7 @@ final class Session {
     }
 
     Set<String> marks() { return guide.marks.keySet(); }
+    String activeMark() { return guide.active; }
 
     void command(Request req) {
         try {

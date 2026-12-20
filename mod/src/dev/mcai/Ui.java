@@ -270,6 +270,14 @@ final class Ui {
         g.fill(cx, cy + 1, cx + 1, cy + 2, color);
     }
 
+    static void drawCheck(GuiGraphicsExtractor g, int x, int y, int color) {
+        g.fill(x, y + 2, x + 1, y + 3, color);
+        g.fill(x + 1, y + 3, x + 2, y + 4, color);
+        g.fill(x + 2, y + 2, x + 3, y + 3, color);
+        g.fill(x + 3, y + 1, x + 4, y + 2, color);
+        g.fill(x + 4, y, x + 5, y + 1, color);
+    }
+
     static void drawGear(GuiGraphicsExtractor g, int left, int top, int color) {
         int[] mask = {0x030, 0x132, 0x1fe, 0x0cc, 0x387, 0x387, 0x0cc, 0x1fe, 0x132, 0x030};
         for (int r = 0; r < 10; r++)

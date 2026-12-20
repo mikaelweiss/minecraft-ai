@@ -1,9 +1,12 @@
 package dev.mcai;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.cursor.CursorTypes;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -13,16 +16,21 @@ final class ChatPanel extends McaiScreen {
     private static final int HEADER_H = 26;
     private static final int ROW_H = 19;
     private static final int ROW_STEP = 21;
+    private static final String BYPASS_DESC =
+        "When on, AI tools can change placements and place blocks without asking. Applies to all chats and worlds in Survival and Creative.";
 
     Session session;
     private MultiLineEditBox input;
+    private EditBox renameField;
     private Ui.Btn sidebarToggle, rename, archive, more, provider, model, effort, send, stop, retry, undo, gear;
     private Permission card;
     private Session.ToolApproval toolCard;
     private Agent.Provider shownTool;
     private boolean sidebarOpen = true, userToggledSidebar;
-    private boolean archived, todosCollapsed, hasStreamingTurn;
+    private boolean archived, todosCollapsed, hasStreamingTurn, renaming;
+    private String renameDraft = "", settingsError = "";
     private int left, total, sidebar, x, y, h, cx, cy, cw, ch, laneX, laneW, composerY, composerH, cardY, viewTop, baseViewBottom;
+    private int titleHitLeft, titleHitRight, renameBoxLeft, renameBoxWidth;
     private int firstChat, revision, builtCount = -1, builtStreamVersion = -1, builtWidth = -1, historyContentHeight, contentHeight;
     private Session builtSession;
     double scroll;
@@ -39,46 +47,103 @@ final class ChatPanel extends McaiScreen {
         session.unread = false;
     }
 
-    private void pick(String title, List<Picker.Option> options) {
-        minecraft.gui.setScreen(new Picker(this, title, options));
-    }
-
     private List<Models.Model> models() {
         return session.models.getOrDefault(session.tool, List.of());
     }
 
+    private void selectProvider() {
+        var items = session.providers.stream()
+            .map(p -> Popover.item(p.label, p == session.tool, () -> session.choose(p)))
+            .toList();
+        openPopover(Popover.menu(Popover.Rect.of(provider), items));
+    }
+
     private void selectModel() {
-        var options = new ArrayList<Picker.Option>();
-        options.add(new Picker.Option("CLI Default", () -> session.configure(Models.Choice.DEFAULT)));
-        for (var m : models()) options.add(new Picker.Option(m.label(), () -> {
-            var previous = session.book.settings.choice(session.tool);
-            String level = m.efforts().contains(previous.effort()) ? previous.effort() : "";
-            session.configure(new Models.Choice(m.id(), level));
-        }));
         if (models().isEmpty()) {
             session.loadModels();
             return;
         }
-        pick("Model", options);
+        var choice = session.book.settings.choice(session.tool);
+        var items = new ArrayList<Popover.Entry>();
+        items.add(Popover.item("CLI Default", choice.model().isEmpty(), () -> session.configure(Models.Choice.DEFAULT)));
+        for (var m : models()) items.add(Popover.item(m.label(), m.id().equals(choice.model()), () -> {
+            var previous = session.book.settings.choice(session.tool);
+            String level = m.efforts().contains(previous.effort()) ? previous.effort() : "";
+            session.configure(new Models.Choice(m.id(), level));
+        }));
+        openPopover(Popover.menu(Popover.Rect.of(model), items));
     }
 
     private void selectEffort() {
         var choice = session.book.settings.choice(session.tool);
-        var options = new ArrayList<Picker.Option>();
-        options.add(new Picker.Option("CLI Default", () -> session.configure(new Models.Choice(choice.model(), ""))));
+        var items = new ArrayList<Popover.Entry>();
+        items.add(Popover.item("CLI Default", choice.effort().isEmpty(), () -> session.configure(new Models.Choice(choice.model(), ""))));
         for (var m : models()) if (m.id().equals(choice.model()))
-            for (String level : m.efforts()) options.add(new Picker.Option(level,
+            for (String level : m.efforts()) items.add(Popover.item(level, level.equals(choice.effort()),
                 () -> session.configure(new Models.Choice(m.id(), level))));
-        pick("Effort", options);
+        openPopover(Popover.menu(Popover.Rect.of(effort), items));
+    }
+
+    private void openSettings() {
+        settingsError = "";
+        var book = session.book;
+        var bypass = Popover.toggle("Bypass permissions", BYPASS_DESC, () -> book.settings.bypass, () -> {
+            book.settings.bypass = !book.settings.bypass;
+            try {
+                book.saveSettings();
+                settingsError = "";
+            } catch (IOException e) {
+                book.settings.bypass = !book.settings.bypass;
+                settingsError = "Unable to save settings";
+            }
+        });
+        openPopover(Popover.menu(Popover.Rect.of(gear), "Settings", List.of(bypass)).error(() -> settingsError));
     }
 
     private boolean canArchive() {
         return card == null && toolCard == null && session.ready && !session.busy && !session.capturing && !session.creative.editing;
     }
 
-    private void renameChat() {
-        minecraft.gui.setScreen(new TextPrompt(this, "Rename chat", session.chat.title(),
-            name -> session.book.rename(session, name, true)));
+    private boolean canArchive(Chats.Chat chat) {
+        var s = session.book.sessions.get(chat.id());
+        if (s == null) return true;
+        if (s == session) return canArchive();
+        return s.pending == null && s.pendingTool == null && s.ready && !s.busy && !s.capturing && !s.creative.editing;
+    }
+
+    private void startRename() {
+        closePopover();
+        renaming = true;
+        renameDraft = session.chat.title();
+        layoutHeader();
+        renameField.setValue(renameDraft);
+        renameField.moveCursorToEnd(false);
+        renameField.setHighlightPos(0);
+        show(renameField, true);
+        renameField.active = true;
+        setFocused(renameField);
+    }
+
+    private void finishRename(boolean commit) {
+        if (!renaming) return;
+        renaming = false;
+        show(renameField, false);
+        renameField.active = false;
+        if (getFocused() == renameField) setFocused(session.chat.archived() ? null : input);
+        if (commit) {
+            String next = renameField.getValue().strip();
+            if (!next.isEmpty() && !next.equals(session.chat.title())) {
+                try {
+                    session.book.rename(session, next, true);
+                } catch (IOException ex) {
+                    session.status = "Cannot rename chat: " + ex.getMessage();
+                }
+            }
+        }
+    }
+
+    private boolean inRenameBox(double mx, double my) {
+        return mx >= renameBoxLeft && mx < renameBoxLeft + renameBoxWidth && my >= cy + 4 && my < cy + 22;
     }
 
     private void toggleArchive() {
@@ -86,25 +151,64 @@ final class ChatPanel extends McaiScreen {
         select(session.book.active);
     }
 
+    private boolean wideHeader() {
+        return cw >= 210;
+    }
+
+    private boolean hasExtraActions() {
+        return !session.chat.archived() && !session.marks().isEmpty();
+    }
+
     private void openActions() {
-        var options = new ArrayList<Picker.Option>();
-        options.add(new Picker.Option("Rename chat", this::renameChat));
-        if (canArchive()) options.add(new Picker.Option(session.chat.archived() ? "Unarchive chat" : "Archive chat", this::toggleArchive));
-        if (!session.chat.archived() && !session.marks().isEmpty()) {
-            options.add(new Picker.Option("Waypoints…", this::openWaypoints));
+        var items = new ArrayList<Popover.Entry>();
+        if (!wideHeader()) {
+            items.add(Popover.item("Rename chat", this::startRename));
+            if (canArchive()) items.add(Popover.item(session.chat.archived() ? "Unarchive chat" : "Archive chat", this::toggleArchive));
         }
-        pick("Chat actions", options);
+        if (hasExtraActions()) {
+            items.add(Popover.item("Waypoints…", this::openWaypoints));
+        }
+        if (!items.isEmpty()) openPopover(Popover.menu(Popover.Rect.of(more), items).alignRight());
     }
 
     private void openWaypoints() {
-        var options = new ArrayList<Picker.Option>();
+        var items = new ArrayList<Popover.Entry>();
+        String active = session.activeMark();
         for (var name : session.marks())
-            options.add(new Picker.Option(name, () -> session.command(new Session.Request("guide", null, 0, List.of(name)))));
-        options.add(new Picker.Option("Stop navigating", () -> session.command(new Session.Request("guide"))));
-        pick("Waypoints", options);
+            items.add(Popover.item(name, name.equals(active),
+                () -> session.command(new Session.Request("guide", null, 0, List.of(name)))));
+        items.add(Popover.item("Stop navigating", () -> session.command(new Session.Request("guide"))));
+        openPopover(Popover.menu(Popover.Rect.of(more), "Waypoints", items).alignRight());
+    }
+
+    private void openChatMenu(Chats.Chat chat, int mx, int my) {
+        var book = session.book;
+        var latest = book.chats.stream().filter(c -> c.id().equals(chat.id())).findFirst().orElse(chat);
+        var items = List.of(
+            Popover.item("Rename", () -> {
+                if (!session.chat.id().equals(latest.id())) {
+                    if (archived) select(book.session(latest));
+                    else { book.select(latest); select(book.active); }
+                }
+                startRename();
+            }),
+            Popover.item(latest.archived() ? "Unarchive" : "Archive", false, canArchive(latest), () -> {
+                if (session.chat.id().equals(latest.id())) {
+                    toggleArchive();
+                } else {
+                    boolean wasArchived = latest.archived();
+                    book.archive(latest);
+                    if (wasArchived) select(book.active);
+                    else rebuildWidgets();
+                }
+            })
+        );
+        openPopover(Popover.menu(Popover.Rect.point(mx, my), items));
     }
 
     private void select(Session next) {
+        renaming = false;
+        closePopover();
         session = next;
         next.unread = false;
         archived = next.chat.archived();
@@ -134,7 +238,7 @@ final class ChatPanel extends McaiScreen {
         create.leftAlign = true;
         create.setTooltip(tip("Start a new chat"));
 
-        gear = btn(x - 23, y + 6, 18, 20, "", Ui.Kind.GHOST, () -> minecraft.gui.setScreen(new SettingsScreen(this)));
+        gear = btn(x - 23, y + 6, 18, 20, "", Ui.Kind.GHOST, this::openSettings);
         gear.icon = Ui.Icon.GEAR;
         gear.setTooltip(tip("Settings"));
 
@@ -189,6 +293,7 @@ final class ChatPanel extends McaiScreen {
     }
 
     @Override protected void init() {
+        closePopover();
         int marginX = width >= 460 ? 10 : 4;
         int marginY = height >= 260 ? 8 : 4;
         total = Math.min(680, Math.max(Math.min(220, width - 4), width - marginX * 2));
@@ -224,16 +329,25 @@ final class ChatPanel extends McaiScreen {
 
         more = btn(cx + cw - 24, cy + 4, 18, 18, "", Ui.Kind.GHOST, this::openActions);
         more.icon = Ui.Icon.MORE;
-        more.setTooltip(tip("Chat actions"));
+        more.setTooltip(tip("More actions"));
 
-        boolean wideHeader = cw >= 310;
         String archLabel = session.chat.archived() ? "Unarchive" : "Archive";
         int archW = Math.max(46, Ui.width(font, archLabel) + 12);
         int renW = Math.max(42, Ui.width(font, "Rename") + 12);
-        archive = btn(more.getX() - archW - 2, cy + 4, archW, 18, archLabel, Ui.Kind.GHOST, this::toggleArchive);
-        rename = btn(archive.getX() - renW - 2, cy + 4, renW, 18, "Rename", Ui.Kind.GHOST, this::renameChat);
-        show(archive, wideHeader);
-        show(rename, wideHeader);
+        archive = btn(cx + cw - 6 - archW, cy + 4, archW, 18, archLabel, Ui.Kind.GHOST, this::toggleArchive);
+        rename = btn(archive.getX() - renW - 2, cy + 4, renW, 18, "Rename", Ui.Kind.GHOST, this::startRename);
+
+        renameField = addRenderableWidget(new EditBox(uiFont(), cx + 29, cy + 9, 100, 14, Component.literal("Rename chat")));
+        renameField.setBordered(false);
+        renameField.setTextShadow(false);
+        renameField.setTextColor(Ui.INK);
+        renameField.setTextColorUneditable(Ui.MUTED);
+        renameField.setMaxLength(96);
+        renameField.setResponder(v -> renameDraft = v);
+        show(renameField, renaming);
+        renameField.active = renaming;
+        if (renaming) renameField.setValue(renameDraft);
+        layoutHeader();
 
         card = session.pending;
         toolCard = card == null ? session.pendingTool : null;
@@ -260,8 +374,7 @@ final class ChatPanel extends McaiScreen {
         stop.icon = Ui.Icon.STOP;
         stop.setTooltip(tip("Stop current turn"));
 
-        provider = btn(laneX + 6, footerY + 1, 60, 18, "", Ui.Kind.CHIP, () -> pick("Tool", session.providers.stream()
-            .map(p -> new Picker.Option(p.label, () -> session.choose(p))).toList()));
+        provider = btn(laneX + 6, footerY + 1, 60, 18, "", Ui.Kind.CHIP, this::selectProvider);
         provider.chevron = true;
         provider.leftAlign = true;
         provider.setTooltip(tip("Start a new chat to switch tools after sending a message."));
@@ -308,14 +421,49 @@ final class ChatPanel extends McaiScreen {
             setFocused(input);
         });
 
-        if (!session.chat.archived()) setInitialFocus(input);
+        if (renaming) setInitialFocus(renameField);
+        else if (!session.chat.archived()) setInitialFocus(input);
         tick();
+    }
+
+    private void layoutHeader() {
+        boolean wide = wideHeader();
+        boolean showMore = hasExtraActions() || !wide;
+        int rightEdge = cx + cw - 6;
+        if (showMore) {
+            more.setX(rightEdge - 18);
+            rightEdge = more.getX() - 2;
+        }
+        show(more, showMore);
+
+        String archLabel = session.chat.archived() ? "Unarchive" : "Archive";
+        archive.label(archLabel);
+        int archW = Math.max(46, Ui.width(font, archLabel) + 12);
+        int renW = Math.max(42, Ui.width(font, "Rename") + 12);
+        if (wide) {
+            archive.setWidth(archW);
+            archive.setX(rightEdge - archW);
+            rightEdge = archive.getX() - 2;
+            rename.setWidth(renW);
+            rename.setX(rightEdge - renW);
+            rightEdge = rename.getX() - 2;
+        }
+        show(archive, wide);
+        show(rename, wide);
+
+        int titleRight = rightEdge - 4;
+        renameBoxLeft = cx + 25;
+        renameBoxWidth = Math.max(48, Math.min(220, titleRight - renameBoxLeft));
+        renameField.setX(renameBoxLeft + 4);
+        renameField.setY(cy + 9);
+        renameField.setWidth(Math.max(24, renameBoxWidth - 8));
     }
 
     @Override public void tick() {
         var shownToolCard = session.pending == null ? session.pendingTool : null;
         if (revision != session.book.revision || card != session.pending || toolCard != shownToolCard) { rebuildWidgets(); return; }
         refreshRows();
+        layoutHeader();
         if (minecraft.player == null || minecraft.level == null) return;
         boolean idle = canArchive();
         if (session.canSend() && input.getValue().isEmpty() && !session.draft.isEmpty()) input.setValue(session.draft);
@@ -464,7 +612,18 @@ final class ChatPanel extends McaiScreen {
         scroll = Math.clamp(scroll + pixels, 0, maxScroll());
     }
 
-    @Override public boolean keyPressed(KeyEvent event) {
+    @Override boolean onKeyPressed(KeyEvent event) {
+        if (renaming) {
+            if (event.isConfirmation() || event.key() == InputConstants.KEY_TAB) {
+                finishRename(true);
+                return true;
+            }
+            if (event.isEscape()) {
+                finishRename(false);
+                return true;
+            }
+            return super.onKeyPressed(event);
+        }
         if ((card != null || toolCard != null) && event.isConfirmation()) return true;
         if (event.isConfirmation() && input.isFocused() && !event.hasShiftDown()) {
             if (session.canSend()) submit();
@@ -474,10 +633,10 @@ final class ChatPanel extends McaiScreen {
             scrollBy((event.key() == InputConstants.KEY_PAGEUP ? 1 : -1) * Math.max(24, viewHeight() - 16));
             return true;
         }
-        return super.keyPressed(event);
+        return super.onKeyPressed(event);
     }
 
-    @Override public boolean mouseScrolled(double mx, double my, double dx, double dy) {
+    @Override boolean onMouseScrolled(double mx, double my, double dx, double dy) {
         double pixels = Math.clamp(dy * 12.0, -36.0, 36.0);
         if (shown(input) && input.isMouseOver(mx, my)) {
             input.setScrollAmount(input.scrollAmount() - pixels);
@@ -500,7 +659,33 @@ final class ChatPanel extends McaiScreen {
         return false;
     }
 
-    @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+    @Override boolean onMouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (renaming) {
+            if (inRenameBox(event.x(), event.y())) {
+                super.onMouseClicked(event, doubleClick);
+                setFocused(renameField);
+                return true;
+            }
+            boolean hitRenameBtn = shown(rename) && rename.isMouseOver(event.x(), event.y());
+            finishRename(true);
+            if (hitRenameBtn) return true;
+        }
+        if (sidebarOpen && event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
+            for (int i = 0; i < chatButtons.size(); i++) {
+                var b = chatButtons.get(i);
+                if (event.x() >= b.getX() && event.x() < b.getX() + b.getWidth()
+                        && event.y() >= b.getY() && event.y() < b.getY() + b.getHeight()) {
+                    openChatMenu(chatRows.get(i), (int) event.x(), (int) event.y());
+                    return true;
+                }
+            }
+        }
+        if (!renaming && event.button() == InputConstants.MOUSE_BUTTON_LEFT
+                && event.x() >= titleHitLeft && event.x() < titleHitRight
+                && event.y() >= cy + 4 && event.y() < cy + 22) {
+            startRename();
+            return true;
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && maxScroll() > 0
                 && event.x() >= cx + cw - 11 && event.x() < cx + cw - 1
                 && event.y() >= viewTop && event.y() < viewTop + viewHeight()) {
@@ -520,7 +705,7 @@ final class ChatPanel extends McaiScreen {
                 }
             }
         }
-        if (super.mouseClicked(event, doubleClick)) return true;
+        if (super.onMouseClicked(event, doubleClick)) return true;
         if (!session.chat.archived() && card == null && toolCard == null && event.button() == InputConstants.MOUSE_BUTTON_LEFT
                 && event.x() >= laneX && event.x() < laneX + laneW
                 && event.y() >= composerY && event.y() < composerY + composerH - 24) {
@@ -535,14 +720,14 @@ final class ChatPanel extends McaiScreen {
         scroll = (1.0 - Math.clamp(fraction, 0.0, 1.0)) * maxScroll();
     }
 
-    @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (dragOffset < 0) return super.mouseDragged(event, dx, dy);
+    @Override boolean onMouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (dragOffset < 0) return super.onMouseDragged(event, dx, dy);
         dragThumb(event.y());
         return true;
     }
 
-    @Override public boolean mouseReleased(MouseButtonEvent event) {
-        if (dragOffset < 0) return super.mouseReleased(event);
+    @Override boolean onMouseReleased(MouseButtonEvent event) {
+        if (dragOffset < 0) return super.onMouseReleased(event);
         dragOffset = -1;
         return true;
     }
@@ -639,9 +824,23 @@ final class ChatPanel extends McaiScreen {
         Ui.panel(g, cx, cy, cw, ch, Ui.CANVAS, Ui.BORDER_STRONG);
         g.fill(cx + 1, cy + HEADER_H, cx + cw - 1, cy + HEADER_H + 1, Ui.DIVIDER);
 
-        int titleRight = shown(rename) ? rename.getX() - 6 : more.getX() - 6;
+        int titleRight = shown(rename) ? rename.getX() - 6 : shown(more) ? more.getX() - 6 : cx + cw - 10;
         int titleMax = Math.max(24, titleRight - (cx + 28));
-        Ui.drawBold(g, font, Ui.fitBold(font, session.chat.title(), titleMax), cx + 28, cy + 9, Ui.INK);
+        if (renaming) {
+            titleHitLeft = titleHitRight = 0;
+            Ui.panel(g, renameBoxLeft, cy + 4, renameBoxWidth, 18, Ui.INPUT_BG,
+                renameField.isFocused() ? Ui.FOCUS_RING : Ui.BORDER_STRONG);
+        } else {
+            String shownTitle = Ui.fitBold(font, session.chat.title(), titleMax);
+            int tw = Math.min(titleMax, Math.max(24, Ui.boldWidth(font, shownTitle)));
+            titleHitLeft = cx + 25;
+            titleHitRight = Math.min(titleRight, cx + 28 + tw + 4);
+            if (mx >= titleHitLeft && mx < titleHitRight && my >= cy + 4 && my < cy + 22) {
+                Ui.pill(g, titleHitLeft, cy + 4, titleHitRight - titleHitLeft, 18, Ui.HOVER, 0);
+                g.requestCursor(CursorTypes.POINTING_HAND);
+            }
+            Ui.drawBold(g, font, shownTitle, cx + 28, cy + 9, Ui.INK);
+        }
 
         if (builtCount != session.history.size() || builtWidth != laneW || builtSession != session) rebuildTimeline();
         else if (builtStreamVersion != session.streamVersion) updateStreamingTurn();
@@ -809,12 +1008,7 @@ final class ChatPanel extends McaiScreen {
             String st = todo.status() == null ? "" : todo.status();
             switch (st) {
                 case "completed" -> {
-                    int ix = laneX + 9, iy = ry + 2;
-                    g.fill(ix, iy + 2, ix + 1, iy + 3, Ui.STATUS_DONE);
-                    g.fill(ix + 1, iy + 3, ix + 2, iy + 4, Ui.STATUS_DONE);
-                    g.fill(ix + 2, iy + 2, ix + 3, iy + 3, Ui.STATUS_DONE);
-                    g.fill(ix + 3, iy + 1, ix + 4, iy + 2, Ui.STATUS_DONE);
-                    g.fill(ix + 4, iy, ix + 5, iy + 1, Ui.STATUS_DONE);
+                    Ui.drawCheck(g, laneX + 9, ry + 2, Ui.STATUS_DONE);
                     Ui.draw(g, font, Ui.fit(font, todo.text(), textW), textX, ry, Ui.MUTED);
                 }
                 case "in_progress" -> {

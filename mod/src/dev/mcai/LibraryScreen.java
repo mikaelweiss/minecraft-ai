@@ -51,6 +51,7 @@ final class LibraryScreen extends McaiScreen {
     }
 
     @Override protected void init() {
+        closePopover();
         w = Math.min(700,width-12);
         h = Math.min(440,height-12);
         x = (width-w)/2;
@@ -82,9 +83,11 @@ final class LibraryScreen extends McaiScreen {
         int end = x+w-8;
         if (!loaded) {
             end -= 77;
-            button(end,y+25,77,"New Folder",() -> prompt("New Folder","",name -> {
+            int folderX = end;
+            button(folderX,y+25,77,"New Folder",() -> prompt(new Popover.Rect(folderX,y+25,77,18),"New Folder","",name -> {
                 contents.library.folder(dir,name);
                 query = "";
+                rebuildWidgets();
             }));
         }
         var search = addRenderableWidget(new EditBox(font,x+106,y+25,end-x-112,18,Component.literal("Search")));
@@ -276,13 +279,15 @@ final class LibraryScreen extends McaiScreen {
             if (targets.isEmpty() && entry.schematic()==null) load(entry);
         } else if (targets.size()==1) unload(targets.getFirst());
         else if (!targets.isEmpty()) {
-            var options = new ArrayList<Picker.Option>();
+            var options = new ArrayList<Popover.Entry>();
             for (var target : targets) {
                 var p = target.placement();
                 String title = p==null ? target.name() : target.detail()+" · "+p.getHashId().toString().substring(0,8)+" · "+target.name();
-                options.add(new Picker.Option(title,() -> unload(target)));
+                options.add(Popover.item(title,() -> { unload(target); refresh(); }));
             }
-            minecraft.gui.setScreen(new Picker(this,"Unload placement",options));
+            int actionW = font.width(item.action)+10;
+            var anchor = new Popover.Rect(item.box.x+item.box.w-actionW-2,item.box.y+2,actionW,15);
+            openPopover(Popover.menu(anchor,"Unload placement",options).alignRight());
             return;
         }
         refresh();
@@ -302,8 +307,8 @@ final class LibraryScreen extends McaiScreen {
         }
     }
 
-    private void prompt(String title,String value,TextPrompt.Save save) {
-        minecraft.gui.setScreen(new TextPrompt(this,title,value,save));
+    private void prompt(Popover.Rect anchor,String title,String value,Popover.Save save) {
+        openPopover(Popover.input(this,anchor,title,value,save));
     }
 
     private void manage(String action,String... args) throws IOException {
@@ -318,44 +323,47 @@ final class LibraryScreen extends McaiScreen {
         catch (IOException e) { status = e.getMessage(); }
     }
 
-    private void options(Entry entry) {
-        var options = new ArrayList<Picker.Option>();
+    private void options(Entry entry,Popover.Rect anchor) {
+        var options = new ArrayList<Popover.Entry>();
         var p = entry.placement();
         if (p!=null) {
             String id = p.getHashId().toString();
-            options.add(new Picker.Option(p.isEnabled() ? "Disable Placement" : "Enable Placement",
-                () -> action(p.isEnabled() ? "hide" : "show",id)));
-            options.add(new Picker.Option("Move to Player",() -> {
+            options.add(Popover.item(p.isEnabled() ? "Disable Placement" : "Enable Placement",
+                () -> { action(p.isEnabled() ? "hide" : "show",id); refresh(); }));
+            options.add(Popover.item("Move to Player",() -> {
                 var d = minecraft.player.blockPosition().subtract(p.getOrigin());
                 action("move",id,""+d.getX(),""+d.getY(),""+d.getZ());
+                refresh();
             }));
-            options.add(new Picker.Option("Move to Coordinates",() -> prompt("Placement origin (X Y Z)",
+            options.add(Popover.item("Move to Coordinates",() -> prompt(anchor,"Placement origin (X Y Z)",
                 p.getOrigin().toShortString().replace(",",""),value -> {
                     var pos = value.split("[, ]+");
                     if (pos.length!=3) throw new IOException("Enter X Y Z");
                     manage("move",id,""+(Integer.parseInt(pos[0])-p.getOrigin().getX()),
                         ""+(Integer.parseInt(pos[1])-p.getOrigin().getY()),""+(Integer.parseInt(pos[2])-p.getOrigin().getZ()));
+                    refresh();
                 })));
-            options.add(new Picker.Option("Rotate 90°",() -> action("rotate",id,"90")));
-            options.add(new Picker.Option("Unload",() -> unload(entry)));
+            options.add(Popover.item("Rotate 90°",() -> { action("rotate",id,"90"); refresh(); }));
+            options.add(Popover.item("Unload",() -> { unload(entry); refresh(); }));
         } else if (loaded) {
-            options.add(new Picker.Option("Unload",() -> unload(entry)));
+            options.add(Popover.item("Unload",() -> { unload(entry); refresh(); }));
         } else {
-            if (entry.folder()) options.add(new Picker.Option("Open",() -> browse(entry.path(),false)));
-            else options.add(new Picker.Option("Load Schematic",() -> load(entry)));
-            options.add(new Picker.Option("Rename",() -> prompt(entry.folder() ? "Rename folder" : "Rename schematic",
+            if (entry.folder()) options.add(Popover.item("Open",() -> browse(entry.path(),false)));
+            else options.add(Popover.item("Load Schematic",() -> { load(entry); refresh(); }));
+            options.add(Popover.item("Rename",() -> prompt(anchor,entry.folder() ? "Rename folder" : "Rename schematic",
                 entry.name(),name -> {
                     Path path = entry.path();
                     contents.move(path,path.getParent(),name);
                     if (dir.startsWith(path)) dir = path.resolveSibling(name).resolve(path.relativize(dir));
                     query = "";
+                    rebuildWidgets();
                 })));
-            options.add(new Picker.Option("Move",() -> { moving = entry.path(); browse(root(),false); }));
+            options.add(Popover.item("Move",() -> { moving = entry.path(); browse(root(),false); }));
         }
-        minecraft.gui.setScreen(new Picker(this,fit(entry.name(),Math.min(330,width-44)),options));
+        openPopover(Popover.menu(anchor,entry.name(),options));
     }
 
-    @Override public boolean mouseScrolled(double mx,double my,double dx,double dy) {
+    @Override boolean onMouseScrolled(double mx,double my,double dx,double dy) {
         if (!columnView) {
             wheel -= dy;
             if (Math.abs(wheel)>=3) { turn(wheel>0 ? 1 : -1); wheel = 0; }
@@ -386,8 +394,8 @@ final class LibraryScreen extends McaiScreen {
         return null;
     }
 
-    @Override public boolean mouseClicked(MouseButtonEvent e,boolean twice) {
-        if (super.mouseClicked(e,twice)) return true;
+    @Override boolean onMouseClicked(MouseButtonEvent e,boolean twice) {
+        if (super.onMouseClicked(e,twice)) return true;
         if (e.button()==InputConstants.MOUSE_BUTTON_LEFT) {
             for (var link : links) if (link.box.contains(e.x(),e.y())) {
                 browse(link.path,false);
@@ -397,7 +405,7 @@ final class LibraryScreen extends McaiScreen {
         var item = itemAt(e.x(),e.y());
         if (item==null) return false;
         if (e.button()==InputConstants.MOUSE_BUTTON_RIGHT && moving==null) {
-            options(item.entry);
+            options(item.entry,Popover.Rect.point((int) e.x(),(int) e.y()));
             return true;
         }
         if (e.button()!=InputConstants.MOUSE_BUTTON_LEFT) return false;
@@ -408,14 +416,14 @@ final class LibraryScreen extends McaiScreen {
         return true;
     }
 
-    @Override public boolean mouseDragged(MouseButtonEvent e,double dx,double dy) {
-        if (pressed==null) return super.mouseDragged(e,dx,dy);
+    @Override boolean onMouseDragged(MouseButtonEvent e,double dx,double dy) {
+        if (pressed==null) return super.onMouseDragged(e,dx,dy);
         if (!loaded && moving==null && Math.hypot(e.x()-downX,e.y()-downY)>4) setDragging(true);
         return true;
     }
 
-    @Override public boolean mouseReleased(MouseButtonEvent e) {
-        if (pressed==null || e.button()!=InputConstants.MOUSE_BUTTON_LEFT) return super.mouseReleased(e);
+    @Override boolean onMouseReleased(MouseButtonEvent e) {
+        if (pressed==null || e.button()!=InputConstants.MOUSE_BUTTON_LEFT) return super.onMouseReleased(e);
         var entry = pressed.entry;
         boolean dragged = isDragging();
         setDragging(false);
@@ -427,7 +435,7 @@ final class LibraryScreen extends McaiScreen {
             var item = itemAt(e.x(),e.y());
             if (item==null || !entry.equals(item.entry)) return true;
             if (entry.folder()) browse(entry.path(),false);
-            else options(entry);
+            else options(entry,Popover.Rect.point((int) e.x(),(int) e.y()));
         }
         return true;
     }
