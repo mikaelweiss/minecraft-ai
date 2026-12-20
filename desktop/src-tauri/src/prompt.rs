@@ -6,7 +6,7 @@ pub fn build_system_prompt(workspace: &Path, sim_dir: &Path) -> String {
 Workspace: {workspace} (your working directory; files here persist across turns).
 Test world: {sim_dir}, already configured via MCAI_SIM_DIR. Every `mcai sim` command controls this conversation's dedicated headless Minecraft server (superflat, peaceful, RCON, Fabric+Carpet).
 
-Tools (`mcai` on PATH; `skills/minecraft-ai/SKILL.md` documents every command and flag):
+Tools (`mcai` on PATH; any command takes `--help`, and the minecraft-ai skill documents every command and flag):
 - `mcai build <file> [--out out]`: compiles a build (.ts, .litematic, .schem, .nbt, .mcfunction), renders annotated.png and orthographic/isometric views into `out/`, lints it, and writes `out/build.litematic`, `out/build.nbt`, `out/build.mcfunction`, and `out/manifest.json`.
 - `mcai inspect <file> [--y N | --slice-x N | --slice-z N | --cutaway-y N | --focus path | --out out]`: prints an ASCII slice or renders a focused view of any supported build or schematic file.
 - `mcai render <file> --eye x,y,z --look x,y,z [--out view.png]`: renders a first-person perspective PNG.
