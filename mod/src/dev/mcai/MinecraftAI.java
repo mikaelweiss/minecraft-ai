@@ -101,6 +101,7 @@ final class Session {
     final List<Agent.Message> history = new ArrayList<>();
     final List<Agent.Provider> providers;
     final Placements placements;
+    final ActionHistory actionHistory;
     final Creative creative = new Creative();
     final Map<Agent.Provider,List<Models.Model>> models;
     Agent.Provider tool;
@@ -148,12 +149,14 @@ final class Session {
         if (tool == null) tool = providers.contains(book.settings.tool) ? book.settings.tool
             : providers.isEmpty() ? null : providers.getFirst();
         placements = new Placements(dir);
+        actionHistory = new ActionHistory(dir);
         var initialTool = tool;
         Thread.startVirtualThread(() -> {
             try {
                 Workspace.prepare(dir);
                 var messages = Chats.history(dir);
                 placements.load(chat.archived() && !chat.retained());
+                actionHistory.load();
                 var path = dir.resolve("guide.json");
                 var saved = Files.exists(path) ? Workspace.JSON.fromJson(Files.readString(path), Guide.class) : guide;
                 String savedSid = null;
@@ -266,8 +269,14 @@ final class Session {
                     streamVersion++;
                     if (!partial.isEmpty()) {
                         history.add(new Agent.Message(tool.label, partial));
+                        actionHistory.attachTurn(history.size() - 1);
                         save();
                     }
+                }
+                if (actionHistory.hasCurrentTurnActions()) {
+                    history.add(new Agent.Message(tool.label, ""));
+                    actionHistory.attachTurn(history.size() - 1);
+                    save();
                 }
                 status = "Stopped";
             } else {
@@ -284,7 +293,7 @@ final class Session {
         deny("World changed");
     }
 
-    private Map<String,Object> context() throws IOException {
+    private Map<String,Object> context(List<String> undoNotes) throws IOException {
         var info = new LinkedHashMap<String,Object>();
         var level = mc.level;
         var local = mc.getSingleplayerServer();
@@ -316,6 +325,7 @@ final class Session {
         info.put("schematics", Placements.list());
         Path snapshot = dir.resolve("snapshot.txt");
         if (Files.exists(snapshot)) info.put("snapshot", Files.readString(snapshot));
+        if (undoNotes != null && !undoNotes.isEmpty()) info.put("recentUndos", undoNotes);
         return info;
     }
 
@@ -392,14 +402,15 @@ final class Session {
             history.add(error);
             return;
         }
-        start(context);
+        start(context, List.of());
     }
 
     boolean send(String question) {
         if (!canSend() || question.isBlank()) return false;
+        var undoNotes = actionHistory.pendingUiNotes();
         String context;
         try {
-            context = Workspace.JSON.toJson(context());
+            context = Workspace.JSON.toJson(context(undoNotes));
             Workspace.write(dir.resolve("context.json"), context);
         } catch (IOException ex) { status = ex.getMessage(); return false; }
         target = Area.focus(mc);
@@ -418,13 +429,15 @@ final class Session {
                 draft = question;
                 return false;
             }
+            if (!partial.isEmpty()) actionHistory.attachTurn(history.size() - 2);
             if (!streaming.isEmpty()) {
                 streaming.setLength(0);
                 streamVersion++;
             }
             flushedPartial = partial.isEmpty() ? null : partial;
             status = "Steering " + tool.label + "…";
-            live.send(Agent.liveTurn(null, context, question));
+            actionHistory.clearPendingUiNotes();
+            live.send(Agent.liveTurn(null, context, undoNotes, question));
             return true;
         }
         history.add(new Agent.Message("You", question));
@@ -433,20 +446,22 @@ final class Session {
             draft = question;
             return false;
         }
-        start(context);
+        actionHistory.clearPendingUiNotes();
+        start(context, undoNotes);
         return true;
     }
 
-    private void start(String context) {
+    private void start(String context, List<String> undoNotes) {
         handled = false;
         published = false;
         updated = null;
         canceled.clear();
         clearAbortedUpdate();
-        startLive(context);
+        actionHistory.beginTurn();
+        startLive(context, undoNotes);
     }
 
-    private void startLive(String context) {
+    private void startLive(String context, List<String> undoNotes) {
         var provider = tool;
         if (provider == null) {
             status = "Install Codex, Claude Code or agy.";
@@ -534,7 +549,7 @@ final class Session {
         activity = "";
         status = provider.label + " is working…";
         var earlier = seedHistory ? history.subList(0, history.size() - 1) : null;
-        live.send(Agent.liveTurn(earlier, context, question));
+        live.send(Agent.liveTurn(earlier, context, undoNotes, question));
     }
 
     private LiveSession openLive(Agent.Provider provider, Models.Choice choice, Agent.Access access, String sysPrompt,
@@ -598,6 +613,7 @@ final class Session {
                 text = text.substring(flushedPartial.length()).strip();
             if (!text.isEmpty()) {
                 history.add(new Agent.Message(tool.label, stripTitle(text)));
+                actionHistory.attachTurn(history.size() - 1);
                 save();
             }
             flushedPartial = null;
@@ -619,6 +635,7 @@ final class Session {
             }
             status = "Request failed";
             history.add(new Agent.Message("Error", errorMsg));
+            actionHistory.attachTurn(history.size() - 1);
             save();
             markUnread();
             return;
@@ -627,6 +644,11 @@ final class Session {
             status = "Stopped";
             if (!text.isEmpty()) {
                 history.add(new Agent.Message(tool.label, text));
+                actionHistory.attachTurn(history.size() - 1);
+                save();
+            } else if (actionHistory.hasCurrentTurnActions()) {
+                history.add(new Agent.Message(tool.label, ""));
+                actionHistory.attachTurn(history.size() - 1);
                 save();
             }
             return;
@@ -634,10 +656,19 @@ final class Session {
         liveCompletedTurn = true;
         text = stripTitle(text);
         status = "Reply ready";
-        if (!text.isEmpty()) history.add(new Agent.Message(tool.label, text));
         if (published && !handled) {
-            try { request(new Request("preview"), jobDimension, target); }
-            catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
+            try {
+                BlockPos previewAnchor = target != null ? target : Area.focus(mc);
+                String previewDim = jobDimension != null ? jobDimension : Area.dimension(mc);
+                status = show(previewDim, previewAnchor, Placements.pose(dir, List.of()));
+            } catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
+        }
+        if (!text.isEmpty()) {
+            history.add(new Agent.Message(tool.label, text));
+            actionHistory.attachTurn(history.size() - 1);
+        } else if (actionHistory.hasCurrentTurnActions()) {
+            history.add(new Agent.Message(tool.label, ""));
+            actionHistory.attachTurn(history.size() - 1);
         }
         save();
         if (!text.isEmpty()) markUnread();
@@ -721,10 +752,54 @@ final class Session {
     }
 
     private String show(String dimension, BlockPos anchor, Preview.Pose pose) throws IOException {
-        var id = placements.submit(dir, Library.saved(dir).name(), dimension, anchor, pose);
+        var saved = Library.saved(dir);
+        if (pose != null) Placements.rotation(pose.rotation());
+        var id = placements.submit(dir, saved.name(), dimension, anchor, pose);
         handled = true;
         String result = mc.level != null && dimension.equals(Area.dimension(mc)) ? placements.restore(this) : null;
+        var loaded = Placements.find(id);
+        actionHistory.recordPreview(id, chat.id(), saved.name(), placements.file(id), dimension,
+            loaded != null ? Area.xyz(loaded.getOrigin()) : null,
+            loaded != null ? loaded.getRotation().ordinal() * 90 : null);
         return (result == null ? "Preview queued for " + dimension + " at " + anchor.toShortString() : result) + " · " + id;
+    }
+
+    void clearUpdatedIfMatches(String name) {
+        if (updated != null && updated.name().equals(name)) updated = null;
+    }
+
+    void undoTurn(int messageIndex) {
+        if (chat.archived() || closed || busy || capturing || creative.editing || pending != null || pendingTool != null) return;
+        var entries = actionHistory.forMessage(messageIndex);
+        var todo = new ArrayList<ActionHistory.Entry>();
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            if (!entries.get(i).undone) todo.add(entries.get(i));
+        }
+        if (todo.isEmpty()) return;
+        var undoneLabels = new ArrayList<String>();
+        for (var entry : todo) {
+            try {
+                actionHistory.undoEntry(this, entry, "ui");
+                undoneLabels.add(entry.label);
+            } catch (Exception ex) {
+                if (!undoneLabels.isEmpty()) {
+                    actionHistory.addUiUndoNote("Player undid: " + String.join(", ", undoneLabels));
+                }
+                status = "Cannot undo: " + Objects.toString(ex.getMessage(), "Failed");
+                return;
+            }
+        }
+        actionHistory.addUiUndoNote("Player undid: " + String.join(", ", undoneLabels));
+        status = undoneLabels.size() == 1 ? "Undid: " + undoneLabels.getFirst()
+            : "Undid " + undoneLabels.size() + " changes";
+    }
+
+    void undoBlocks() {
+        var req = new Request("undo-blocks");
+        try {
+            if (chat.archived() || closed) throw new IOException("Chat is closed");
+            creative.edit(this, req, true);
+        } catch (Exception ex) { error(req, ex); }
     }
 
     boolean canBuild() {
@@ -735,7 +810,6 @@ final class Session {
     BlockPos anchor() { return pendingAnchor; }
 
     private void request(Request req, String dimension, BlockPos anchor) throws IOException {
-        if (req.action.equals("preview") || req.action.equals("update") || req.action.equals("gallery")) handled = true;
         if (pending != null) throw new IOException("Another action is awaiting confirmation");
         pendingAnchor = anchor;
         var permission = Permission.prepare(this, req, dimension);
@@ -823,11 +897,6 @@ final class Session {
                 canceled.add(cancelKey(permission.request()));
                 if (permission.placement() != null)
                     canceled.add(permission.request().action() + ":" + permission.placement().getHashId());
-                if (permission.update() != null) {
-                    canceled.add("update:" + permission.name());
-                    for (var p : permission.update().placements()) canceled.add("update:" + p.id());
-                    recordAbortedUpdate(permission.update(), true);
-                }
             }
             deny("Canceled");
             return;
@@ -843,25 +912,11 @@ final class Session {
     }
 
     private void perform(Permission permission) throws IOException {
-        if (permission.update()==null) {
-            execute(permission.request(),permission.dimension());
-            return;
-        }
-        try {
-            permission.update().apply(this);
-        } catch (Exception ex) {
-            if (talking()) recordAbortedUpdate(permission.update(), false);
-            throw ex;
-        }
-        clearAbortedUpdate();
-        updated = new Library.Saved(permission.name(),permission.update().draft());
-        status = "Updated " + permission.name();
-        reply(permission.request(),status + ". The file and linked placements are up to date.");
+        execute(permission.request(), permission.dimension(), pendingAnchor != null ? pendingAnchor : Area.focus(mc));
     }
 
     private void deny(String message) {
         if (pending == null) return;
-        if (talking() && pending.update() != null) recordAbortedUpdate(pending.update(), false);
         var req = pending.request();
         pending = null;
         error(req, new IOException(message));
@@ -889,14 +944,15 @@ final class Session {
         try {
             if (chat.archived() || closed) throw new IOException("Chat is closed");
             String dimension = talking() && req.id != null ? jobDimension : Area.dimension(mc);
+            BlockPos anchor = talking() && target != null ? target : Area.focus(mc);
             if (talking()) checkGuardrails(req);
             if (Permission.ACTIONS.contains(req.action))
-                request(req, dimension, talking() ? target : Area.focus(mc));
-            else execute(req, dimension);
+                request(req, dimension, anchor);
+            else execute(req, dimension, anchor);
         } catch (Exception ex) { error(req, ex); }
     }
 
-    private void execute(Request req, String dimension) {
+    private void execute(Request req, String dimension, BlockPos anchor) {
         try {
             var args = req.args;
             String here = Area.dimension(mc);
@@ -905,7 +961,7 @@ final class Session {
                     if (!dimension.equals(here)) throw new IllegalStateException("Player changed dimensions");
                     capture(true, req);
                 }
-                case "status" -> reply(req, context());
+                case "status" -> reply(req, context(null));
                 case "mark", "guide" -> {
                     String name = args.isEmpty() ? null : args.getFirst();
                     if (req.action.equals("mark")) {
@@ -932,21 +988,49 @@ final class Session {
                     handled = false;
                     reply(req,file.toString());
                 }
+                case "update" -> {
+                    if (!dimension.equals(here)) throw new IllegalStateException("Switch back to " + dimension);
+                    handled = true;
+                    var upd = SchematicUpdate.prepare(this, args);
+                    String entryId = UUID.randomUUID().toString();
+                    List<ActionHistory.FileBackup> backups;
+                    try {
+                        backups = upd.apply(this, entryId);
+                    } catch (Exception ex) {
+                        if (talking()) recordAbortedUpdate(upd, false);
+                        throw ex;
+                    }
+                    var placementIds = upd.placements().stream().map(p -> p.id().toString()).toList();
+                    actionHistory.recordUpdate(entryId, upd.name(), dimension, backups, placementIds);
+                    clearAbortedUpdate();
+                    updated = new Library.Saved(upd.name(), upd.draft());
+                    status = "Updated " + upd.name();
+                    reply(req, status + ". The file and linked placements are up to date.");
+                }
                 case "preview" -> {
-                    status = show(dimension, anchor(), Placements.pose(dir,args));
+                    status = show(dimension, anchor, Placements.pose(dir, args));
                     Workspace.reply(dir, req.id, true, status);
                 }
                 case "schematics", "library", "load", "gallery", "move", "rotate", "hide", "show", "unload" -> {
                     if (!dimension.equals(here) && !req.action.equals("schematics") && !req.action.equals("library"))
                         throw new IllegalStateException("Switch back to " + dimension);
-                    Object result = Placements.manage(this, req.action, args);
+                    Object result = Placements.manage(this, req.action, args, dimension);
                     if (req.action.equals("hide") || req.action.equals("unload") || req.action.equals("gallery")) handled = true;
                     reply(req, result);
                 }
-                case "place", "undo" -> {
-                    if (!dimension.equals(here) || req.action.equals("undo") && req.id != null)
-                        throw new IllegalStateException("Use Undo in the original dimension.");
-                    creative.edit(this, req, req.action.equals("undo"));
+                case "history" -> {
+                    if (!args.isEmpty()) throw new IllegalArgumentException("Usage: history");
+                    reply(req, actionHistory.summary());
+                }
+                case "undo" -> {
+                    if (!args.isEmpty()) throw new IllegalArgumentException("Usage: undo");
+                    var result = actionHistory.undoLatest(this);
+                    status = result.message();
+                    reply(req, result);
+                }
+                case "place" -> {
+                    if (!dimension.equals(here)) throw new IllegalStateException("Switch back to " + dimension);
+                    creative.edit(this, req, false);
                 }
                 default -> {
                     boolean playerInventory = req.action.equals("inventory") && args.size() == 1 && args.getFirst().equals("player");

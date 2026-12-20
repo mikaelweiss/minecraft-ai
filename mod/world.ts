@@ -51,7 +51,7 @@ Marks & HUD guide:
   Displays a saved mark's coordinates and live delta on the player's actionbar HUD while in that dimension, or clears the active guide when NAME is omitted.
   Returns: { marks, active }.
 
-Schematics & Litematica placements (actions requiring confirmation pause up to 10 minutes for in-chat approval unless bypass is enabled):
+Schematics & Litematica placements (reversible placement actions apply immediately and are logged in history.json; place requires in-chat confirmation and pauses up to 10 minutes unless bypass is enabled):
 - schematics
   Lists all loaded Litematica placements (with UUIDs, origins, rotations, mirror, locked/enabled state, region count), loaded schematic files, and saved placement plans across open chats.
   Returns: { loaded, schematics, saved }.
@@ -59,38 +59,44 @@ Schematics & Litematica placements (actions requiring confirmation pause up to 1
   Lists all .litematic files in the Litematica schematics directory.
   Returns: sorted array of relative .litematic paths.
 - save [--new] NAME
-  Saves out/build.litematic as <library>/Minecraft AI/<NAME>.litematic and records out/saved.json. Rejects generic names, path separators, and names already in the library; requires --new when any placement, saved plan, or out/saved.json exists; refuses fallback saves after a failed or canceled update in the same turn. When a reply finishes after save with no subsequent preview, update, hide, or unload, the mod automatically requests a preview.
+  Saves out/build.litematic as <library>/Minecraft AI/<NAME>.litematic and records out/saved.json. Rejects generic names, path separators, and names already in the library; requires --new when any placement, saved plan, or out/saved.json exists; refuses fallback saves after a failed update in the same turn. When a reply finishes after save with no subsequent preview, update, hide, unload, or gallery, the mod loads a preview automatically.
   Returns: relative library path string.
 - update ID_OR_FILE
-  Replaces an existing library schematic (and matching workspace preview copies) in place from out/build.litematic, preserving its metadata name and reloading all linked Litematica placements. ID_OR_FILE is a placement UUID from schematics or a relative path from library. Requires matching region names, unlocked placements, no unsaved Litematica edits, and in-chat confirmation (unless bypass is enabled).
+  Backs up the existing library schematic (and matching workspace preview copies) into history/backups/, replaces them in place from out/build.litematic while preserving metadata name, and reloads all linked Litematica placements. ID_OR_FILE is a placement UUID from schematics or a relative path from library. Requires matching region names, unlocked placements, and no unsaved Litematica edits; recorded in history.json.
   Returns: status string.
 - preview [X Y Z [ROTATION]]
-  Loads out/build.litematic (matching out/saved.json, single-region, zero-based, up to 262,144 blocks) as a Litematica placement. Places its post-rotation minimum corner at X Y Z with clockwise ROTATION, or reads out/placement.json ({"x":0,"y":64,"z":0,"rotation":0}), or auto-fits near the request's target block. Requires in-chat confirmation (unless bypass is enabled).
+  Loads out/build.litematic (matching out/saved.json, single-region, zero-based, up to 262,144 blocks) as a Litematica placement. Places its post-rotation minimum corner at X Y Z with clockwise ROTATION, or reads out/placement.json ({"x":0,"y":64,"z":0,"rotation":0}), or auto-fits near the request's target block; recorded in history.json.
   Returns: status string with origin, rotation, conflict count, and placement UUID.
 - load FILE X Y Z [ROTATION]
-  Loads a library .litematic FILE at origin (X, Y, Z) with clockwise ROTATION (default 0). Requires in-chat confirmation (unless bypass is enabled).
+  Loads a library .litematic FILE at origin (X, Y, Z) with clockwise ROTATION (default 0); recorded in history.json.
   Returns: new placement UUID string.
 - gallery FILE...
-  Loads workspace or library .litematic files as Litematica placements in a row beside the player with a 4-block gap, each named "Option N: <name>", so the player can walk among them to compare options. Replaces any active gallery in this chat. Requires in-chat confirmation (unless bypass is enabled).
+  Loads workspace or library .litematic files as Litematica placements in a row beside the player with a 4-block gap, each named "Option N: <name>", so the player can walk among them to compare options. Replaces any active gallery in this chat; recorded in history.json.
   Returns: { direction, gap, options: [{ option, id, name, file, origin, min, size }] }.
 - gallery pick N
-  Keeps option N from this chat's active gallery and unloads its other loaded options. Requires in-chat confirmation (unless bypass is enabled).
+  Keeps option N from this chat's active gallery and unloads its other loaded options; recorded in history.json.
   Returns: { kept: { option, id, name, origin }, unloaded }.
 - gallery clear
-  Unloads all loaded placements from this chat's active gallery. Requires in-chat confirmation (unless bypass is enabled).
+  Unloads all loaded placements from this chat's active gallery; recorded in history.json.
   Returns: { unloaded }.
 - move ID DX DY DZ
-  Shifts unlocked placement ID by relative integer offset (DX, DY, DZ). Requires in-chat confirmation (unless bypass is enabled).
+  Shifts unlocked placement ID by relative integer offset (DX, DY, DZ); recorded in history.json.
   Returns: status string.
 - rotate ID DEGREES
-  Rotates unlocked placement ID clockwise by DEGREES (multiple of 90, added to current rotation). Requires in-chat confirmation (unless bypass is enabled).
+  Rotates unlocked placement ID clockwise by DEGREES (multiple of 90, added to current rotation); recorded in history.json.
   Returns: status string.
 - hide [ID] | show [ID]
-  Disables or enables unlocked placement ID (defaults to this chat's latest preview; show can restore a hidden saved plan in the current dimension). Requires in-chat confirmation (unless bypass is enabled).
+  Disables or enables unlocked placement ID (defaults to this chat's latest preview; show can restore a hidden saved plan in the current dimension); recorded in history.json.
   Returns: status string.
 - unload [ID]
-  Removes unlocked placement ID (defaults to this chat's latest preview) from Litematica (and unloads its schematic if no other placements remain). Requires in-chat confirmation (unless bypass is enabled).
+  Removes unlocked placement ID (defaults to this chat's latest preview) from Litematica (and unloads its schematic if no other placements remain); recorded in history.json.
   Returns: status string.
+- history
+  Lists this chat's recorded placement and schematic actions from history.json (oldest first).
+  Returns: { entries: [{ id, time, action, subAction?, label, dimension?, undone, placementId?, name? }] }.
+- undo
+  Reverses the latest not-yet-undone entry in history.json (unloads loaded previews/schematics, restores unloaded or gallery placements, reverts moves/rotations/visibility, or restores backed-up files from update and reloads linked placements). Refuses with an error if the target no longer exists, is locked, or changed in a way that makes reversal unsafe.
+  Returns: { id, action, label, message }.
 - place
   Places real blocks for this chat's latest enabled preview into empty (air) loaded space. Requires canBuild (private single-player Creative, not open to LAN) and in-chat confirmation (unless bypass is enabled). Rolls back atomically on conflict; undoable from the chat panel.
   Returns: status string with placed block count.`;
@@ -102,7 +108,7 @@ export async function game(action: string, ...args: (string | number)[]) {
   const response = "responses/" + id + ".json";
   writeFileSync(request + ".tmp", JSON.stringify({ action, args: args.map(String), id, time: Date.now() }));
   renameSync(request + ".tmp", request + ".json");
-  const permission = ["snapshot", "update", "preview", "load", "gallery", "show", "hide", "move", "rotate", "unload", "place"].includes(action);
+  const permission = ["snapshot", "place"].includes(action);
   const end = Date.now() + (permission ? 600000 : 60000);
   while (!existsSync(response)) {
     if (Date.now() > end) {

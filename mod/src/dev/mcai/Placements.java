@@ -9,6 +9,7 @@ import java.nio.file.*;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 
 final class Placements {
@@ -66,6 +67,16 @@ final class Placements {
     private void save(Plan plan) throws IOException {
         plans.put(plan.id, plan);
         persist();
+    }
+
+    void savePlan(Plan plan) throws IOException {
+        save(plan);
+    }
+
+    void restoreGalleryItems(List<GalleryItem> items) throws IOException {
+        gallery.clear();
+        if (items != null) gallery.addAll(items);
+        persistGallery();
     }
 
     Preview latest() { return shown.isEmpty() ? null : shown.lastEntry().getValue(); }
@@ -277,57 +288,46 @@ final class Placements {
         return null;
     }
 
-    static Permission prepareGallery(Session s, Session.Request req, String dimension) throws IOException {
-        var args = req.args();
-        if (args.isEmpty()) throw new IOException("Usage: gallery FILE... | gallery pick N | gallery clear");
-        String first = args.getFirst();
-        if (first.equals("clear")) {
-            if (args.size() != 1) throw new IOException("Usage: gallery clear");
-            var active = galleryLoaded(s);
-            if (active.isEmpty()) throw new IOException("No active gallery");
-            var ids = new StringJoiner(",");
-            for (var e : active) {
-                if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
-                ids.add(e.placement.getHashId().toString());
+    private static LitematicaSchematic loadForRestore(Path file, List<LitematicaSchematic> addedSchematics) throws IOException {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Schematic file no longer exists: " + file.getFileName());
+        var held = findHeld(file);
+        if (held != null) return held;
+        var loaded = LitematicaSchematic.createFromFile(file.getParent(), file.getFileName().toString());
+        if (loaded == null) throw new IOException("Cannot read schematic: " + file.getFileName());
+        SchematicHolder.getInstance().addSchematic(loaded, true);
+        addedSchematics.add(loaded);
+        return loaded;
+    }
+
+    static void restoreSnapshots(List<ActionHistory.PlacementSnap> snaps) throws IOException {
+        var created = new ArrayList<SchematicPlacement>(snaps.size());
+        var addedSchematics = new ArrayList<LitematicaSchematic>(snaps.size());
+        try {
+            for (int i = 0; i < snaps.size(); i++) {
+                var snap = snaps.get(i);
+                var schematic = loadForRestore(Path.of(snap.file()), addedSchematics);
+                BlockPos origin = new BlockPos(snap.origin()[0], snap.origin()[1], snap.origin()[2]);
+                UUID id = UUID.fromString(snap.id());
+                var placement = SchematicPlacement.createFor(schematic, origin, snap.name(), snap.enabled(), true, id);
+                placement.setShouldBeSaved(snap.shouldBeSaved());
+                Rotation turn = rotation(snap.rotation());
+                if (turn != Rotation.NONE) placement.setRotation(turn, null);
+                Mirror mirror = snap.mirror() != null ? Mirror.valueOf(snap.mirror()) : Mirror.NONE;
+                if (mirror != Mirror.NONE) placement.setMirror(mirror, null);
+                placement.setEnabled(snap.enabled());
+                DataManager.getSchematicPlacementManager().addSchematicPlacement(placement, i == 0);
+                created.add(placement);
             }
-            int n = active.size();
-            return Permission.create(req, dimension, "Clear gallery?",
-                n + (n == 1 ? " option" : " options"),
-                "Unload " + n + " gallery " + (n == 1 ? "option" : "options"), null, "clear:" + ids);
-        }
-        if (first.equals("pick")) {
-            if (args.size() != 2) throw new IOException("Usage: gallery pick N");
-            int n = parseOption(args.get(1));
-            var target = s.placements.gallery.stream().filter(item -> item.option == n).findFirst().orElse(null);
-            if (target == null) throw new IOException(s.placements.gallery.isEmpty() ? "No active gallery" : "Unknown gallery option " + n);
-            var kept = find(target.id);
-            if (kept == null) throw new IOException(target.name + " is no longer loaded");
-            var ids = new StringJoiner(",");
-            int others = 0;
-            for (var e : galleryLoaded(s)) {
-                if (e.item.option == n) continue;
-                if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
-                ids.add(e.placement.getHashId().toString());
-                others++;
+        } catch (IOException | RuntimeException ex) {
+            for (var p : created) {
+                try { remove(p); } catch (IOException ignored) {}
             }
-            String details = others == 0 ? "No other options loaded"
-                : "Unload " + others + " other " + (others == 1 ? "option" : "options");
-            return Permission.create(req, dimension, "Keep gallery option?",
-                Objects.toString(kept.getName(), target.name), details,
-                kept, "pick:" + kept.getHashId() + ":" + ids);
+            var manager = DataManager.getSchematicPlacementManager();
+            for (var sc : addedSchematics)
+                if (manager.getAllPlacementsOfSchematic(sc).isEmpty()) SchematicHolder.getInstance().removeSchematic(sc);
+            throw ex;
         }
-        var hashes = new StringJoiner(",");
-        for (var arg : args) hashes.add(Library.hash(schematicSource(s.dir, arg).file));
-        var active = galleryLoaded(s);
-        var existing = new StringJoiner(",");
-        for (var e : active) {
-            if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
-            existing.add(e.placement.getHashId().toString());
-        }
-        int n = args.size();
-        String details = "Beside player" + (active.isEmpty() ? "" : " · replaces " + active.size());
-        return Permission.create(req, dimension, "Load gallery?",
-            n + (n == 1 ? " schematic" : " schematics"), details, null, "load:" + hashes + ":" + existing);
     }
 
     private static int axisMin(int base, Direction dir, int offset, int span) {
@@ -336,7 +336,7 @@ final class Placements {
             : base - offset - span + 1;
     }
 
-    private static Object gallery(Session s, List<String> args) throws IOException {
+    private static Object gallery(Session s, List<String> args, String dimension, boolean record) throws IOException {
         if (args.isEmpty()) throw new IOException("Usage: gallery FILE... | gallery pick N | gallery clear");
         String first = args.getFirst();
         if (first.equals("clear")) {
@@ -349,6 +349,14 @@ final class Placements {
             }
             for (var e : active)
                 if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
+            String entryId = record ? UUID.randomUUID().toString() : null;
+            var removed = record ? new ArrayList<ActionHistory.PlacementSnap>(active.size()) : List.<ActionHistory.PlacementSnap>of();
+            var prevGallery = record ? List.copyOf(s.placements.gallery) : List.<GalleryItem>of();
+            if (record) {
+                for (int i = 0; i < active.size(); i++) {
+                    removed.add(s.actionHistory.snapshot(active.get(i).placement, entryId, i));
+                }
+            }
             var unloaded = new ArrayList<UUID>();
             for (var e : active) {
                 remove(e.placement);
@@ -356,6 +364,7 @@ final class Placements {
             }
             s.placements.gallery.clear();
             s.placements.persistGallery();
+            if (record) s.actionHistory.recordGalleryClear(entryId, dimension, removed, prevGallery);
             return Map.of("unloaded", unloaded);
         }
         if (first.equals("pick")) {
@@ -371,6 +380,14 @@ final class Placements {
                 if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
                 others.add(e);
             }
+            String entryId = record ? UUID.randomUUID().toString() : null;
+            var removed = record ? new ArrayList<ActionHistory.PlacementSnap>(others.size()) : List.<ActionHistory.PlacementSnap>of();
+            var prevGallery = record ? List.copyOf(s.placements.gallery) : List.<GalleryItem>of();
+            if (record) {
+                for (int i = 0; i < others.size(); i++) {
+                    removed.add(s.actionHistory.snapshot(others.get(i).placement, entryId, i));
+                }
+            }
             var unloaded = new ArrayList<UUID>();
             for (var e : others) {
                 remove(e.placement);
@@ -378,15 +395,17 @@ final class Placements {
             }
             s.placements.gallery.clear();
             s.placements.persistGallery();
+            String keptName = Objects.toString(kept.getName(), target.name);
+            if (record) s.actionHistory.recordGalleryPick(entryId, dimension, kept.getHashId(), keptName, removed, prevGallery);
             return Map.of(
                 "kept", Map.of("option", target.option, "id", kept.getHashId(),
-                    "name", Objects.toString(kept.getName(), target.name), "origin", Area.xyz(kept.getOrigin())),
+                    "name", keptName, "origin", Area.xyz(kept.getOrigin())),
                 "unloaded", unloaded);
         }
-        return loadGallery(s, args);
+        return loadGallery(s, args, dimension, record);
     }
 
-    private static Object loadGallery(Session s, List<String> args) throws IOException {
+    private static Object loadGallery(Session s, List<String> args, String dimension, boolean record) throws IOException {
         if (s.mc.player == null || s.mc.level == null) throw new IOException("World not loaded");
         var candidates = new ArrayList<Candidate>(args.size());
         for (int i = 0; i < args.size(); i++) {
@@ -401,6 +420,14 @@ final class Placements {
         var previous = galleryLoaded(s);
         for (var e : previous)
             if (e.placement.isLocked()) throw new IOException(e.item.name + " is locked in Litematica");
+        String entryId = record ? UUID.randomUUID().toString() : null;
+        var removedSnaps = record ? new ArrayList<ActionHistory.PlacementSnap>(previous.size()) : List.<ActionHistory.PlacementSnap>of();
+        var prevGallery = record ? List.copyOf(s.placements.gallery) : List.<GalleryItem>of();
+        if (record) {
+            for (int i = 0; i < previous.size(); i++) {
+                removedSnaps.add(s.actionHistory.snapshot(previous.get(i).placement, entryId, i));
+            }
+        }
         for (var e : previous) remove(e.placement);
         s.placements.gallery.clear();
 
@@ -416,6 +443,7 @@ final class Placements {
 
         var created = new ArrayList<SchematicPlacement>(candidates.size());
         var addedSchematics = new ArrayList<LitematicaSchematic>(candidates.size());
+        var addedSnaps = new ArrayList<ActionHistory.PlacementSnap>(candidates.size());
         var options = new ArrayList<Object>(candidates.size());
         try {
             for (int i = 0; i < candidates.size(); i++) {
@@ -439,6 +467,16 @@ final class Placements {
                 BlockPos origin = minCorner.subtract(b.min);
                 var placement = place(schematic, origin, c.label, Rotation.NONE, i == 0);
                 created.add(placement);
+                addedSnaps.add(new ActionHistory.PlacementSnap(
+                    placement.getHashId().toString(),
+                    c.label,
+                    c.source.file.toString(),
+                    Area.xyz(origin),
+                    0,
+                    Mirror.NONE.name(),
+                    true,
+                    placement.shouldBeSaved()
+                ));
                 int option = i + 1;
                 s.placements.gallery.add(new GalleryItem(option, placement.getHashId(), c.label, c.arg));
                 options.add(Map.of(
@@ -452,6 +490,7 @@ final class Placements {
                 cursor += (rowX ? size.getX() : size.getZ()) + GALLERY_GAP;
             }
             s.placements.persistGallery();
+            if (record) s.actionHistory.recordGalleryLoad(entryId, dimension, addedSnaps, removedSnaps, prevGallery);
         } catch (IOException | RuntimeException ex) {
             for (var p : created) {
                 try { remove(p); } catch (IOException ignored) {}
@@ -467,6 +506,14 @@ final class Placements {
     }
 
     static Object manage(Session s, String action, List<String> args) throws IOException {
+        return manage(s, action, args, Area.dimension(s.mc), false);
+    }
+
+    static Object manage(Session s, String action, List<String> args, String dimension) throws IOException {
+        return manage(s, action, args, dimension, true);
+    }
+
+    private static Object manage(Session s, String action, List<String> args, String dimension, boolean record) throws IOException {
         if (action.equals("schematics")) {
             var files = SchematicHolder.getInstance().getAllSchematics().stream().map(schematic ->
                 Map.of("name", Objects.toString(schematic.getMetadata().getName(), ""),
@@ -484,13 +531,20 @@ final class Placements {
             }
         }
         if (action.equals("load")) {
+            if (args.size() < 4) throw new IOException("Usage: load FILE X Y Z [ROTATION]");
             Path file = libraryFile(args.getFirst());
             var schematic = SchematicHolder.getInstance().getOrLoad(file);
             if (schematic == null) throw new IOException("Cannot read schematic");
+            BlockPos origin = WorldQuery.pos(args, 1);
             var turn = args.size() > 4 ? rotation(Integer.parseInt(args.get(4))) : Rotation.NONE;
-            return place(schematic, WorldQuery.pos(args,1), file.getFileName().toString(), turn, true).getHashId();
+            String name = file.getFileName().toString();
+            var placed = place(schematic, origin, name, turn, true);
+            if (record) s.actionHistory.recordLoad(placed.getHashId(), name, file, dimension, Area.xyz(origin), turn.ordinal() * 90);
+            return placed.getHashId();
         }
-        if (action.equals("gallery")) return gallery(s, args);
+        if (action.equals("gallery")) return gallery(s, args, dimension, record);
+        if (action.equals("move") && args.size() < 4) throw new IOException("Usage: move ID DX DY DZ");
+        if (action.equals("rotate") && args.size() < 2) throw new IOException("Usage: rotate ID DEGREES");
         if (args.isEmpty() && s.placements.latest() == null) throw new IOException("No preview here");
         var id = args.isEmpty() ? s.placements.latest().placement.getHashId() : UUID.fromString(args.getFirst());
         var p = find(id);
@@ -500,28 +554,72 @@ final class Placements {
             var plan = owner.placements.plans.get(id);
             if (plan == null) continue;
             if (action.equals("unload")) {
+                if (p == null && plan.hidden()) throw new IOException("Placement is already unloaded");
+                var current = owner.placements.shown.get(id);
+                boolean prevEnabled = p != null ? p.isEnabled() : !plan.disabled();
+                Preview.Pose prevPose = current != null ? current.pose() : plan.pose();
                 owner.placements.hide(id);
+                if (record) {
+                    s.actionHistory.recordUnloadPlan(id, owner.chat.id(), plan.name(), owner.placements.file(id),
+                        dimension, prevEnabled, prevPose);
+                }
                 return "Unloaded " + id;
             }
             if (action.equals("show") && p == null) {
+                boolean prevEnabled = !plan.disabled();
                 owner.placements.save(plan.update(plan.pose, false).enabled(true));
-                return Objects.requireNonNullElse(owner.placements.restore(owner), "Already visible or waiting for chunks");
+                String res = owner.placements.restore(owner);
+                var restored = find(id);
+                if (record) {
+                    s.actionHistory.recordShowPlan(id, owner.chat.id(), plan.name(), dimension, prevEnabled,
+                        restored != null ? Area.xyz(restored.getOrigin()) : null,
+                        restored != null ? restored.getRotation().ordinal() * 90 : null);
+                }
+                return Objects.requireNonNullElse(res, "Already visible or waiting for chunks");
             }
         }
         if (p == null) throw new IOException("Unknown placement. Run game schematics.");
         switch (action) {
             case "move" -> {
-                BlockPos dest = p.getOrigin().offset(WorldQuery.pos(args,1));
+                BlockPos delta = WorldQuery.pos(args, 1);
+                BlockPos prev = p.getOrigin();
+                BlockPos dest = prev.offset(delta);
                 p.setOrigin(dest, null);
                 if (!dest.equals(p.getOrigin())) throw new IOException("Placement coordinates locked");
-            }
-            case "rotate" -> p.setRotation(rotation(p.getRotation().ordinal()*90 + Integer.parseInt(args.get(1))), null);
-            case "hide", "show" -> {
-                p.setEnabled(action.equals("show"));
-                for (var owner : s.book.sessions.values()) if (owner.placements.shown.containsKey(id))
+                for (var owner : s.book.sessions.values()) if (owner.ready && owner.placements.shown.containsKey(id))
                     owner.placements.remember();
+                if (record && !dest.equals(prev)) {
+                    s.actionHistory.recordMove(id, p.getName(), dimension, Area.xyz(prev), Area.xyz(dest), delta);
+                }
             }
-            case "unload" -> remove(p);
+            case "rotate" -> {
+                int degrees = Integer.parseInt(args.get(1));
+                int prevRot = p.getRotation().ordinal() * 90;
+                Rotation next = rotation(prevRot + degrees);
+                int newRot = next.ordinal() * 90;
+                p.setRotation(next, null);
+                for (var owner : s.book.sessions.values()) if (owner.ready && owner.placements.shown.containsKey(id))
+                    owner.placements.remember();
+                if (record && newRot != prevRot) {
+                    s.actionHistory.recordRotate(id, p.getName(), dimension, prevRot, newRot, degrees);
+                }
+            }
+            case "hide", "show" -> {
+                boolean prevEnabled = p.isEnabled();
+                boolean nextEnabled = action.equals("show");
+                p.setEnabled(nextEnabled);
+                for (var owner : s.book.sessions.values()) if (owner.ready && owner.placements.shown.containsKey(id))
+                    owner.placements.remember();
+                if (record && prevEnabled != nextEnabled) {
+                    s.actionHistory.recordVisibility(action, id, p.getName(), dimension, prevEnabled, nextEnabled);
+                }
+            }
+            case "unload" -> {
+                String entryId = record ? UUID.randomUUID().toString() : null;
+                var snap = record ? s.actionHistory.snapshot(p, entryId, 0) : null;
+                remove(p);
+                if (record) s.actionHistory.recordUnloadPlacement(entryId, snap, dimension);
+            }
             default -> throw new IOException("Unknown placement command");
         }
         return "Updated " + id;

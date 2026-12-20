@@ -6,6 +6,8 @@ import fi.dy.masa.litematica.schematic.LitematicaSchematic;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import java.io.IOException;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -116,11 +118,17 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
         } finally { Files.deleteIfExists(temp); }
     }
 
-    private void reload(Session s) throws IOException {
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+
+    private static void reloadSet(Session s, String label, Set<LitematicaSchematic> schematics, List<Placement> placements) throws IOException {
         try {
             for (var p : placements) if (p.enabled) p.item.setEnabled(false);
             for (var schematic : schematics) if (!schematic.readFromFile())
-                throw new IOException("Litematica could not reload "+name);
+                throw new IOException("Litematica could not reload " + label);
         } finally {
             for (var p : placements) if (p.enabled) p.item.setEnabled(true);
         }
@@ -138,7 +146,12 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
         }
     }
 
-    void apply(Session s) throws IOException {
+    private static String safeFileName(Path file) {
+        String raw = file.getFileName() == null ? "schematic.litematic" : file.getFileName().toString();
+        return raw.replaceAll("[^a-zA-Z0-9._-]", "_");
+    }
+
+    List<ActionHistory.FileBackup> apply(Session s, String entryId) throws IOException {
         var source = s.dir.resolve("out/build.litematic");
         var temp = Files.createTempFile(source.getParent(),".update-",Library.EXT);
         byte[] revised;
@@ -147,7 +160,37 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
             revised = Files.readAllBytes(temp);
         } finally { Files.deleteIfExists(temp); }
         if (!draft.equals(Library.hash(source))) throw new IOException("Draft changed");
+        for (var file : files) {
+            if (!before.equals(Library.hash(file))) throw new IOException("Schematic changed");
+        }
         byte[] previous = Files.readAllBytes(files.iterator().next());
+        String afterHash = sha256(revised);
+
+        Path backupsDir = s.actionHistory.backupsDir();
+        Files.createDirectories(backupsDir);
+        var backups = new ArrayList<ActionHistory.FileBackup>(files.size());
+        var createdBackups = new ArrayList<Path>(files.size());
+        int idx = 0;
+        try {
+            for (var file : files) {
+                String backupName = entryId + "-" + (idx++) + "-" + safeFileName(file);
+                Path backupPath = backupsDir.resolve(backupName);
+                Files.copy(file, backupPath, StandardCopyOption.REPLACE_EXISTING);
+                createdBackups.add(backupPath);
+                backups.add(new ActionHistory.FileBackup(
+                    file.toString(),
+                    s.dir.relativize(backupPath).toString(),
+                    before,
+                    afterHash
+                ));
+            }
+        } catch (Exception ex) {
+            for (var b : createdBackups) {
+                try { Files.deleteIfExists(b); } catch (IOException ignored) {}
+            }
+            throw new IOException("Backup failed: " + ex.getMessage(), ex);
+        }
+
         var written = new ArrayList<Path>();
         try {
             for (var file : files) {
@@ -155,11 +198,82 @@ record SchematicUpdate(String name, SchematicPlacement target, String before, St
                 replace(file,revised);
                 written.add(file);
             }
-            reload(s);
+            reloadSet(s, name, schematics, placements);
         } catch (Exception failure) {
-            for (var file : written) replace(file,previous);
-            if (!written.isEmpty()) reload(s);
+            for (var file : written) {
+                try { replace(file, previous); } catch (IOException ignored) {}
+            }
+            if (!written.isEmpty()) {
+                try { reloadSet(s, name, schematics, placements); } catch (IOException ignored) {}
+            }
+            for (var b : createdBackups) {
+                try { Files.deleteIfExists(b); } catch (IOException ignored) {}
+            }
             throw new IOException("Update failed: "+failure.getMessage(),failure);
+        }
+        if (s.mc.gui.screen() instanceof LibraryScreen screen) screen.updated();
+        return backups;
+    }
+
+    static void restoreBackup(Session s, String name, List<ActionHistory.FileBackup> backups) throws IOException {
+        Path workspace = s.dir.toAbsolutePath().normalize();
+        var targets = new LinkedHashMap<Path, byte[]>();
+        var currentBytes = new LinkedHashMap<Path, byte[]>();
+        var realTargets = new LinkedHashSet<Path>();
+
+        for (var b : backups) {
+            Path backupFile = workspace.resolve(b.backup()).normalize();
+            if (!backupFile.startsWith(workspace) || !Files.isRegularFile(backupFile, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Backup file for \"" + ActionHistory.shortName(name) + "\" is missing.");
+            }
+            if (!b.beforeHash().equals(Library.hash(backupFile))) {
+                throw new IOException("Backup file for \"" + ActionHistory.shortName(name) + "\" was modified.");
+            }
+            Path targetFile = Path.of(b.target());
+            if (!Files.isRegularFile(targetFile, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Schematic file \"" + targetFile.getFileName() + "\" no longer exists.");
+            }
+            if (!b.afterHash().equals(Library.hash(targetFile))) {
+                throw new IOException("Schematic \"" + ActionHistory.shortName(name) + "\" was modified since this update.");
+            }
+            Path realTarget = targetFile.toRealPath();
+            targets.put(realTarget, Files.readAllBytes(backupFile));
+            currentBytes.put(realTarget, Files.readAllBytes(realTarget));
+            realTargets.add(realTarget);
+        }
+
+        var schematics = new LinkedHashSet<LitematicaSchematic>();
+        for (var schematic : SchematicHolder.getInstance().getAllSchematics()) {
+            var source = schematic.getFile();
+            if (source == null || !Files.exists(source) || !realTargets.contains(source.toRealPath())) continue;
+            if (schematic.getMetadata() != null && schematic.getMetadata().wasModifiedSinceSaved()) {
+                throw new IOException("Save or discard Litematica edits to \"" + ActionHistory.shortName(name) + "\" before undoing.");
+            }
+            schematics.add(schematic);
+        }
+
+        var placements = new ArrayList<Placement>();
+        for (var p : Placements.loaded()) {
+            if (!schematics.contains(p.getSchematic())) continue;
+            if (p.isLocked()) throw new IOException("A linked placement of \"" + ActionHistory.shortName(name) + "\" is locked in Litematica.");
+            placements.add(new Placement(p));
+        }
+
+        var written = new ArrayList<Path>();
+        try {
+            for (var entry : targets.entrySet()) {
+                replace(entry.getKey(), entry.getValue());
+                written.add(entry.getKey());
+            }
+            if (!schematics.isEmpty()) reloadSet(s, name, schematics, placements);
+        } catch (Exception failure) {
+            for (var path : written) {
+                try { replace(path, currentBytes.get(path)); } catch (IOException ignored) {}
+            }
+            if (!written.isEmpty() && !schematics.isEmpty()) {
+                try { reloadSet(s, name, schematics, placements); } catch (IOException ignored) {}
+            }
+            throw new IOException("Undo update failed: " + failure.getMessage(), failure);
         }
         if (s.mc.gui.screen() instanceof LibraryScreen screen) screen.updated();
     }

@@ -17,10 +17,12 @@ final class ChatPanel extends McaiScreen {
     private static final int HEADER_H = 26;
     private static final int ROW_H = 19;
     private static final int ROW_STEP = 21;
+    private static final int ACTION_ROW_GAP = 4;
+    private static final int ACTION_ROW_H = 22;
     private static final long CHORD_WINDOW_MS = 1000L;
     private static final long CHAR_GUARD_MS = 200L;
     private static final String BYPASS_DESC =
-        "When on, AI tools can change placements and place blocks without asking. Applies to all chats and worlds in Survival and Creative.";
+        "When on, AI tools can place blocks, copy worlds, and run commands without asking. Applies to all chats and worlds in Survival and Creative.";
 
     Session session;
     private MultiLineEditBox input;
@@ -36,14 +38,16 @@ final class ChatPanel extends McaiScreen {
     private String renameDraft = "", settingsError = "", lastSchematicsTip = "", lastSendTip = "";
     private int left, total, sidebar, x, y, h, cx, cy, cw, ch, laneX, laneW, composerY, composerH, cardY, viewTop, baseViewBottom;
     private int titleHitLeft, titleHitRight, renameBoxLeft, renameBoxWidth;
-    private int firstChat, revision, builtCount = -1, builtStreamVersion = -1, builtWidth = -1, historyContentHeight, contentHeight;
+    private int firstChat, revision, builtCount = -1, builtStreamVersion = -1, builtActionVersion = -1, builtWidth = -1, historyContentHeight, contentHeight;
     private Session builtSession;
     double scroll;
     private double sidebarDelta, dragOffset = -1;
     private final List<Ui.Btn> chatButtons = new ArrayList<>();
     private final List<Chats.Chat> chatRows = new ArrayList<>();
 
-    private record Turn(int y, int height, boolean user, boolean error, String author, boolean showAuthor, Markdown.Layout layout) {}
+    private record Turn(int y, int height, boolean user, boolean error, String author, boolean showAuthor,
+                        Markdown.Layout layout, String actionSummary, boolean hasUndoable, boolean allUndone,
+                        Ui.Btn undoBtn) {}
     private final List<Turn> turns = new ArrayList<>();
 
     ChatPanel(Session session) {
@@ -275,6 +279,7 @@ final class ChatPanel extends McaiScreen {
         todosCollapsed = false;
         builtCount = -1;
         builtStreamVersion = -1;
+        builtActionVersion = -1;
         rebuildWidgets();
     }
 
@@ -378,6 +383,7 @@ final class ChatPanel extends McaiScreen {
         laneX = cx + (cw - laneW) / 2;
         builtCount = -1;
         builtStreamVersion = -1;
+        builtActionVersion = -1;
         builtWidth = -1;
 
         buildSidebar();
@@ -475,7 +481,8 @@ final class ChatPanel extends McaiScreen {
         }
 
         int actionY = composerY - 19;
-        undo = btn(laneX + laneW - 44, actionY, 44, 16, "Undo", Ui.Kind.OUTLINE, () -> session.command(new Session.Request("undo")));
+        int undoW = Math.max(66, Ui.width(font, "Undo blocks") + 12);
+        undo = btn(laneX + laneW - undoW, actionY, undoW, 16, "Undo blocks", Ui.Kind.OUTLINE, session::undoBlocks);
         retry = btn(laneX + laneW - 44, actionY, 44, 16, "Retry", Ui.Kind.OUTLINE, () -> {
             session.retry();
             builtCount = -1;
@@ -566,7 +573,7 @@ final class ChatPanel extends McaiScreen {
         show(undo, undo.active);
         retry.active = card == null && toolCard == null && session.canRetry();
         show(retry, retry.active);
-        undo.setX(laneX + laneW - 44);
+        undo.setX(laneX + laneW - undo.getWidth());
         retry.setX(shown(undo) ? undo.getX() - 48 : laneX + laneW - 44);
 
         if (schematics != null) {
@@ -822,6 +829,21 @@ final class ChatPanel extends McaiScreen {
                     return true;
                 }
             }
+            int vh = viewHeight();
+            if (event.x() >= cx + 2 && event.x() < cx + cw - 2 && event.y() >= viewTop && event.y() < viewTop + vh) {
+                int offset = maxScroll() - (int) Math.round(scroll);
+                boolean enabled = canUndoAction();
+                for (var t : turns) {
+                    if (t.undoBtn == null || !t.hasUndoable) continue;
+                    int ty = viewTop + t.y - offset;
+                    int rowY = ty + t.height - ACTION_ROW_H;
+                    if (rowY + ACTION_ROW_H <= viewTop || rowY >= viewTop + vh) continue;
+                    t.undoBtn.setX(laneX + laneW - t.undoBtn.getWidth() - 3);
+                    t.undoBtn.setY(rowY + (ACTION_ROW_H - t.undoBtn.getHeight()) / 2);
+                    t.undoBtn.active = enabled;
+                    if (t.undoBtn.mouseClicked(event, doubleClick)) return true;
+                }
+            }
         }
         if (super.onMouseClicked(event, doubleClick)) return true;
         if (!session.chat.archived() && card == null && toolCard == null && event.button() == InputConstants.MOUSE_BUTTON_LEFT
@@ -852,36 +874,74 @@ final class ChatPanel extends McaiScreen {
 
     @Override public boolean isPauseScreen() { return false; }
 
+    private boolean canUndoAction() {
+        return !session.chat.archived() && card == null && toolCard == null
+            && session.ready && !session.busy && !session.capturing && !session.creative.editing;
+    }
+
+    private static String summarizeActions(List<ActionHistory.Entry> actions, boolean hasUndoable) {
+        var labels = new ArrayList<String>(actions.size());
+        if (hasUndoable) {
+            for (var e : actions) if (!e.undone && e.label != null && !e.label.isBlank()) labels.add(e.label);
+        }
+        if (labels.isEmpty()) {
+            for (var e : actions) if (e.label != null && !e.label.isBlank()) labels.add(e.label);
+        }
+        String joined = String.join(" · ", labels);
+        return hasUndoable ? joined : "Undone · " + joined;
+    }
+
     private void rebuildTimeline() {
         int oldMax = maxScroll();
         boolean preserve = builtCount >= 0 && builtSession == session && scroll > 0;
         builtCount = session.history.size();
+        builtActionVersion = session.actionHistory.version();
         builtWidth = laneW;
         builtSession = session;
         turns.clear();
         hasStreamingTurn = false;
         int curY = 8;
         int maxBubbleInner = Math.max(60, (int) (laneW * 0.80) - 18);
+        int undoBtnW = Math.max(38, Ui.width(font, "Undo") + 12);
         String prevAuthor = null;
-        for (var msg : session.history) {
+        for (int i = 0; i < session.history.size(); i++) {
+            var msg = session.history.get(i);
             boolean user = msg.author().equals("You");
             boolean error = msg.author().equals("Error");
             if (user) {
                 var layout = Markdown.layout(font, msg.text(), maxBubbleInner, Ui.INK);
                 int bh = Math.max(18, layout.height() + 12);
-                turns.add(new Turn(curY, bh, true, false, msg.author(), false, layout));
-                curY += bh + 12;
-            } else if (error) {
-                var layout = Markdown.layout(font, msg.text(), Math.max(60, laneW - 18), Ui.PROSE);
-                int bh = 12 + layout.height() + 12;
-                turns.add(new Turn(curY, bh, false, true, msg.author(), true, layout));
+                turns.add(new Turn(curY, bh, true, false, msg.author(), false, layout, null, false, false, null));
                 curY += bh + 12;
             } else {
-                boolean showAuthor = !msg.author().equals(prevAuthor);
-                var layout = Markdown.layout(font, msg.text(), Math.max(60, laneW - 4), Ui.PROSE);
-                int bh = (showAuthor ? 13 : 0) + layout.height();
-                turns.add(new Turn(curY, bh, false, false, msg.author(), showAuthor, layout));
-                curY += bh + 14;
+                var actions = session.actionHistory.forMessage(i);
+                String actionSummary = null;
+                boolean hasUndoable = false;
+                boolean allUndone = false;
+                Ui.Btn undoBtn = null;
+                if (!actions.isEmpty()) {
+                    hasUndoable = actions.stream().anyMatch(e -> !e.undone);
+                    allUndone = !hasUndoable;
+                    actionSummary = summarizeActions(actions, hasUndoable);
+                    if (hasUndoable) {
+                        int msgIndex = i;
+                        undoBtn = new Ui.Btn(font, 0, 0, undoBtnW, 16, "Undo", Ui.Kind.OUTLINE, () -> session.undoTurn(msgIndex));
+                        undoBtn.setTooltip(tip("Undo changes from this reply"));
+                    }
+                }
+                if (error) {
+                    var layout = Markdown.layout(font, msg.text(), Math.max(60, laneW - 18), Ui.PROSE);
+                    int bh = 12 + layout.height() + 12 + (actionSummary != null ? ACTION_ROW_GAP + ACTION_ROW_H : 0);
+                    turns.add(new Turn(curY, bh, false, true, msg.author(), true, layout, actionSummary, hasUndoable, allUndone, undoBtn));
+                    curY += bh + 12;
+                } else {
+                    boolean showAuthor = !msg.author().equals(prevAuthor);
+                    var layout = Markdown.layout(font, msg.text(), Math.max(60, laneW - 4), Ui.PROSE);
+                    int extra = actionSummary != null ? (layout.height() > 0 ? ACTION_ROW_GAP : 0) + ACTION_ROW_H : 0;
+                    int bh = (showAuthor ? 13 : 0) + layout.height() + extra;
+                    turns.add(new Turn(curY, bh, false, false, msg.author(), showAuthor, layout, actionSummary, hasUndoable, allUndone, undoBtn));
+                    curY += bh + 14;
+                }
             }
             prevAuthor = msg.author();
         }
@@ -910,7 +970,7 @@ final class ChatPanel extends McaiScreen {
             boolean showAuthor = !author.equals(prevAuthor);
             var layout = Markdown.layout(font, session.streaming.toString(), Math.max(60, laneW - 4), Ui.PROSE);
             int bh = (showAuthor ? 13 : 0) + layout.height();
-            turns.add(new Turn(curY, bh, false, false, author, showAuthor, layout));
+            turns.add(new Turn(curY, bh, false, false, author, showAuthor, layout, null, false, false, null));
             curY += bh + 14;
             hasStreamingTurn = true;
         }
@@ -960,7 +1020,8 @@ final class ChatPanel extends McaiScreen {
             Ui.drawBold(g, font, shownTitle, cx + 28, cy + 9, Ui.INK);
         }
 
-        if (builtCount != session.history.size() || builtWidth != laneW || builtSession != session) rebuildTimeline();
+        if (builtCount != session.history.size() || builtActionVersion != session.actionHistory.version()
+                || builtWidth != laneW || builtSession != session) rebuildTimeline();
         else if (builtStreamVersion != session.streamVersion) updateStreamingTurn();
         scrollBy(0);
 
@@ -990,7 +1051,8 @@ final class ChatPanel extends McaiScreen {
                     t.layout.draw(g, font, bx + padX, ty + padY, viewTop, viewTop + vh);
                 } else if (t.error) {
                     int padX = 9, padY = 6;
-                    Ui.panel(g, laneX, ty, laneW, t.height, Ui.STATUS_FAILED_BG, Ui.STATUS_FAILED_BORDER);
+                    int boxH = t.actionSummary != null ? t.height - ACTION_ROW_GAP - ACTION_ROW_H : t.height;
+                    Ui.panel(g, laneX, ty, laneW, boxH, Ui.STATUS_FAILED_BG, Ui.STATUS_FAILED_BORDER);
                     Ui.drawBold(g, font, "Error", laneX + padX, ty + padY, Ui.STATUS_FAILED);
                     t.layout.draw(g, font, laneX + padX, ty + padY + 12, viewTop, viewTop + vh);
                 } else {
@@ -1000,6 +1062,28 @@ final class ChatPanel extends McaiScreen {
                         contentY += 13;
                     }
                     t.layout.draw(g, font, laneX + 2, contentY, viewTop, viewTop + vh);
+                }
+                if (t.actionSummary != null) {
+                    int rowY = ty + t.height - ACTION_ROW_H;
+                    if (rowY + ACTION_ROW_H >= viewTop && rowY <= viewTop + vh) {
+                        Ui.panel(g, laneX, rowY, laneW, ACTION_ROW_H, Ui.CARD, Ui.BORDER);
+                        Ui.dot(g, laneX + 8, rowY + (ACTION_ROW_H - 4) / 2, t.allUndone ? Ui.DIM : Ui.STATUS_DONE);
+                        int textX = laneX + 16;
+                        int rightEdge = laneX + laneW - 6;
+                        if (t.undoBtn != null && t.hasUndoable) {
+                            int bx = laneX + laneW - t.undoBtn.getWidth() - 3;
+                            int by = rowY + (ACTION_ROW_H - t.undoBtn.getHeight()) / 2;
+                            t.undoBtn.setX(bx);
+                            t.undoBtn.setY(by);
+                            t.undoBtn.active = canUndoAction();
+                            boolean inView = my >= viewTop && my < viewTop + vh && mx >= cx + 2 && mx < cx + cw - 2;
+                            drawWidget(t.undoBtn, g, inView ? mx : -1, inView ? my : -1);
+                            rightEdge = bx - 6;
+                        }
+                        int textColor = t.allUndone ? Ui.DIM : Ui.MUTED;
+                        String label = Ui.fit(font, t.actionSummary, Math.max(0, rightEdge - textX));
+                        Ui.draw(g, font, label, textX, rowY + (ACTION_ROW_H - 8) / 2, textColor);
+                    }
                 }
             }
         }
@@ -1039,7 +1123,7 @@ final class ChatPanel extends McaiScreen {
                     : session.status == null ? "" : session.status;
                 boolean showStatus = !st.isBlank() && !st.equals("Ready") && !st.equals("Reply ready");
                 if (showStatus) {
-                    int actionsW = (shown(undo) ? 48 : 0) + (shown(retry) ? 48 : 0);
+                    int actionsW = (shown(undo) ? undo.getWidth() + 4 : 0) + (shown(retry) ? 48 : 0);
                     int statusX = laneX + 4;
                     int statusY = composerY - 15;
                     int statusColor = Ui.MUTED;

@@ -44,11 +44,14 @@ final class Agent {
         - ./mcai game guide [NAME]: displays a saved mark and live delta on the player's actionbar HUD, or clears the guide when NAME is omitted.
         - ./mcai game schematics: lists loaded Litematica placements (with UUIDs, origins, rotations, locked/enabled state), loaded schematics, and saved plans.
         - ./mcai game library: lists relative .litematic paths in the Litematica schematics directory.
-        - ./mcai game save [--new] NAME: saves out/build.litematic to <library>/Minecraft AI/<NAME>.litematic and writes out/saved.json. Requires --new when any placement, plan, or out/saved.json exists; rejects generic or duplicate names. When a reply finishes after save without a subsequent preview, update, hide, or unload, the mod queues a preview automatically.
-        - ./mcai game update ID_OR_FILE: replaces an existing library schematic (and matching preview copies) in place from out/build.litematic and reloads all linked Litematica placements. Accepts a placement UUID or relative library path; waits for in-chat confirmation unless bypass is enabled.
-        - ./mcai game preview [X Y Z [ROTATION]]: loads out/build.litematic (matching out/saved.json) as a Litematica placement at rotated minimum corner X Y Z and clockwise rotation (0/90/180/270), or from out/placement.json ({"x":0,"y":64,"z":0,"rotation":0}), or auto-fitted near the request target. Waits for in-chat confirmation unless bypass is enabled.
-        - ./mcai game load FILE X Y Z [ROTATION]: loads a library schematic at origin X Y Z and clockwise rotation. Waits for in-chat confirmation unless bypass is enabled.
-        - ./mcai game move ID DX DY DZ | rotate ID DEGREES | hide [ID] | show [ID] | unload [ID]: shifts by relative (DX, DY, DZ), rotates clockwise by a multiple of 90, disables, enables/restores, or removes an unlocked placement (ID defaults to this chat's latest preview for hide/show/unload). Waits for in-chat confirmation unless bypass is enabled.
+        - ./mcai game save [--new] NAME: saves out/build.litematic to <library>/Minecraft AI/<NAME>.litematic and writes out/saved.json. Requires --new when any placement, plan, or out/saved.json exists; rejects generic or duplicate names. When a reply finishes after save without a subsequent preview, update, hide, unload, or gallery, the mod loads a preview automatically.
+        - ./mcai game update ID_OR_FILE: backs up the existing library schematic (and matching preview copies) into history/backups/, replaces them in place from out/build.litematic, and reloads all linked Litematica placements. Accepts a placement UUID or relative library path; recorded in history.json.
+        - ./mcai game preview [X Y Z [ROTATION]]: loads out/build.litematic (matching out/saved.json) as a Litematica placement at rotated minimum corner X Y Z and clockwise rotation (0/90/180/270), or from out/placement.json ({"x":0,"y":64,"z":0,"rotation":0}), or auto-fitted near the request target; recorded in history.json.
+        - ./mcai game load FILE X Y Z [ROTATION]: loads a library schematic at origin X Y Z and clockwise rotation; recorded in history.json.
+        - ./mcai game gallery FILE... | gallery pick N | gallery clear: loads workspace or library schematics side-by-side beside the player, keeps option N while unloading the rest, or clears the active gallery; recorded in history.json.
+        - ./mcai game move ID DX DY DZ | rotate ID DEGREES | hide [ID] | show [ID] | unload [ID]: shifts by relative (DX, DY, DZ), rotates clockwise by a multiple of 90, disables, enables/restores, or removes an unlocked placement (ID defaults to this chat's latest preview for hide/show/unload); recorded in history.json.
+        - ./mcai game history: lists this chat's reversible placement and schematic actions from history.json ({entries: [{id, time, action, subAction?, label, dimension?, undone, placementId?, name?}]}).
+        - ./mcai game undo: reverses the latest not-yet-undone entry in history.json (unloads loaded previews/schematics, restores unloaded/gallery placements, reverts moves/rotations/visibility, or restores backed-up files from update and reloads linked placements). Returns {id, action, label, message}; refuses with an error if the target is missing, locked, or changed since.
         - ./mcai game place: places real blocks for this chat's latest enabled preview into empty (air) loaded space. Requires canBuild (private single-player Creative) and in-chat confirmation unless bypass is enabled.
         """;
 
@@ -133,7 +136,7 @@ final class Agent {
             """.formatted(Workspace.minecraft(), workspace, access.prompt(), TOOLS);
     }
 
-    static String liveTurn(List<Message> earlier, String context, String question) {
+    static String liveTurn(List<Message> earlier, String context, List<String> undoNotes, String question) {
         var text = new StringBuilder();
         if (earlier != null && !earlier.isEmpty()) {
             var recent = earlier.subList(Math.max(0, earlier.size() - 12), earlier.size()).stream()
@@ -144,6 +147,10 @@ final class Agent {
                 text.append('\n');
             }
         }
-        return text.append("Request context: ").append(context).append("\n\n").append(question).toString();
+        text.append("Request context: ").append(context);
+        if (undoNotes != null && !undoNotes.isEmpty()) {
+            text.append("\nNote: ").append(String.join("; ", undoNotes));
+        }
+        return text.append("\n\n").append(question).toString();
     }
 }
