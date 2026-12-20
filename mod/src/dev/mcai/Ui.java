@@ -74,6 +74,12 @@ final class Ui {
     static final int SCROLL_THUMB = 0x40ffffff;
     static final int SCROLL_THUMB_ACTIVE = 0x78ffffff;
 
+    static final int FOLDER_TAB = 0xffa68246;
+    static final int FOLDER = 0xffd4a559;
+    static final int DROP_BG = 0xff142921;
+    static final int DROP_BORDER = 0xff2b6e55;
+    static final int DROP_OVERLAY = 0x3834d399;
+
     private static Font cachedBase, cachedUi;
 
     private static FontDescription.Resource fontId(String name) {
@@ -270,6 +276,14 @@ final class Ui {
         g.fill(cx, cy + 1, cx + 1, cy + 2, color);
     }
 
+    static void drawChevronRight(GuiGraphicsExtractor g, int cx, int cy, int color) {
+        g.fill(cx - 1, cy - 2, cx, cy - 1, color);
+        g.fill(cx, cy - 1, cx + 1, cy, color);
+        g.fill(cx + 1, cy, cx + 2, cy + 1, color);
+        g.fill(cx, cy + 1, cx + 1, cy + 2, color);
+        g.fill(cx - 1, cy + 2, cx, cy + 3, color);
+    }
+
     static void drawCheck(GuiGraphicsExtractor g, int x, int y, int color) {
         g.fill(x, y + 2, x + 1, y + 3, color);
         g.fill(x + 1, y + 3, x + 2, y + 4, color);
@@ -301,6 +315,28 @@ final class Ui {
         g.fill(x + 5, y + 5, x + 9, y + 9, color);
     }
 
+    static void drawColumns(GuiGraphicsExtractor g, int x, int y, int color) {
+        g.fill(x, y, x + 2, y + 9, color);
+        g.fill(x + 4, y, x + 6, y + 9, color);
+        g.fill(x + 8, y, x + 10, y + 9, color);
+    }
+
+    static void drawFolderSmall(GuiGraphicsExtractor g, int x, int y, int color) {
+        g.fill(x + 1, y, x + 4, y + 1, color);
+        g.fill(x, y + 1, x + 8, y + 2, color);
+        g.fill(x, y + 2, x + 9, y + 6, color);
+        g.fill(x + 1, y + 6, x + 8, y + 7, color);
+    }
+
+    static void drawFolder(GuiGraphicsExtractor g, int cx, int cy) {
+        int x = cx - 15, y = cy - 11;
+        g.fill(x + 1, y, x + 11, y + 1, FOLDER_TAB);
+        g.fill(x, y + 1, x + 13, y + 4, FOLDER_TAB);
+        g.fill(x, y + 4, x + 29, y + 5, FOLDER_TAB);
+        fillRounded(g, x, y + 5, 30, 17, FOLDER);
+        g.fill(x + 1, y + 5, x + 29, y + 6, STATUS_ATTENTION);
+    }
+
     static void drawSidebarIcon(GuiGraphicsExtractor g, int cx, int cy, int color) {
         int x = cx - 5, y = cy - 4;
         g.fill(x, y, x + 10, y + 1, color);
@@ -317,7 +353,7 @@ final class Ui {
     }
 
     enum Kind { PRIMARY, SECONDARY, OUTLINE, GHOST, DANGER, SIDEBAR, CHIP }
-    enum Icon { NONE, PLUS, GEAR, SEND, STOP, ARCHIVE, SCHEMATICS, SIDEBAR, MORE }
+    enum Icon { NONE, PLUS, GEAR, SEND, STOP, ARCHIVE, SCHEMATICS, COLUMNS, SIDEBAR, MORE }
 
     static final class Btn extends AbstractButton {
         private final Font font;
@@ -444,6 +480,7 @@ final class Ui {
                 case STOP -> drawStopSquare(g, cx, cy, color);
                 case ARCHIVE -> drawArchive(g, cx - 4, cy - 4, color);
                 case SCHEMATICS -> drawSchematics(g, cx - 4, cy - 4, color);
+                case COLUMNS -> drawColumns(g, cx - 5, cy - 4, color);
                 case SIDEBAR -> drawSidebarIcon(g, cx, cy, color);
                 case MORE -> drawMoreIcon(g, cx, cy, color);
                 case NONE -> {}

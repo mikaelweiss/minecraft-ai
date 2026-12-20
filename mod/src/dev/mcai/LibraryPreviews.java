@@ -53,7 +53,7 @@ final class LibraryPreviews {
         if (id!=null) g.blit(id,x-size/2,y,x+size/2,y+size,0,1,0,1);
         else {
             String text = path==null || textures.containsKey(path) ? "No preview" : "Loading…";
-            g.text(mc.font,text,x-mc.font.width(text)/2,y+size/2-4,0xffa6bbd2);
+            Ui.drawCentered(g, mc.font, Ui.text(text), x, y + size / 2 - 4, Ui.DIM);
         }
     }
 
