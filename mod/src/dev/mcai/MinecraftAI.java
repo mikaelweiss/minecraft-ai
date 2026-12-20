@@ -29,13 +29,16 @@ public final class MinecraftAI implements ClientModInitializer {
     private boolean failed;
     private static KeyMapping chat;
 
-    static String chatKey() { return "[" + chat.getTranslatedKeyMessage().getString() + "]"; }
+    static String chatKey() {
+        return chat == null || chat.isUnbound() ? "" : "[" + chat.getTranslatedKeyMessage().getString() + "]";
+    }
     static KeyMapping openChatKey() { return chat; }
 
     @Override public void onInitializeClient() {
         var open = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.mcai.chat", InputConstants.KEY_Y, KeyMapping.Category.MISC));
         chat = open;
         ContainerMemory.register();
+        HudNotice.register(() -> book);
         ClientPlayConnectionEvents.JOIN.register((listener, sender, mc) -> {
             if (open.isUnbound()) return;
             mc.gui.hud.getChat().addClientSystemMessage(Component.empty()
@@ -80,7 +83,11 @@ public final class MinecraftAI implements ClientModInitializer {
             ticks++;
             for (var session : book.sessions.values()) session.tick(ticks);
             while (open.consumeClick()) {
-                if (mc.gui.screen() == null) mc.gui.setScreen(new ChatPanel(book.active, true));
+                if (mc.gui.screen() == null) {
+                    var urgent = HudNotice.mostUrgent(book);
+                    if (urgent != null && urgent != book.active) book.select(urgent.chat);
+                    mc.gui.setScreen(new ChatPanel(book.active, true));
+                }
             }
         });
     }
@@ -613,7 +620,7 @@ final class Session {
             status = "Request failed";
             history.add(new Agent.Message("Error", errorMsg));
             save();
-            notifyIfUnread(errorMsg);
+            markUnread();
             return;
         }
         if (wasStopping) {
@@ -633,7 +640,7 @@ final class Session {
             catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
         }
         save();
-        if (!text.isEmpty()) notifyIfUnread(text);
+        if (!text.isEmpty()) markUnread();
     }
 
     private String stripTitle(String text) {
@@ -649,24 +656,16 @@ final class Session {
         return text;
     }
 
-    private void notifyIfUnread(String text) {
+    private void markUnread() {
         unread = !(mc.gui.screen() instanceof ChatPanel panel && panel.session == this);
-        if (unread && mc.player != null)
-            mc.player.sendSystemMessage(Component.literal("Minecraft AI: " + notice(text)));
     }
 
     private void requestTool(LiveSession owner, String toolName, String detail, Consumer<Boolean> decide) {
         if (closed || live != owner || chat.archived()) { decide.accept(false); return; }
         if (book.settings.bypass) { decide.accept(true); return; }
         var approval = new ToolApproval(owner, toolName, detail, decide);
-        if (pendingTool == null) {
-            pendingTool = approval;
-            if (!(mc.gui.screen() instanceof ChatPanel panel && panel.session == this) && mc.player != null)
-                mc.player.sendSystemMessage(Component.literal("Minecraft AI: Allow " + toolName + "? "
-                    + notice(detail) + " · " + MinecraftAI.chatKey()));
-        } else {
-            toolQueue.addLast(approval);
-        }
+        if (pendingTool == null) pendingTool = approval;
+        else toolQueue.addLast(approval);
     }
 
     void decideTool(ToolApproval approval, boolean approved) {
@@ -683,12 +682,6 @@ final class Session {
             current.decide().accept(false);
         }
         while (!toolQueue.isEmpty()) toolQueue.pollFirst().decide().accept(false);
-    }
-
-    static String notice(String message) {
-        String compact = message.strip().replaceAll("\\s+"," ");
-        return compact.codePointCount(0,compact.length())<=240 ? compact
-            : compact.substring(0,compact.offsetByCodePoints(0,239))+"…";
     }
 
     boolean talking() { return live != null && busy; }
@@ -751,9 +744,6 @@ final class Session {
             return;
         }
         pending = permission;
-        if (!(mc.gui.screen() instanceof ChatPanel panel && panel.session == this))
-            mc.player.sendSystemMessage(Component.literal("Minecraft AI: " + pending.question() + " " +
-                pending.name() + " · " + pending.location() + " · " + MinecraftAI.chatKey()));
     }
 
     private static String cancelKey(Request req) {

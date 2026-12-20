@@ -244,6 +244,10 @@ final class Ui {
         }
     }
 
+    static int withAlpha(int color, int alpha) {
+        return (Math.clamp(alpha, 0, 255) << 24) | (color & 0x00ffffff);
+    }
+
     static void dot(GuiGraphicsExtractor g, int x, int y, int color) {
         g.fill(x + 1, y, x + 3, y + 1, color);
         g.fill(x, y + 1, x + 4, y + 3, color);
