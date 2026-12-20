@@ -55,31 +55,37 @@ final class HudNotice {
         return reply != null ? reply : error;
     }
 
+    private static final long SHOW_MS = 3000;
+    private static final java.util.Map<String, Long> firstSeen = new java.util.HashMap<>();
+
     private static List<Card> collect(Chats book) {
-        var needsYou = new ArrayList<Card>();
-        var replies = new ArrayList<Card>();
-        var errors = new ArrayList<Card>();
-        Card working = null;
+        long now = System.currentTimeMillis();
+        var live = new java.util.HashSet<String>();
+        var cards = new ArrayList<Card>();
         for (var chat : book.chats) {
             if (chat.archived()) continue;
             var s = book.sessions.get(chat.id());
             if (s == null || s.closed) continue;
+            Card card = null;
+            String key = null;
             if (s.pending != null) {
-                needsYou.add(new Card(s, Kind.NEEDS_YOU, titleOf(s), permissionDetail(s.pending)));
+                card = new Card(s, Kind.NEEDS_YOU, titleOf(s), permissionDetail(s.pending));
+                key = chat.id() + ":permission:" + System.identityHashCode(s.pending);
             } else if (s.pendingTool != null) {
-                needsYou.add(new Card(s, Kind.NEEDS_YOU, titleOf(s), toolDetail(s.pendingTool)));
-            } else if (s.unread) {
-                if (isLastError(s)) errors.add(new Card(s, Kind.ERROR, titleOf(s), errorDetail(s)));
-                else replies.add(new Card(s, Kind.REPLY_READY, titleOf(s), replyDetail(s)));
-            } else if (s.busy && working == null) {
-                working = new Card(s, Kind.WORKING, titleOf(s), workingDetail(s));
+                card = new Card(s, Kind.NEEDS_YOU, titleOf(s), toolDetail(s.pendingTool));
+                key = chat.id() + ":tool:" + System.identityHashCode(s.pendingTool);
+            } else if (s.unread && !s.busy) {
+                boolean error = isLastError(s);
+                card = new Card(s, error ? Kind.ERROR : Kind.REPLY_READY, titleOf(s), error ? errorDetail(s) : replyDetail(s));
+                key = chat.id() + ":reply:" + s.history.size();
             }
+            if (card == null) continue;
+            live.add(key);
+            long since = firstSeen.computeIfAbsent(key, k -> now);
+            if (now - since < SHOW_MS) cards.add(card);
         }
-        var cards = new ArrayList<Card>(needsYou.size() + replies.size() + errors.size() + 1);
-        cards.addAll(needsYou);
-        cards.addAll(replies);
-        cards.addAll(errors);
-        if (working != null && cards.size() < MAX_CARDS) cards.add(working);
+        firstSeen.keySet().retainAll(live);
+        cards.sort(java.util.Comparator.comparingInt(c -> c.kind.ordinal()));
         return cards;
     }
 
@@ -96,8 +102,7 @@ final class HudNotice {
         if (maxW < 80 || TOP + CARD_H > maxBottom) return;
 
         Font font = mc.font;
-        String rawKey = MinecraftAI.chatKey();
-        String keyHint = rawKey.isEmpty() ? "" : Ui.fit(font, rawKey, Math.max(24, maxW / 3));
+        String keyHint = "";
         int keyW = keyHint.isEmpty() ? 0 : Ui.width(font, keyHint);
 
         int limit = Math.min(MAX_CARDS, cards.size());

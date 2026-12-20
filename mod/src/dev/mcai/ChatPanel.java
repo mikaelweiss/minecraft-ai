@@ -32,6 +32,7 @@ final class ChatPanel extends McaiScreen {
     private Session.ToolApproval toolCard;
     private Agent.Provider shownTool;
     private boolean sidebarOpen = true, userToggledSidebar;
+    private boolean focusInput;
     private boolean archived, todosCollapsed, hasStreamingTurn, renaming;
     private boolean chordArmed, swallowOpenChar, swallowNextChar;
     private long chordDeadline, swallowOpenCharUntil, swallowNextCharUntil;
@@ -281,6 +282,7 @@ final class ChatPanel extends McaiScreen {
         builtStreamVersion = -1;
         builtActionVersion = -1;
         rebuildWidgets();
+        focusInput = !next.chat.archived();
     }
 
     private List<Chats.Chat> filtered() {
@@ -530,6 +532,7 @@ final class ChatPanel extends McaiScreen {
     }
 
     @Override public void tick() {
+        if (focusInput && input != null && !renaming) { focusInput = false; setFocused(input); }
         var shownToolCard = session.pending == null ? session.pendingTool : null;
         if (revision != session.book.revision || card != session.pending || toolCard != shownToolCard) { rebuildWidgets(); return; }
         refreshRows();
