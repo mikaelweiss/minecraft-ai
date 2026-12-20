@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { formatMaterials, materialsOf, ownedNear } from "./materials";
 import { parseArgs } from "node:util";
 import { ensureAssets } from "./assets";
 import { formatLintReport } from "./linter";
@@ -309,6 +310,8 @@ async function build(input: Input): Promise<void> {
 
   const paths = loaded.grid.listPaths();
   const bounds = loaded.grid.bounds();
+  const need = materialsOf(loaded.grid.entries().map(e => e.block));
+  const owned = ownedNear(dirname(absIn));
   writeFileSync(
     join(outDir, "manifest.json"),
     JSON.stringify(
@@ -321,6 +324,7 @@ async function build(input: Input): Promise<void> {
         paths,
         entities: loaded.grid.entities,
         lint: loaded.lint,
+        materials: Object.fromEntries([...need.entries()].sort((a, b) => b[1] - a[1])),
       },
       null,
       2,
@@ -343,6 +347,7 @@ async function build(input: Input): Promise<void> {
     for (const err of loaded.errors) console.log(`  - ${err}`);
   }
   console.log(`\n${formatLintReport(loaded.lint)}`);
+  console.log(`\n${formatMaterials(need, owned)}`);
 
   if (paths.length > 0) {
     console.log("\nComponent Hierarchy (pass any path to --focus):");
