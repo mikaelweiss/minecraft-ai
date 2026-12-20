@@ -6,7 +6,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 final class CodexSession implements LiveSession {
     private static final Gson JSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -40,9 +42,12 @@ final class CodexSession implements LiveSession {
     private final String effort;
     private final String requestedThreadId;
     private final String instructions;
+    private final String titleHint;
+    private final boolean autoTitle;
     private final String approvalPolicy;
     private final String sandbox;
     private final LiveEvents events;
+    private final ToolApprover approver;
 
     private final Object stateLock = new Object();
     private final Object writeLock = new Object();
@@ -56,6 +61,7 @@ final class CodexSession implements LiveSession {
     private BufferedWriter writer;
     private boolean initialized;
     private volatile boolean closed;
+    private volatile boolean dead;
     private volatile String threadId;
     private volatile String titleThreadId;
     private String activeTurnId;
@@ -80,19 +86,30 @@ final class CodexSession implements LiveSession {
     private List<Todo> lastTodos;
 
     CodexSession(Path dir, LiveEvents events) {
-        this(dir, null, null, null, null, "on-request", "workspace-write", events);
+        this(dir, null, null, null, null, null, true, "on-request", "workspace-write", events, null);
     }
 
     CodexSession(Path dir, String model, String effort, String resumeId, LiveEvents events) {
-        this(dir, model, effort, resumeId, null, "on-request", "workspace-write", events);
+        this(dir, model, effort, resumeId, null, null, true, "on-request", "workspace-write", events, null);
     }
 
     CodexSession(Path dir, String model, String effort, String resumeId, String instructions, LiveEvents events) {
-        this(dir, model, effort, resumeId, instructions, "on-request", "workspace-write", events);
+        this(dir, model, effort, resumeId, instructions, null, true, "on-request", "workspace-write", events, null);
     }
 
     CodexSession(Path dir, String model, String effort, String resumeId, String instructions,
                  String approvalPolicy, String sandbox, LiveEvents events) {
+        this(dir, model, effort, resumeId, instructions, null, true, approvalPolicy, sandbox, events, null);
+    }
+
+    CodexSession(Path dir, String model, String effort, String resumeId, String instructions, String titleHint,
+                 String approvalPolicy, String sandbox, LiveEvents events, ToolApprover approver) {
+        this(dir, model, effort, resumeId, instructions, titleHint, false, approvalPolicy, sandbox, events, approver);
+    }
+
+    private CodexSession(Path dir, String model, String effort, String resumeId, String instructions,
+                         String titleHint, boolean autoTitle, String approvalPolicy, String sandbox,
+                         LiveEvents events, ToolApprover approver) {
         this.dir = Objects.requireNonNull(dir, "dir").toAbsolutePath().normalize();
         this.workspace = resolvePath(this.dir);
         this.model = blankToNull(model);
@@ -100,29 +117,33 @@ final class CodexSession implements LiveSession {
         this.requestedThreadId = blankToNull(resumeId);
         this.threadId = this.requestedThreadId;
         this.instructions = blankToNull(instructions);
+        this.titleHint = blankToNull(titleHint);
+        this.autoTitle = autoTitle;
         String policy = blankToNull(approvalPolicy);
         String box = blankToNull(sandbox);
         this.approvalPolicy = policy != null ? policy : "on-request";
         this.sandbox = box != null ? box : "workspace-write";
         this.events = Objects.requireNonNull(events, "events");
+        this.approver = approver;
     }
 
-    boolean alive() {
-        return !closed;
+    @Override
+    public boolean alive() {
+        return !closed && !dead;
     }
 
     @Override
     public void send(String text) {
         if (text == null || text.isBlank()) return;
-        boolean isClosed;
+        boolean unavailable;
         synchronized (stateLock) {
-            isClosed = closed;
-            if (!isClosed) {
+            unavailable = closed || dead;
+            if (!unavailable) {
                 if (activeTurnId == null && !startingTurn && pendingSends == 0) interruptRequested = false;
                 pendingSends++;
             }
         }
-        if (isClosed) {
+        if (unavailable) {
             emit(() -> events.error("Codex session is closed."));
             return;
         }
@@ -259,7 +280,10 @@ final class CodexSession implements LiveSession {
             if (initialized && process != null && process.isAlive() && !blank(threadId)) return;
         }
         String executable = Cli.tool("codex");
-        if (executable == null) throw new IOException("Cannot find Codex in PATH.");
+        if (executable == null) {
+            dead = true;
+            throw new IOException("Cannot find Codex in PATH.");
+        }
         Files.createDirectories(dir);
         Path realDir = resolvePath(dir);
         workspace = realDir;
@@ -324,6 +348,7 @@ final class CodexSession implements LiveSession {
             }
             if (!blank(existingName)) emitTitle(existingName);
         } catch (IOException | RuntimeException e) {
+            dead = true;
             stopProcess(started, out);
             throw e;
         }
@@ -361,6 +386,7 @@ final class CodexSession implements LiveSession {
         if (effort != null) params.put("effort", effort);
         JsonObject started = call("turn/start", params, RPC_TIMEOUT_SECONDS);
         String turnId = str(obj(started, "turn"), "id");
+        String titlePrompt = autoTitle ? (requestedThreadId == null ? rawText : null) : titleHint;
         boolean launchTitle = false;
         String toInterrupt = null;
         synchronized (stateLock) {
@@ -371,7 +397,7 @@ final class CodexSession implements LiveSession {
                 interruptedTurnId = activeTurnId;
                 toInterrupt = activeTurnId;
             }
-            if (requestedThreadId == null && !titleStarted && !titled && toInterrupt == null) {
+            if (titlePrompt != null && !titleStarted && !titled && toInterrupt == null) {
                 titleStarted = true;
                 launchTitle = true;
             }
@@ -380,7 +406,10 @@ final class CodexSession implements LiveSession {
             String target = toInterrupt;
             Thread.startVirtualThread(() -> sendInterrupt(thread, target));
         }
-        if (launchTitle) Thread.startVirtualThread(() -> generateTitle(rawText));
+        if (launchTitle) {
+            String hint = titlePrompt;
+            Thread.startVirtualThread(() -> generateTitle(hint));
+        }
         return true;
     }
 
@@ -434,6 +463,7 @@ final class CodexSession implements LiveSession {
             priorError = lastTurnError;
             process = null;
             initialized = false;
+            if (!closed) dead = true;
             activeTurnId = null;
             interruptedTurnId = null;
             startingTurn = false;
@@ -823,6 +853,39 @@ final class CodexSession implements LiveSession {
     }
 
     private void handleServerRequest(JsonElement id, String method, JsonObject params) {
+        if (approver != null) {
+            switch (method) {
+                case "item/commandExecution/requestApproval" -> {
+                    requestApproval(id, "Command", formatCommandApprovalDetail(params),
+                        allow -> decisionObj(allow ? "accept" : "decline"));
+                    return;
+                }
+                case "item/fileChange/requestApproval" -> {
+                    requestApproval(id, "File Change", formatFileApprovalDetail(params),
+                        allow -> decisionObj(allow ? "accept" : "decline"));
+                    return;
+                }
+                case "item/permissions/requestApproval" -> {
+                    requestApproval(id, "Permissions", formatPermissionsApprovalDetail(params), allow -> {
+                        var result = new JsonObject();
+                        JsonObject perms = allow ? obj(params, "permissions") : null;
+                        result.add("permissions", perms != null ? perms : new JsonObject());
+                        result.addProperty("scope", "turn");
+                        return result;
+                    });
+                    return;
+                }
+                case "execCommandApproval" -> {
+                    requestApproval(id, "Command", formatCommandApprovalDetail(params), CodexSession::legacyDecision);
+                    return;
+                }
+                case "applyPatchApproval" -> {
+                    requestApproval(id, "File Change", formatApplyPatchApprovalDetail(params), CodexSession::legacyDecision);
+                    return;
+                }
+                default -> {}
+            }
+        }
         var reply = new JsonObject();
         reply.add("id", id);
         switch (method) {
@@ -860,6 +923,66 @@ final class CodexSession implements LiveSession {
         try {
             writeJson(reply);
         } catch (IOException ignored) {}
+    }
+
+    private void requestApproval(JsonElement id, String toolName, String detail, Function<Boolean, JsonObject> buildResult) {
+        String label = blank(toolName) ? "Tool" : toolName;
+        String info = blank(detail) ? label : oneLine(detail, 240);
+        var replied = new AtomicBoolean();
+        emit(() -> events.activity("Waiting for approval: " + label));
+        approver.approve(label, info, allow -> {
+            if (!replied.compareAndSet(false, true)) return;
+            if (closed) return;
+            var reply = new JsonObject();
+            reply.add("id", id);
+            reply.add("result", buildResult.apply(allow));
+            Thread.startVirtualThread(() -> {
+                try { writeJson(reply); } catch (IOException ignored) {}
+            });
+        });
+    }
+
+    private String formatCommandApprovalDetail(JsonObject params) {
+        String cmd = str(params, "command");
+        if (!blank(cmd)) return stripShellWrapper(cmd.strip());
+        String summary = formatCommandActivity(cmd, arr(params, "commandActions"));
+        if (!blank(summary)) return stripActionPrefix(summary);
+        String reason = str(params, "reason");
+        return !blank(reason) ? reason : "Command execution";
+    }
+
+    private String formatFileApprovalDetail(JsonObject params) {
+        String itemId = str(params, "itemId");
+        List<String> paths;
+        synchronized (stateLock) {
+            paths = itemId == null ? null : fileChangePaths.get(itemId);
+        }
+        if (paths != null && !paths.isEmpty()) {
+            return String.join(", ", paths.stream().map(this::shortPath).filter(s -> !s.isEmpty()).toList());
+        }
+        String grantRoot = str(params, "grantRoot");
+        if (!blank(grantRoot)) return shortPath(grantRoot);
+        String reason = str(params, "reason");
+        return !blank(reason) ? reason : "File change";
+    }
+
+    private String formatApplyPatchApprovalDetail(JsonObject params) {
+        JsonObject changes = obj(params, "fileChanges");
+        if (changes != null && !changes.isEmpty()) {
+            return String.join(", ", changes.keySet().stream().map(this::shortPath).filter(s -> !s.isEmpty()).toList());
+        }
+        String grantRoot = str(params, "grantRoot");
+        if (!blank(grantRoot)) return shortPath(grantRoot);
+        String reason = str(params, "reason");
+        return !blank(reason) ? reason : "File change";
+    }
+
+    private String formatPermissionsApprovalDetail(JsonObject params) {
+        String reason = str(params, "reason");
+        if (!blank(reason)) return reason;
+        String cwd = str(params, "cwd");
+        if (!blank(cwd)) return shortPath(cwd);
+        return "Additional permissions";
     }
 
     private boolean approveCommand(JsonObject params) {

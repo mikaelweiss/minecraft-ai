@@ -12,11 +12,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 final class ClaudeSession implements LiveSession {
-    @FunctionalInterface
-    interface ToolApprover {
-        void approve(String tool, String detail, Consumer<Boolean> decide);
-    }
-
     private static final int ERROR_LIMIT = 1500;
     private static final int TODO_CAP = 100;
     private static final int TITLE_DESC_CAP = 1000;
@@ -71,7 +66,7 @@ final class ClaudeSession implements LiveSession {
         Thread.startVirtualThread(this::runWriter);
     }
 
-    boolean alive() { return !closed && !dead; }
+    @Override public boolean alive() { return !closed && !dead; }
 
     @Override public boolean busy() { return busy; }
 

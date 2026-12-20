@@ -30,17 +30,19 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 final class AgySession implements LiveSession {
-    record Config(String model, String effort, String resumeSessionId, boolean bypass,
+    record Config(String model, String effort, String resumeSessionId, String systemPrompt, boolean bypass,
                   Path geminiDir, List<Path> addDirs, List<Map<String, Object>> mcpServers) {
-        static final Config DEFAULT = new Config("", "", "", false, null, List.of(), List.of());
+        static final Config DEFAULT = new Config("", "", "", "", false, null, List.of(), List.of());
 
         Config {
             model = model == null ? "" : model.strip();
             effort = effort == null ? "" : effort.strip();
             resumeSessionId = resumeSessionId == null ? "" : resumeSessionId.strip();
+            systemPrompt = systemPrompt == null ? "" : systemPrompt;
             addDirs = addDirs == null ? List.of() : List.copyOf(addDirs);
             mcpServers = mcpServers == null ? List.of() : List.copyOf(mcpServers);
         }
@@ -60,6 +62,7 @@ final class AgySession implements LiveSession {
     private volatile Path dir;
     private final Config config;
     private final LiveEvents events;
+    private final ToolApprover approver;
 
     private final Object stateLock = new Object();
     private final ReentrantLock writeLock = new ReentrantLock();
@@ -95,24 +98,30 @@ final class AgySession implements LiveSession {
     private List<Todo> lastTodos;
 
     AgySession(Path dir, LiveEvents events) {
-        this(dir, Config.DEFAULT, events);
+        this(dir, Config.DEFAULT, events, null);
     }
 
     AgySession(Path dir, String model, String effort, String resumeSessionId, LiveEvents events) {
-        this(dir, new Config(model, effort, resumeSessionId, false, null, List.of(), List.of()), events);
+        this(dir, new Config(model, effort, resumeSessionId, "", false, null, List.of(), List.of()), events, null);
     }
 
     AgySession(Path dir, Config config, LiveEvents events) {
+        this(dir, config, events, null);
+    }
+
+    AgySession(Path dir, Config config, LiveEvents events, ToolApprover approver) {
         this.dir = resolvePath(Objects.requireNonNull(dir, "dir"));
         this.config = config == null ? Config.DEFAULT : config;
         this.events = Objects.requireNonNull(events, "events");
+        this.approver = approver;
         if (!this.config.resumeSessionId().isEmpty()) {
             this.sessionId = this.config.resumeSessionId();
         }
         Thread.startVirtualThread(this::runSession);
     }
 
-    boolean alive() {
+    @Override
+    public boolean alive() {
         synchronized (stateLock) {
             return !closed;
         }
@@ -270,6 +279,9 @@ final class AgySession implements LiveSession {
         var params = new LinkedHashMap<String, Object>();
         params.put("cwd", dir.toString());
         params.put("mcpServers", config.mcpServers());
+        if (!config.systemPrompt().isBlank()) {
+            params.put("_meta", Map.of("antigravity", Map.of("systemPrompt", Map.of("append", config.systemPrompt()))));
+        }
         String method = config.resumeSessionId().isEmpty() ? "session/new" : "session/resume";
         if (!config.resumeSessionId().isEmpty()) {
             params.put("sessionId", config.resumeSessionId());
@@ -572,27 +584,107 @@ final class AgySession implements LiveSession {
     private void answerRequest(JsonObject msg) {
         JsonElement id = msg.get("id");
         String method = str(msg, "method");
-        var resp = new JsonObject();
-        resp.addProperty("jsonrpc", "2.0");
-        resp.add("id", id);
         if ("session/request_permission".equals(method)) {
-            String optionId = pickAllowOption(obj(msg, "params"));
-            if (optionId != null) {
-                var inner = new JsonObject();
-                inner.addProperty("outcome", "selected");
-                inner.addProperty("optionId", optionId);
-                var result = new JsonObject();
-                result.add("outcome", inner);
-                resp.add("result", result);
-                writeAsync(JSON.toJson(resp));
+            JsonObject params = obj(msg, "params");
+            if (approver == null || config.bypass()) {
+                String optionId = pickOption(params, "allow_once", "allow");
+                if (optionId != null) {
+                    writeAsync(permissionResultJson(id, optionId));
+                    return;
+                }
+            } else {
+                requestPermission(id, params);
                 return;
             }
         }
+        var resp = new JsonObject();
+        resp.addProperty("jsonrpc", "2.0");
+        resp.add("id", id);
         var err = new JsonObject();
         err.addProperty("code", ACP_METHOD_NOT_FOUND);
         err.addProperty("message", "Unsupported method: " + method);
         resp.add("error", err);
         writeAsync(JSON.toJson(resp));
+    }
+
+    private void requestPermission(JsonElement id, JsonObject params) {
+        String allowId = pickOption(params, "allow_once", "allow");
+        String denyId = pickOption(params, "reject_once", "reject");
+        JsonObject toolCall = obj(params, "toolCall");
+        String name = str(toolCall, "name");
+        String kind = str(toolCall, "kind");
+        String displayName = approvalToolName(name, kind);
+        String detail = approvalDetail(name, toolCall);
+        if (detail.isEmpty()) detail = displayName;
+        var replied = new AtomicBoolean();
+        emit(() -> events.activity("Waiting for approval: " + displayName));
+        approver.approve(displayName, detail, allow -> {
+            if (!replied.compareAndSet(false, true)) return;
+            if (!alive()) return;
+            String chosen = allow ? allowId : denyId;
+            if (chosen != null) writeAsync(permissionResultJson(id, chosen));
+            else writeAsync(permissionCancelledJson(id));
+        });
+    }
+
+    private static String permissionResultJson(JsonElement id, String optionId) {
+        var inner = new JsonObject();
+        inner.addProperty("outcome", "selected");
+        inner.addProperty("optionId", optionId);
+        var result = new JsonObject();
+        result.add("outcome", inner);
+        var resp = new JsonObject();
+        resp.addProperty("jsonrpc", "2.0");
+        resp.add("id", id);
+        resp.add("result", result);
+        return JSON.toJson(resp);
+    }
+
+    private static String permissionCancelledJson(JsonElement id) {
+        var inner = new JsonObject();
+        inner.addProperty("outcome", "cancelled");
+        var result = new JsonObject();
+        result.add("outcome", inner);
+        var resp = new JsonObject();
+        resp.addProperty("jsonrpc", "2.0");
+        resp.add("id", id);
+        resp.add("result", result);
+        return JSON.toJson(resp);
+    }
+
+    private static String approvalToolName(String name, String kind) {
+        return switch (name) {
+            case "run_command" -> "Command";
+            case "write_file" -> "Write";
+            case "edit_file" -> "Edit";
+            case "read_file" -> "Read";
+            default -> {
+                if (!name.isEmpty()) yield name;
+                yield switch (kind) {
+                    case "execute" -> "Command";
+                    case "edit" -> "Edit";
+                    case "read" -> "Read";
+                    default -> kind.isEmpty() ? "Tool" : kind;
+                };
+            }
+        };
+    }
+
+    private String approvalDetail(String name, JsonObject toolCall) {
+        if (toolCall == null) return "";
+        String kind = str(toolCall, "kind");
+        String title = str(toolCall, "title");
+        JsonObject args = obj(toolCall, "args");
+        if (args == null) args = obj(toolCall, "rawInput");
+        String raw;
+        if ("run_command".equals(name) || "execute".equals(kind)) {
+            raw = firstNonBlank(str(args, "CommandLine"), title, str(args, "toolSummary"));
+        } else {
+            String path = firstLocation(toolCall);
+            if (!path.isEmpty()) raw = relativize(path);
+            else raw = firstNonBlank(str(args, "Path"), title, str(args, "toolSummary"));
+        }
+        return singleLine(raw);
     }
 
     private void handleUpdate(JsonObject update) {
@@ -946,7 +1038,7 @@ final class AgySession implements LiveSession {
         }
     }
 
-    private static String pickAllowOption(JsonObject params) {
+    private static String pickOption(JsonObject params, String exactKind, String prefix) {
         JsonArray options = arr(params, "options");
         if (options == null) return null;
         String fallback = null;
@@ -956,8 +1048,8 @@ final class AgySession implements LiveSession {
             String kind = str(opt, "kind");
             String optionId = str(opt, "optionId");
             if (optionId.isEmpty()) continue;
-            if ("allow_once".equals(kind)) return optionId;
-            if (fallback == null && kind.startsWith("allow")) fallback = optionId;
+            if (exactKind.equals(kind)) return optionId;
+            if (fallback == null && kind.startsWith(prefix)) fallback = optionId;
         }
         return fallback;
     }

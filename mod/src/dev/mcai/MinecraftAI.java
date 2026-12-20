@@ -108,9 +108,10 @@ final class Session {
     private final Deque<ToolApproval> toolQueue = new ArrayDeque<>();
     private BlockPos pendingAnchor;
     volatile boolean closed;
-    private volatile Agent job;
     private volatile LiveSession live;
+    private Agent.Provider liveTool;
     private Models.Choice liveChoice;
+    private boolean liveBypass;
     private String liveSessionId;
     private boolean liveResumed, liveCompletedTurn;
     private String flushedPartial;
@@ -140,6 +141,7 @@ final class Session {
         if (tool == null) tool = providers.contains(book.settings.tool) ? book.settings.tool
             : providers.isEmpty() ? null : providers.getFirst();
         placements = new Placements(dir);
+        var initialTool = tool;
         Thread.startVirtualThread(() -> {
             try {
                 Workspace.prepare(dir);
@@ -147,9 +149,12 @@ final class Session {
                 placements.load(chat.archived() && !chat.retained());
                 var path = dir.resolve("guide.json");
                 var saved = Files.exists(path) ? Workspace.JSON.fromJson(Files.readString(path), Guide.class) : guide;
-                var sidPath = dir.resolve("claude-session.txt");
-                String savedSid = Files.isRegularFile(sidPath) ? Files.readString(sidPath).strip() : null;
-                if (savedSid != null && savedSid.isEmpty()) savedSid = null;
+                String savedSid = null;
+                if (initialTool != null) {
+                    var sidPath = sessionIdFile(dir, initialTool);
+                    if (Files.isRegularFile(sidPath)) savedSid = Files.readString(sidPath).strip();
+                    if (savedSid != null && savedSid.isEmpty()) savedSid = null;
+                }
                 String sessionId = savedSid;
                 mc.execute(() -> {
                     if (closed) return;
@@ -229,6 +234,7 @@ final class Session {
             captureSessionId(current);
             try { current.close(); } catch (Exception ignored) {}
         }
+        liveTool = null;
     }
 
     void close() {
@@ -241,12 +247,6 @@ final class Session {
     void cancel() {
         deny("Stopped");
         denyTools();
-        if (job != null) {
-            job.stop();
-            job = null;
-            busy = false;
-            status = "Stopped";
-        }
         if (live != null && busy) {
             if (stopping) {
                 closeLive();
@@ -350,10 +350,8 @@ final class Session {
         return text == null || text.isBlank() ? null : text.strip();
     }
 
-    boolean liveProvider() { return tool == Agent.Provider.CLAUDE; }
-
     boolean canSteer() {
-        return liveProvider() && live != null && busy && !stopping && ready && !closed && !chat.archived()
+        return tool != null && live != null && busy && !stopping && ready && !closed && !chat.archived()
             && pending == null && pendingTool == null && !capturing && !creative.editing;
     }
 
@@ -438,31 +436,19 @@ final class Session {
         updated = null;
         canceled.clear();
         clearAbortedUpdate();
-        if (liveProvider()) {
-            startClaude(context);
-            return;
-        }
-        var selected = tool;
-        var choice = book.settings.choice(tool);
-        var task = new Agent();
-        job = task;
-        busy = true;
-        status = selected.label + " is working…";
-        var messages = List.copyOf(history);
-        var access = Agent.Access.current(mc);
-        Thread.startVirtualThread(() -> {
-            try {
-                String answer = task.run(dir, selected, choice, messages, context, access);
-                mc.execute(() -> finish(task, selected.label, answer));
-            } catch (Exception ex) {
-                mc.execute(() -> finish(task, "Error", Objects.toString(ex.getMessage(), "Request stopped")));
-            }
-        });
+        startLive(context);
     }
 
-    private void startClaude(String context) {
-        var choice = book.settings.choice(Agent.Provider.CLAUDE);
-        if (live != null && (!choice.equals(liveChoice) || (live instanceof ClaudeSession cs && !cs.alive())))
+    private void startLive(String context) {
+        var provider = tool;
+        if (provider == null) {
+            status = "Install Codex, Claude Code or agy.";
+            return;
+        }
+        var choice = book.settings.choice(provider);
+        boolean bypass = book.settings.bypass;
+        if (live != null && (provider != liveTool || !choice.equals(liveChoice)
+                || (provider != Agent.Provider.CLAUDE && bypass != liveBypass) || !live.alive()))
             closeLive();
         if (!todos.isEmpty() && todos.stream().allMatch(t -> "completed".equals(t.status()))) {
             todos = List.of();
@@ -473,10 +459,10 @@ final class Session {
             boolean resume = liveSessionId != null && !liveSessionId.isBlank();
             var access = Agent.Access.current(mc);
             Path workspace = realPath(dir);
-            String sysPrompt = Agent.instructions(workspace, access, false);
+            String sysPrompt = Agent.instructions(workspace, access);
             String titleHint = !chat.named() && !resume && history.size() == 1 ? question : null;
             seedHistory = !resume && history.size() > 1;
-            ClaudeSession[] ref = new ClaudeSession[1];
+            LiveSession[] ref = new LiveSession[1];
             LiveEvents events = new LiveEvents() {
                 @Override public void text(String delta) {
                     if (delta == null || delta.isEmpty()) return;
@@ -485,7 +471,8 @@ final class Session {
                         captureSessionId(ref[0]);
                         streaming.append(delta);
                         streamVersion++;
-                        if (activity.isEmpty() && busy && !stopping) status = tool.label + " is replying…";
+                        activity = "";
+                        if (busy && !stopping) status = provider.label + " is replying…";
                     });
                 }
                 @Override public void activity(String line) {
@@ -518,11 +505,15 @@ final class Session {
                     });
                 }
             };
-            var cs = new ClaudeSession(dir, choice, access, sysPrompt, resume ? liveSessionId : null, titleHint, events,
-                (toolName, detail, decide) -> mc.execute(() -> requestTool(ref[0], toolName, detail, decide)));
-            ref[0] = cs;
-            live = cs;
+            LiveSession.ToolApprover approver = (toolName, detail, decide) ->
+                mc.execute(() -> requestTool(ref[0], toolName, detail, decide));
+            var session = openLive(provider, choice, access, sysPrompt, resume ? liveSessionId : null,
+                titleHint, bypass, events, approver);
+            ref[0] = session;
+            live = session;
+            liveTool = provider;
             liveChoice = choice;
+            liveBypass = bypass;
             liveResumed = resume;
             liveCompletedTurn = false;
         }
@@ -534,9 +525,27 @@ final class Session {
             streamVersion++;
         }
         activity = "";
-        status = Agent.Provider.CLAUDE.label + " is working…";
+        status = provider.label + " is working…";
         var earlier = seedHistory ? history.subList(0, history.size() - 1) : null;
         live.send(Agent.liveTurn(earlier, context, question));
+    }
+
+    private LiveSession openLive(Agent.Provider provider, Models.Choice choice, Agent.Access access, String sysPrompt,
+                                 String resumeId, String titleHint, boolean bypass, LiveEvents events,
+                                 LiveSession.ToolApprover approver) {
+        return switch (provider) {
+            case CLAUDE -> new ClaudeSession(dir, choice, access, sysPrompt, resumeId, titleHint, events, approver);
+            case AGY -> new AgySession(dir, new AgySession.Config(
+                choice.model(), choice.effort(), resumeId, sysPrompt, bypass, null, List.of(), List.of()),
+                events, approver);
+            case CODEX -> new CodexSession(dir, choice.model(), choice.effort(), resumeId, sysPrompt, titleHint,
+                bypass ? "never" : "on-request", bypass ? "danger-full-access" : "workspace-write",
+                events, approver);
+        };
+    }
+
+    private static Path sessionIdFile(Path dir, Agent.Provider provider) {
+        return dir.resolve(provider.command + "-session.txt");
     }
 
     private static Path realPath(Path path) {
@@ -546,9 +555,10 @@ final class Session {
 
     private void captureSessionId(LiveSession source) {
         String id = source.sessionId();
-        if (id == null || id.isBlank() || id.equals(liveSessionId)) return;
+        Agent.Provider provider = liveTool != null ? liveTool : tool;
+        if (provider == null || id == null || id.isBlank() || id.equals(liveSessionId)) return;
         liveSessionId = id;
-        Path file = dir.resolve("claude-session.txt");
+        Path file = sessionIdFile(dir, provider);
         Thread.startVirtualThread(() -> {
             try { Workspace.write(file, id); } catch (IOException ignored) {}
         });
@@ -556,7 +566,9 @@ final class Session {
 
     private void clearSavedSessionId() {
         liveSessionId = null;
-        Path file = dir.resolve("claude-session.txt");
+        Agent.Provider provider = liveTool != null ? liveTool : tool;
+        if (provider == null) return;
+        Path file = sessionIdFile(dir, provider);
         Thread.startVirtualThread(() -> {
             try { Files.deleteIfExists(file); } catch (IOException ignored) {}
         });
@@ -564,7 +576,8 @@ final class Session {
 
     private void finishLive(LiveSession source, String finalText, String errorMsg) {
         if (live != source || closed) return;
-        captureSessionId(source);
+        boolean dropResume = errorMsg != null && liveResumed && !liveCompletedTurn;
+        if (!dropResume) captureSessionId(source);
         boolean stillBusy = errorMsg == null && source.busy();
         boolean wasStopping = stopping;
         String text = finalText != null ? finalText.strip() : "";
@@ -590,10 +603,12 @@ final class Session {
         deny("Request ended");
         denyTools();
         if (errorMsg != null) {
-            if (liveResumed && !liveCompletedTurn) clearSavedSessionId();
-            if (source instanceof ClaudeSession cs && !cs.alive()) {
+            if (dropResume) clearSavedSessionId();
+            if (!source.alive() || dropResume) {
                 live = null;
+                liveTool = null;
                 liveChoice = null;
+                try { source.close(); } catch (Exception ignored) {}
             }
             status = "Request failed";
             history.add(new Agent.Message("Error", errorMsg));
@@ -670,30 +685,13 @@ final class Session {
         while (!toolQueue.isEmpty()) toolQueue.pollFirst().decide().accept(false);
     }
 
-    private void finish(Agent task, String author, String text) {
-        if (job != task || closed) return;
-        job = null;
-        busy = false;
-        deny("Request ended");
-        boolean failed = author.equals("Error");
-        if (!failed) text = stripTitle(text);
-        status = failed ? "Request failed" : "Reply ready";
-        history.add(new Agent.Message(author, text));
-        if (!failed && published && !handled) {
-            try { request(new Request("preview"), jobDimension, target); }
-            catch (Exception ex) { status = "Preview failed: " + ex.getMessage(); }
-        }
-        save();
-        notifyIfUnread(text);
-    }
-
     static String notice(String message) {
         String compact = message.strip().replaceAll("\\s+"," ");
         return compact.codePointCount(0,compact.length())<=240 ? compact
             : compact.substring(0,compact.offsetByCodePoints(0,239))+"…";
     }
 
-    boolean talking() { return job != null || (live != null && busy); }
+    boolean talking() { return live != null && busy; }
 
     void capture(boolean copy, Request request) {
         if (capturing || creative.editing) throw new IllegalStateException("A capture or edit is already running");

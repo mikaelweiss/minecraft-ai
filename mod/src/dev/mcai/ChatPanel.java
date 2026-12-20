@@ -578,24 +578,13 @@ final class ChatPanel extends McaiScreen {
         }
 
         boolean talking = session.talking();
-        boolean liveTalking = session.liveProvider() && talking;
-        String sendTip;
-        if (liveTalking) {
-            show(stop, writable);
-            stop.active = writable;
-            stop.setTooltip(tip(session.stopping ? "Force stop session" : "Stop current turn"));
-            send.kind = Ui.Kind.PRIMARY;
-            send.icon = Ui.Icon.SEND;
-            send.active = session.canSend() && !input.getValue().isBlank();
-            sendTip = Shortcuts.sendTooltip(session.book.settings, true);
-        } else {
-            show(stop, false);
-            stop.active = false;
-            send.kind = talking ? Ui.Kind.DANGER : Ui.Kind.PRIMARY;
-            send.icon = talking ? Ui.Icon.STOP : Ui.Icon.SEND;
-            send.active = talking || (session.canSend() && !input.getValue().isBlank());
-            sendTip = talking ? "Stop" : Shortcuts.sendTooltip(session.book.settings, false);
-        }
+        show(stop, writable && talking);
+        stop.active = writable && talking;
+        if (talking) stop.setTooltip(tip(session.stopping ? "Force stop session" : "Stop current turn"));
+        send.kind = Ui.Kind.PRIMARY;
+        send.icon = Ui.Icon.SEND;
+        send.active = session.canSend() && !input.getValue().isBlank();
+        String sendTip = Shortcuts.sendTooltip(session.book.settings, talking);
         if (!sendTip.equals(lastSendTip)) {
             lastSendTip = sendTip;
             send.setTooltip(tip(sendTip));
@@ -635,7 +624,6 @@ final class ChatPanel extends McaiScreen {
     }
 
     private void submit() {
-        if (!session.liveProvider() && session.talking()) { session.cancel(); return; }
         if (!session.canSend() || input.getValue().isBlank()) return;
         if (session.send(input.getValue().strip())) input.setValue("");
         scroll = 0;
@@ -917,7 +905,7 @@ final class ChatPanel extends McaiScreen {
         builtStreamVersion = session.streamVersion;
         int curY = historyContentHeight;
         if (!session.streaming.isEmpty()) {
-            String author = session.tool == null ? "Claude Code" : session.tool.label;
+            String author = session.tool == null ? "Assistant" : session.tool.label;
             String prevAuthor = session.history.isEmpty() ? null : session.history.getLast().author();
             boolean showAuthor = !author.equals(prevAuthor);
             var layout = Markdown.layout(font, session.streaming.toString(), Math.max(60, laneW - 4), Ui.PROSE);
@@ -1042,7 +1030,8 @@ final class ChatPanel extends McaiScreen {
                 Ui.dot(g, laneX + 9, cardY + 9, Ui.STATUS_ATTENTION);
                 Ui.drawBold(g, font, Ui.fitBold(font, "Allow " + toolCard.tool() + "?", laneW - 24), laneX + 18, cardY + 7, Ui.STATUS_ATTENTION);
                 Ui.drawMono(g, font, Ui.fit(font, toolCard.detail(), laneW - 18, Ui.MONO_STYLE), laneX + 9, cardY + 21, Ui.INK);
-                Ui.draw(g, font, Ui.fit(font, "Claude Code tool request", Math.max(40, laneW - 132)), laneX + 9, cardY + 35, Ui.MUTED);
+                String requester = session.tool != null ? session.tool.label + " tool request" : "Tool request";
+                Ui.draw(g, font, Ui.fit(font, requester, Math.max(40, laneW - 132)), laneX + 9, cardY + 35, Ui.MUTED);
             } else {
                 int th = todoHeight();
                 if (th > 0) drawTodos(g, baseViewBottom - th, th);

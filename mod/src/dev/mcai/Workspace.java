@@ -68,16 +68,20 @@ final class Workspace {
             + "cd \"$(dirname \"$0\")\"\nexec sh ../" + runtime.getFileName() + "/install.sh --mod-runtime \"$@\"\n");
         if (!cli.toFile().setExecutable(true, true)) throw new IOException("Cannot make workspace CLI executable");
         syncApi(dir.resolve("world.ts"), runtime.resolve("mod/world.ts"));
-        String guide = guide(minecraft());
+        cleanGeneratedGuides(dir, minecraft());
+    }
+
+    static void cleanGeneratedGuides(Path dir, String version) throws IOException {
         for (String name : List.of("AGENTS.md", "CLAUDE.md", "GEMINI.md")) {
             var path = dir.resolve(name);
-            if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) Files.writeString(path, guide, StandardOpenOption.CREATE_NEW);
-            else if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-                String text = Files.readString(path);
-                String next = reviseGuide(text, minecraft());
-                if (!next.equals(text)) write(path, next);
+            if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && isGeneratedGuide(Files.readString(path), version)) {
+                Files.delete(path);
             }
         }
+    }
+
+    static boolean isGeneratedGuide(String text, String version) {
+        return reviseGuide(text, version).equals(guide(version));
     }
 
     static String guide(String version) {

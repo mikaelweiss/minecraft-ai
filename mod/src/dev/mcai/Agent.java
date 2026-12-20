@@ -1,15 +1,13 @@
 package dev.mcai;
 
 import fi.dy.masa.litematica.data.DataManager;
-import java.io.*;
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.storage.LevelResource;
 
 final class Agent {
-    private static final int ERROR_LIMIT = 1500;
 
     enum Provider {
         CODEX("Codex", "codex"), CLAUDE("Claude Code", "claude"), AGY("Antigravity", "agy");
@@ -125,21 +123,14 @@ final class Agent {
         }
     }
 
-    static String instructions(Path workspace, Access access, boolean inlineTitle) {
-        var text = new StringBuilder("""
+    static String instructions(Path workspace, Access access) {
+        return """
             You are talking to a player through an in-game plain-text chat panel in Minecraft Java %s.
             Workspace: %s (not a Git repository). Files here (including guide.json, conversation.json, and build files) persist across dimensions and messages.
-            """.formatted(Workspace.minecraft(), workspace));
-        text.append(access.prompt());
-        text.append('\n').append(TOOLS).append('\n');
-        text.append("The player may move or change dimensions while you work. Each message includes the context JSON (also in context.json) captured when the player sent it.\n");
-        if (inlineTitle) {
-            text.append("""
-                Up to the 12 most recent messages in this chat are included below; full history is in conversation.json.
-                End your reply with a separate final line "Chat title: <short title>" (under 50 characters, max 72); the mod strips this line and uses it to name the chat.
-                """);
-        }
-        return text.toString();
+            %s
+            %s
+            The player may move or change dimensions while you work. Each message includes the context JSON (also in context.json) captured when the player sent it.
+            """.formatted(Workspace.minecraft(), workspace, access.prompt(), TOOLS);
     }
 
     static String liveTurn(List<Message> earlier, String context, String question) {
@@ -154,88 +145,5 @@ final class Agent {
             }
         }
         return text.append("Request context: ").append(context).append("\n\n").append(question).toString();
-    }
-
-    private static String prompt(Path workspace, List<Message> messages, String context, Access access) {
-        var text = new StringBuilder(instructions(workspace, access, true));
-        text.append("\nRequest context: ").append(context).append("\n\nConversation:\n");
-        for (var msg : messages.subList(Math.max(0, messages.size() - 12), messages.size())) {
-            if (msg.author().equals("Error")) continue;
-            text.append(msg.author()).append(": ").append(msg.text()).append('\n');
-        }
-        return text.toString();
-    }
-
-    private volatile Process process;
-    private volatile boolean cancelled;
-
-    void stop() {
-        cancelled = true;
-        Process p = process;
-        if (p == null) return;
-        p.descendants().forEach(ProcessHandle::destroy);
-        p.destroy();
-    }
-
-    String run(Path dir, Provider provider, Models.Choice choice, List<Message> messages, String context, Access access) throws Exception {
-        Path workspace = dir.toRealPath();
-        String prompt = prompt(workspace, messages, context, access);
-        if (prompt.getBytes(StandardCharsets.UTF_8).length > 96 * 1024) {
-            Workspace.write(dir.resolve(".mcai-request.txt"), prompt);
-            prompt = "Read .mcai-request.txt in this workspace in full. It contains the Minecraft chat context and current player request. Answer the last player message.";
-        }
-        String executable = Cli.tool(provider.command);
-        if (executable == null) throw new IOException("Cannot find " + provider.label + " in PATH.");
-        Path answer = dir.resolve(".answer-" + UUID.randomUUID());
-        var args = new ArrayList<>(List.of(executable));
-        if (provider == Provider.CODEX) args.add("exec");
-        args.addAll(choice.flags(provider));
-        args.addAll(switch (provider) {
-            case CODEX -> List.of("--skip-git-repo-check", "--sandbox", "workspace-write",
-                "--output-last-message", answer.toString(), prompt);
-            case CLAUDE -> {
-                var flags = new ArrayList<>(List.of("--print", "--output-format", "text", "--permission-mode", "acceptEdits",
-                    "--allowedTools", "Bash(./mcai:*)"));
-                flags.addAll(access.claudeFlags(workspace));
-                flags.addAll(List.of("--", prompt));
-                yield flags;
-            }
-            case AGY -> List.of("--mode", "auto", "--sandbox", "--output-format", "text", "--print", prompt);
-        });
-        var builder = Cli.command(args).directory(dir.toFile());
-        if (cancelled) throw new InterruptedException();
-        process = builder.start();
-        process.getOutputStream().close();
-        if (cancelled) stop();
-        var errors = new StringBuilder();
-        Thread reader = Thread.startVirtualThread(() -> collect(process.getErrorStream(), errors, ERROR_LIMIT));
-        var output = new StringBuilder();
-        collect(process.getInputStream(), output, 16000);
-        int exit = process.waitFor();
-        reader.join();
-        if (cancelled) throw new InterruptedException();
-        String result = output.toString().strip();
-        if (provider == Provider.CODEX && Files.isRegularFile(answer, LinkOption.NOFOLLOW_LINKS)) {
-            result = Files.readString(answer).strip();
-            Files.delete(answer);
-        }
-        if (exit != 0 || result.isEmpty()) {
-            String message = provider.label + " exited with code " + exit + (exit == 0 ? " without a reply." : ".");
-            String detail = (errors.toString().strip() + "\n" + output.toString().strip()).strip();
-            if (detail.isEmpty()) detail = result;
-            if (detail.length() > ERROR_LIMIT) detail = detail.substring(detail.length() - ERROR_LIMIT);
-            throw new IOException(detail.isEmpty() ? message : message + "\n" + detail);
-        }
-        return result;
-    }
-
-    private static void collect(InputStream stream, StringBuilder result, int limit) {
-        try (var reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-            char[] buffer = new char[4096];
-            for (int n; (n = reader.read(buffer)) != -1;) {
-                result.append(buffer, 0, n);
-                if (result.length() > limit) result.delete(0, result.length() - limit);
-            }
-        } catch (IOException ignored) {}
     }
 }
