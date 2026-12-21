@@ -59,7 +59,7 @@ final class Agent {
         - ./mcai sim scan --at X,Y,Z --size SX,SY,SZ [--slices] [--render out.png] [--diff file]: reads the live blocks and entities back, optionally as slices, a rendered sheet, or a diff against a file.
         - ./mcai sim rcon "COMMAND" ... | bot spawn|kill [--at X,Y,Z] [--gamemode survival]: runs server commands (e.g. /give, /summon, /setblock, /data) or spawns a Carpet fake player.
         - ./mcai game help: prints the full live-game tool reference and JSON return shapes (also importable in TS from ./world).
-        - ./mcai game status: returns live player position, facing, target block, dimension, time, mode, difficulty, build flags (mayBuild, canBuild), singleplayer/multiplayer, view/simulation distance, server info (brand, version, protocol, ip, name, motd, lan/realm), guide, schematics, and snapshot path.
+        - ./mcai game status: returns live player position, facing, target block, dimension, time, mode, difficulty, build flags (mayBuild, canBuild), singleplayer/multiplayer, view/simulation distance, server info (brand, version, protocol, ip, name, motd, lan/realm), guide, highlights, schematics, and snapshot path.
         - ./mcai game block X Y Z: returns {pos, id, states} for a loaded block.
         - ./mcai game inventory player: returns the player's own inventory on any server (selectedSlot, hotbar, main, armor, offhand) with item id, count, remaining durability/maxDurability, and enchantments.
         - ./mcai game inventory X Y Z: returns item counts for a container block; reads live in single-player (refuses unopened loot containers), or returns the last remembered contents (block, positions, seenAt, ageSeconds, items) from when the player opened it in multiplayer.
@@ -72,6 +72,7 @@ final class Agent {
         - ./mcai game snapshot [RADIUS | X Y Z X2 Y2 Z2]: flushes and copies the full single-player world save into copies/world-* with area.nbt, capture.json, snapshot.txt, and mcai.json. Pauses the game while flushing and copying; waits for in-chat confirmation unless bypass is enabled.
         - ./mcai game mark NAME [X Y Z [DIMENSION]]: saves a named coordinate in guide.json (defaults to player position and dimension).
         - ./mcai game guide [NAME]: displays a saved mark and live delta on the player's actionbar HUD, or clears the guide when NAME is omitted.
+        - ./mcai game highlight NAME X Y Z [X2 Y2 Z2] [COLOR] [LABEL] | highlight clear [NAME] | highlight: draws a named box around a block or region in the current dimension, visible through walls, with an optional floating label; removes one or all; or lists them. COLOR is a name or #RRGGBB. Saved in highlights.json and shown while this chat is selected.
         - ./mcai game schematics: lists loaded Litematica placements (with UUIDs, origins, rotations, locked/enabled state), loaded schematics, and saved plans.
         - ./mcai game library: lists relative .litematic paths in the Litematica schematics directory.
         - ./mcai game save [--new] NAME: saves out/build.litematic to <library>/Minecraft AI/<NAME>.litematic and writes out/saved.json. Requires --new when any placement, plan, or out/saved.json exists; rejects generic or duplicate names. When a reply finishes after save without a subsequent preview, update, hide, unload, or gallery, the mod loads a preview automatically.

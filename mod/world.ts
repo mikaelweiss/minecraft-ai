@@ -8,7 +8,7 @@ In TypeScript: import { game } from "./world"; await game("block", x, y, z).
 World inspection (reads live loaded chunks; queries other than status and inventory player require the player to remain in the request's original dimension):
 - status
   Reads live player, world, and server state.
-  Returns: { dimension, timeOfDay?, day?, gameTime, player, facing, target, mode, difficulty, hardcore?, mayBuild, singleplayer, multiplayer, canBuild, viewDistance, simulationDistance, server?: { brand?, version?, protocol?, ip?, name?, motd?, lan?, realm? }, guide, schematics, snapshot? }.
+  Returns: { dimension, timeOfDay?, day?, gameTime, player, facing, target, mode, difficulty, hardcore?, mayBuild, singleplayer, multiplayer, canBuild, viewDistance, simulationDistance, server?: { brand?, version?, protocol?, ip?, name?, motd?, lan?, realm? }, guide, highlights, schematics, snapshot? }.
 - block X Y Z
   Reads one loaded block at (X, Y, Z).
   Returns: { pos, id, states }.
@@ -50,6 +50,16 @@ Marks & HUD guide:
 - guide [NAME]
   Displays a saved mark's coordinates and live delta on the player's actionbar HUD while in that dimension, or clears the active guide when NAME is omitted.
   Returns: { marks, active }.
+
+Highlights:
+- highlight NAME X Y Z [X2 Y2 Z2] [COLOR] [LABEL]
+  Draws a named box around one block or an inclusive region in the current dimension, visible through walls, with an optional floating LABEL. Reusing NAME replaces its box. COLOR is a name (red, orange, gold, yellow, lime, green, cyan, blue, purple, pink, white) or #RRGGBB (default cyan). Saved in highlights.json and shown while this chat is selected.
+  Returns: { [name]: { dimension, min, max, color, label? } }.
+- highlight clear [NAME]
+  Removes one highlight, or all of this chat's highlights when NAME is omitted.
+  Returns: the remaining highlights.
+- highlight
+  Lists this chat's highlights.
 
 Schematics & Litematica placements (reversible placement actions apply immediately and are logged in history.json; place requires in-chat confirmation and pauses up to 10 minutes unless bypass is enabled):
 - schematics

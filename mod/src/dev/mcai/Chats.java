@@ -35,7 +35,7 @@ final class Chats {
     final Map<Provider, List<Models.Model>> models = new EnumMap<>(Provider.class);
     final List<Provider> providers = Agent.installed();
     Settings settings = new Settings();
-    Session active;
+    volatile Session active;
     int revision;
 
     Chats(Minecraft mc) throws IOException {

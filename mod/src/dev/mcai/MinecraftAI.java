@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.KeyMapping;
@@ -43,6 +44,13 @@ public final class MinecraftAI implements ClientModInitializer {
         previewToggle = togglePreview;
         ContainerMemory.register();
         HudNotice.register(() -> book);
+        LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
+            var current = book;
+            var session = current == null ? null : current.active;
+            var world = Minecraft.getInstance().level;
+            if (session == null || world == null || session.closed || session.chat.archived()) return;
+            session.highlights.render(world.dimension().identifier().toString());
+        });
         ClientPlayConnectionEvents.JOIN.register((listener, sender, mc) -> {
             if (open.isUnbound()) return;
             mc.gui.hud.getChat().addClientSystemMessage(Component.empty()
@@ -118,6 +126,7 @@ final class Session {
     final List<Agent.Message> history = new ArrayList<>();
     final List<Agent.Provider> providers;
     final Placements placements;
+    final Highlights highlights;
     final ActionHistory actionHistory;
     final Creative creative = new Creative();
     final Map<Agent.Provider,List<Models.Model>> models;
@@ -203,6 +212,7 @@ final class Session {
         if (tool == null) tool = providers.contains(book.settings.tool) ? book.settings.tool
             : providers.isEmpty() ? null : providers.getFirst();
         placements = new Placements(dir);
+        highlights = new Highlights(dir);
         actionHistory = new ActionHistory(dir);
         var initialTool = tool;
         Thread.startVirtualThread(() -> {
@@ -213,6 +223,7 @@ final class Session {
                 actionHistory.load();
                 var path = dir.resolve("guide.json");
                 var saved = Files.exists(path) ? Workspace.JSON.fromJson(Files.readString(path), Guide.class) : guide;
+                var savedHighlights = Highlights.load(dir);
                 String savedSid = null;
                 if (initialTool != null) {
                     var sidPath = sessionIdFile(dir, initialTool);
@@ -224,6 +235,7 @@ final class Session {
                     if (closed) return;
                     history.addAll(messages);
                     guide = saved;
+                    highlights.restore(savedHighlights);
                     liveSessionId = sessionId;
                     status = tool == null ? "Install Codex, Claude Code or agy."
                         : !providers.contains(tool) ? "Install " + tool.label + " to resume this chat." : "Ready";
@@ -380,6 +392,7 @@ final class Session {
         var server = serverInfo(mc, local);
         if (!server.isEmpty()) info.put("server", server);
         info.put("guide", guide);
+        info.put("highlights", highlights.all());
         info.put("schematics", Placements.list());
         Path snapshot = dir.resolve("snapshot.txt");
         if (Files.exists(snapshot)) info.put("snapshot", Files.readString(snapshot));
@@ -1190,6 +1203,7 @@ final class Session {
                     capture(true, req);
                 }
                 case "status" -> reply(req, context(null));
+                case "highlight" -> reply(req, highlights.command(args, dimension));
                 case "mark", "guide" -> {
                     String name = args.isEmpty() ? null : args.getFirst();
                     if (req.action.equals("mark")) {
