@@ -5,11 +5,16 @@ import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.file.*;
 import java.util.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.gizmos.Gizmo;
+import net.minecraft.gizmos.GizmoPrimitives;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.gizmos.TextGizmo;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 final class Highlights {
     record Box(String dimension, int[] min, int[] max, String color, String label) {}
@@ -17,10 +22,26 @@ final class Highlights {
     private record Draw(String dimension, AABB bounds, GizmoStyle solid, GizmoStyle xray,
                         String label, Vec3 labelPos, TextGizmo.Style textStyle) {}
 
+    /** Text on a dark panel. Shader packs dim bare gizmo text until it blends into the terrain. */
+    private record Label(String text, Vec3 pos, TextGizmo.Style style, Quaternionf camera, int width) implements Gizmo {
+        @Override public void emit(GizmoPrimitives out, float alpha) {
+            float left = -width / 2f - 3, right = width / 2f + 2;
+            out.addQuad(corner(left, 3), corner(left, -10), corner(right, -10), corner(right, 3), LABEL_PANEL);
+            out.addText(pos, text, style);
+        }
+
+        /** Font pixels right of and above the text origin, just behind the text as seen from the camera. */
+        private Vec3 corner(float x, float y) {
+            float px = style.scale() / 16;
+            return pos.add(new Vec3(new Vector3f(x * px, y * px, -0.01f).rotate(camera)));
+        }
+    }
+
     private static final Type MAP_TYPE = new TypeToken<LinkedHashMap<String, Box>>() {}.getType();
     private static final int DEFAULT_COLOR = 0xff33ddff;
     private static final double PADDING = 0.003;
     private static final float LABEL_SCALE = 0.7f;
+    private static final int LABEL_PANEL = 0xb0000000;
     private static final Map<String, Integer> COLORS = Map.ofEntries(
         Map.entry("red", 0xffff4444),
         Map.entry("dark_red", 0xffaa0000),
@@ -137,12 +158,14 @@ final class Highlights {
     }
 
     void render(String dimension) {
+        var mc = Minecraft.getInstance();
         for (var item : draws) {
             if (!item.dimension.equals(dimension)) continue;
             Gizmos.cuboid(item.bounds, item.solid);
             Gizmos.cuboid(item.bounds, item.xray).setAlwaysOnTop();
             if (item.label != null)
-                Gizmos.billboardText(item.label, item.labelPos, item.textStyle).setAlwaysOnTop();
+                Gizmos.addGizmo(new Label(item.label, item.labelPos, item.textStyle,
+                    new Quaternionf(mc.gameRenderer.mainCamera().rotation()), mc.font.width(item.label))).setAlwaysOnTop();
         }
     }
 
