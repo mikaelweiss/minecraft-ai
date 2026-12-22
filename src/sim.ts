@@ -159,8 +159,8 @@ export async function simStart(options?: SimStartOptions): Promise<SimState> {
     writeFileSync(join(dir, "fabric-server-launcher.properties"), `serverJar=${vanillaJar}\n`);
   }
 
-  const port = options?.port ?? 25566;
-  const rconPort = options?.rconPort ?? 25575;
+  const port = options?.port ?? Number(process.env.MCAI_SIM_PORT ?? 25566);
+  const rconPort = options?.rconPort ?? Number(process.env.MCAI_SIM_RCON_PORT ?? 25575);
   const password = "mcai";
 
   writeFileSync(join(dir, "eula.txt"), "eula=true\n");
