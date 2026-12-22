@@ -5,6 +5,7 @@ import fi.dy.masa.litematica.schematic.LitematicaSchematic;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement;
 import fi.dy.masa.litematica.util.PositionUtils;
+import fi.dy.masa.litematica.util.SchematicWorldRefresher;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -189,6 +190,7 @@ public final class FinishedPreview {
         }
 
         active = true;
+        refreshOverlay(cells.keySet());
         level = world;
         placement = target;
         placementName = target.getName() == null || target.getName().isBlank() ? "Schematic" : target.getName();
@@ -228,6 +230,7 @@ public final class FinishedPreview {
                     }
                 }
             }
+            refreshOverlay(savedCells.stream().map(Map.Entry::getKey).toList());
         }
         if (reason != null && mc != null && mc.level != null) {
             notifyHud(mc, reason);
@@ -279,6 +282,15 @@ public final class FinishedPreview {
             || rotation != placement.getRotation()
             || mirror != placement.getMirror()) {
             restore(mc, "Preview ended (placement moved)");
+        }
+    }
+
+    /** Litematica only redraws its overlay for blocks the server changes, so ask it to compare these again. */
+    private static void refreshOverlay(Collection<BlockPos> changed) {
+        var seen = new HashSet<Long>();
+        for (BlockPos pos : changed) {
+            int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
+            if (seen.add(ChunkPos.pack(cx, cz))) SchematicWorldRefresher.INSTANCE.markSchematicChunksForRenderUpdate(cx, cz);
         }
     }
 
