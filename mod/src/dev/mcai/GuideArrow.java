@@ -7,7 +7,7 @@ import net.minecraft.util.Mth;
 
 /**
  * A solid dart and a disc that stands for the player's own level, seen from behind and above. The dart turns toward the
- * target. It floats over the disc on a pole when the target is higher, and hangs dimmed below the disc when it is lower.
+ * target. It floats over the disc on a pole when the target is higher, and hangs darker below the disc when it is lower.
  * The HUD only draws flat rectangles, so faces are projected here and filled one pixel row at a time.
  */
 final class GuideArrow {
@@ -23,7 +23,7 @@ final class GuideArrow {
     private static final int BELLY = 0x2b62c4;
 
     /** x right, y up, z ahead: tip, left wing, right wing, top ridge, bottom ridge. */
-    private static final double[][] MODEL = {{0, 0, 1}, {-0.66, 0, -0.72}, {0.66, 0, -0.72}, {0, 0.24, -0.4}, {0, -0.24, -0.4}};
+    private static final double[][] MODEL = {{0, 0, 1.15}, {-0.5, 0, -0.7}, {0.5, 0, -0.7}, {0, 0.22, -0.36}, {0, -0.22, -0.36}};
     /** Corners run clockwise seen from outside. The last value is 1 for the top, 0 for the belly, 0.5 for the back. */
     private static final double[][] FACES = {{0, 3, 1, 1}, {0, 2, 3, 0.86}, {0, 1, 4, 0.12}, {0, 4, 2, 0}, {1, 3, 4, 0.45}, {2, 4, 3, 0.4}};
 
@@ -48,15 +48,10 @@ final class GuideArrow {
         pose.translate(cx, cy - (float) (project(new double[]{0, lift / 2, 0}, 1)[1] * RADIUS));
         pose.scale(1f / res, 1f / res);
         int dot = Math.max(1, res / 3);
-        if (climb < 0) {
-            pole(g, lift, unit, dot);
-            dart(g, p);
-        }
-        disc(g, unit, dot);
-        if (climb >= 0) {
-            if (climb > 0) pole(g, lift, unit, dot);
-            dart(g, p);
-        }
+        disc(g, unit, dot, true);
+        if (climb != 0) pole(g, lift, unit, dot);
+        dart(g, p, climb < 0 ? 0.72 : 1);
+        if (climb < 0) disc(g, unit, dot, false);
         pose.popMatrix();
     }
 
@@ -74,7 +69,7 @@ final class GuideArrow {
         return new double[]{v[0] * size, -up * size, away};
     }
 
-    private static void disc(GuiGraphicsExtractor g, double unit, int dot) {
+    private static void disc(GuiGraphicsExtractor g, double unit, int dot, boolean filled) {
         int steps = 48;
         var rim = new double[steps][];
         for (int i = 0; i < steps; i++) {
@@ -92,7 +87,7 @@ final class GuideArrow {
         for (int i = 0; i < left.length; i++) {
             if (right[i] <= left[i]) continue;
             int y = from + i;
-            g.fill(left[i], y, right[i], y + 1, DISC);
+            if (filled) g.fill(left[i], y, right[i], y + 1, DISC);
             int next = i < left.length / 2 ? i - 1 : i + 1;
             boolean edge = next < 0 || next >= left.length || right[next] <= left[next];
             int inLeft = edge ? right[i] : Math.max(left[i] + dot, left[next] + dot);
@@ -112,19 +107,19 @@ final class GuideArrow {
         g.fill(-dot * 2, -dot, dot * 2, dot, POLE);
     }
 
-    private static void dart(GuiGraphicsExtractor g, double[][] p) {
+    private static void dart(GuiGraphicsExtractor g, double[][] p, double brightness) {
         var faces = FACES.clone();
         Arrays.sort(faces, Comparator.comparingDouble(f -> -(p[(int) f[0]][2] + p[(int) f[1]][2] + p[(int) f[2]][2])));
         for (var f : faces) {
             double[] a = p[(int) f[0]], b = p[(int) f[1]], c = p[(int) f[2]];
-            triangle(g, a, b, c, shade(f[3]));
+            triangle(g, a, b, c, shade(f[3], brightness));
         }
     }
 
-    private static int shade(double light) {
+    private static int shade(double light, double brightness) {
         int color = 0xff;
         for (int shift = 16; shift >= 0; shift -= 8)
-            color = color << 8 | (int) Mth.lerp(light, BELLY >> shift & 0xff, TOP >> shift & 0xff);
+            color = color << 8 | (int) (brightness * Mth.lerp(light, BELLY >> shift & 0xff, TOP >> shift & 0xff));
         return color;
     }
 

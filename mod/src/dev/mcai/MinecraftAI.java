@@ -1181,11 +1181,11 @@ final class Session {
     Set<String> marks() { return guide.marks.keySet(); }
     String activeMark() { return guide.active; }
 
-    /** The point being guided to, or null when there is none in this dimension. */
+    /** The point being guided to, in any dimension, or null when there is none. */
     Point guidePoint() {
         if (chat.archived() || closed || guide.active == null) return null;
         var point = guide.marks.get(guide.active);
-        return point != null && point.pos != null && point.pos.length == 3 && Area.dimension(mc).equals(point.dimension) ? point : null;
+        return point != null && point.pos != null && point.pos.length == 3 && point.dimension != null ? point : null;
     }
 
     void command(Request req) {

@@ -48,7 +48,7 @@ Marks & HUD guide:
   Saves a named coordinate in guide.json (persists across dimensions and messages). Defaults to the player's current position and dimension. TEXT is shown under the name on the guide card (two short lines fit), such as what to do there.
   Returns: { marks, active }.
 - guide [NAME]
-  Shows a card above the player's hotbar while in that dimension: the mark's name (floor1_dispensers reads as "Floor 1 dispensers"), an arrow that turns toward it, distance, height difference and note. Or clears the active guide when NAME is omitted.
+  Shows a card above the player's hotbar: the mark's name (floor1_dispensers reads as "Floor 1 dispensers"), an arrow that turns toward it, distance, height difference and note. While the player is in another dimension it names the mark's dimension instead of pointing. Or clears the active guide when NAME is omitted.
   Returns: { marks, active }.
 
 Highlights:

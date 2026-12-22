@@ -41,22 +41,32 @@ final class GuideCard {
         return s.isEmpty() ? name : s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1);
     }
 
+    /** "minecraft:the_nether" reads as "In the Nether". */
+    static String place(String dimension) {
+        return switch (dimension) {
+            case "minecraft:overworld" -> "In the Overworld";
+            case "minecraft:the_nether" -> "In the Nether";
+            case "minecraft:the_end" -> "In the End";
+            default -> "In " + label(dimension.substring(dimension.indexOf(':') + 1));
+        };
+    }
+
     /** Degrees clockwise from where the player faces to the target. Yaw 0 faces +Z and grows clockwise. */
     static float bearing(double dx, double dz, float yaw) {
         return Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-dx, dz)) - yaw);
     }
 
-    /** Degrees the arrow tips: gentle on the way there so its heading stays readable, then upright under or over the spot. */
+    /** Degrees the arrow tips. It stays flat until the spot is right above or below, since a tipped arrow hides its heading. */
     static float tilt(double across, int height) {
-        if (Math.abs(height) <= HERE_HEIGHT) return 0;
-        float angle = across <= HERE_ACROSS ? 90 : 22;
-        return height > 0 ? angle : -angle;
+        if (across > HERE_ACROSS || Math.abs(height) <= HERE_HEIGHT) return 0;
+        return height > 0 ? 90 : -90;
     }
 
     /** How far the arrow sits above or below the player's level. Any real climb shows clearly, and bigger ones more so. */
-    static float climb(int height) {
+    static float climb(double across, int height) {
         if (Math.abs(height) <= HERE_HEIGHT) return 0;
-        return Math.signum(height) * Math.min(1, 0.6f + Math.abs(height) / 40f);
+        float most = across <= HERE_ACROSS ? 0.65f : 1; // an upright arrow needs the room itself
+        return Math.signum(height) * Math.min(most, 0.6f + Math.abs(height) / 40f);
     }
 
     static boolean here(double across, int height) {
@@ -85,11 +95,12 @@ final class GuideCard {
         double dz = point.pos()[2] + 0.5 - mc.player.getZ();
         double across = Math.sqrt(dx * dx + dz * dz);
         int height = point.pos()[1] - mc.player.blockPosition().getY();
-        boolean here = here(across, height);
+        boolean elsewhere = !point.dimension().equals(Area.dimension(mc));
+        boolean here = !elsewhere && here(across, height);
 
         Font font = mc.font;
         String title = label(book.active.activeMark());
-        String detail = distance(across, height);
+        String detail = elsewhere ? place(point.dimension()) : distance(across, height);
         int maxText = Math.min(MAX_WIDTH, g.guiWidth() - 16) - TEXT_LEFT - PAD_RIGHT;
         if (maxText < 40) return;
         List<FormattedCharSequence> note = point.note() == null || point.note().isBlank() ? List.of()
@@ -106,8 +117,9 @@ final class GuideCard {
 
         Ui.panel(g, x, y, w, h, Ui.POPOVER, Ui.BORDER_STRONG);
         int cx = x + 19, cy = y + h / 2;
-        if (here) check(g, cx, cy, Ui.STATUS_DONE);
-        else GuideArrow.draw(g, cx, cy, bearing(dx, dz, mc.player.getYRot()), tilt(across, height), climb(height),
+        if (elsewhere) portal(g, cx, cy, point.dimension());
+        else if (here) check(g, cx, cy, Ui.STATUS_DONE);
+        else GuideArrow.draw(g, cx, cy, bearing(dx, dz, mc.player.getYRot()), tilt(across, height), climb(across, height),
             (int) Math.round(mc.getWindow().getGuiScale()));
 
         int textX = x + TEXT_LEFT, textY = y + 6;
@@ -118,6 +130,18 @@ final class GuideCard {
             textY += ROW;
             Ui.draw(g, font, line, textX, textY, Ui.MUTED);
         }
+    }
+
+    /** A doorway in the color of the dimension the mark is in. */
+    private static void portal(GuiGraphicsExtractor g, int cx, int cy, String dimension) {
+        int color = switch (dimension) {
+            case "minecraft:the_nether" -> 0xffa855f7;
+            case "minecraft:the_end" -> 0xffe6e39a;
+            default -> 0xff7cc46b;
+        };
+        Ui.pill(g, cx - 7, cy - 10, 14, 20, color, 0xff52525c);
+        g.fill(cx - 6, cy - 9, cx + 6, cy + 9, 0xff52525c);
+        g.fill(cx - 5, cy - 8, cx + 5, cy + 8, color);
     }
 
     private static void check(GuiGraphicsExtractor g, int cx, int cy, int color) {
