@@ -10,6 +10,7 @@ bun evals/run.ts --label NAME --held-out   # tasks only used to confirm a change
 bun evals/report.ts NAME [OTHER]           # results, or a comparison
 ```
 
+- Prompts say only what a player would type. If scoring needs more, such as which chest is the input, the scorer works it out from the reply (`hands.ts`) instead of the prompt asking for it.
 - `--ref` runs the tools from any commit. `--bare` drops the tool descriptions, to check they earn their place.
 - After the first answer, the agent is asked "can you do better?" and the new build is scored too. A big jump means it stopped too early the first time.
 - One build beats another only if it is at least as good on every measure and clearly better on one. There are no weights to argue about.

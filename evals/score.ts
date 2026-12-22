@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { runExperiment } from "../experiments/runner";
 import { loadBuild } from "../src/loader";
 import { compilePart } from "../src/sdk";
+import { writeStructureNbt } from "../src/nbt";
 import { isAirId, type VoxelGrid } from "../src/voxel";
+import type { Hands } from "./hands";
 import { ravine } from "./fixtures";
 import { TASKS, type Better, type Built, type Line, type Score, type Task } from "./tasks";
 
@@ -49,6 +51,12 @@ function align(terrain: VoxelGrid, build: VoxelGrid): [number, number, number, n
   return [best[0], best[1], best[2], best[3] / all.length];
 }
 
+/** Right after the build is placed, the player does their part. */
+function withHands(script: string[][], hands: Hands): string[][] {
+  const roles = Object.entries(hands.roles).map(([name, at]) => ["role", name, ...at.map(String)]);
+  return script.flatMap((line) => (line[0] === "place" ? [line, ...roles, ...hands.setup] : [line]));
+}
+
 /** Each script gets its own process, since a run blocks until the game server exits. */
 async function rig(nbt: string, script: string[][]): Promise<Line[]> {
   const p = Bun.spawn(["bun", import.meta.path, "--rig", nbt, JSON.stringify(script)], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
@@ -70,16 +78,16 @@ async function rigHere(nbt: string, script: string[][]): Promise<Line[]> {
   return lines;
 }
 
-export async function score(task: Task, nbt: string): Promise<Score & { built?: Built }> {
+export async function score(task: Task, nbt: string, hands: Hands = { setup: [], roles: {}, why: "" }): Promise<Score & { built?: Built }> {
   if (!existsSync(nbt)) return { works: false, notes: ["no build was made"], metrics: {} };
   const grid = (await loadBuild(nbt)).grid;
   const built = describe(grid);
   if (task.looks) return { works: true, notes: [], metrics: { blocks: built.blocks }, built };
   let result: Score;
   try {
-    if (task.bridge) result = await bridge(task, nbt, grid);
+    if (task.bridge) result = await bridge(task, nbt, grid, hands.roles.Corner);
     else {
-      const runs = await Promise.all(task.scripts!.map((script) => rig(nbt, script)));
+      const runs = await Promise.all(task.scripts!.map((script) => rig(nbt, withHands(script, hands))));
       result = task.score!(runs, built);
     }
   } catch (e) {
@@ -90,10 +98,19 @@ export async function score(task: Task, nbt: string): Promise<Score & { built?: 
   return { ...result, built };
 }
 
-async function bridge(task: Task, nbt: string, grid: VoxelGrid): Promise<Score> {
+async function bridge(task: Task, nbt: string, grid: VoxelGrid, corner?: [number, number, number]): Promise<Score> {
   const terrain = compilePart(ravine).grid;
-  const [dx, dy, dz, match] = align(terrain, grid);
-  if (match < 0.7) return { works: false, notes: [`the ground isn't in the build (${Math.round(match * 100)}% matched)`], metrics: {} };
+  let [dx, dy, dz, match] = align(terrain, grid);
+  if (match < 0.7) {
+    if (!corner) return { works: false, notes: ["the reply doesn't say where the bridge goes"], metrics: {} };
+    const together = compilePart(ravine).grid, low = grid.bounds()!;
+    for (const e of grid.entries()) together.set(e.x - low.minX + corner[0], e.y - low.minY + corner[1], e.z - low.minZ + corner[2], { id: e.block.id, states: e.block.states, nbt: e.block.nbt });
+    const all = together.bounds()!;
+    nbt = nbt.replace(/\.nbt$/, "-in-place.nbt");
+    writeFileSync(nbt, writeStructureNbt(together).buffer);
+    grid = (await loadBuild(nbt)).grid;
+    [dx, dy, dz] = [-all.minX, -all.minY, -all.minZ];
+  }
   let dug = 0;
   const used: Record<string, number> = {}, extra: Record<string, number> = {};
   for (const e of terrain.entries()) {
@@ -139,14 +156,15 @@ export function compare(task: Task, a: Score, b: Score): Verdict {
 
 if (import.meta.main) {
   const [id, nbt, script] = process.argv.slice(2);
+  // For a normal run the third argument is the hands file; for --rig it is the script.
   if (id === "--rig") {
     console.log(JSON.stringify(await rigHere(nbt, JSON.parse(script))));
     process.exit(0);
   }
   const task = TASKS.find((t) => t.id === id);
   if (!task || !nbt) {
-    console.error("Usage: bun evals/score.ts TASK BUILD.nbt");
+    console.error("Usage: bun evals/score.ts TASK BUILD.nbt [HANDS.json]");
     process.exit(1);
   }
-  console.log(JSON.stringify(await score(task, nbt)));
+  console.log(JSON.stringify(await score(task, nbt, script ? JSON.parse(readFileSync(script, "utf8")) : undefined)));
 }

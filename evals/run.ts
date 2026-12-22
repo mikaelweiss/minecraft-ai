@@ -4,12 +4,14 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { writeStructureNbt } from "../src/nbt";
 import { compilePart } from "../src/sdk";
+import { readHands } from "./hands";
 import { TASKS, type Score, type Task } from "./tasks";
 
 const REPO = resolve(import.meta.dir, "..");
 const ROOT = join(homedir(), ".mcai/evals");
 const PROFILES = join(homedir(), "Library/Application Support/ModrinthApp/profiles");
 const AGAIN = "can you do better?";
+const ANSWER = "idk, whatever you think is best";
 const TURN_LIMIT = 75 * 60_000;
 
 const { values: opt } = parseArgs({
@@ -82,7 +84,7 @@ function sandbox(run: string): string {
 
 interface Turn { ok: boolean; session: string; minutes: number; usd: number; output: number; steps: number; text: string }
 
-async function turn(run: string, rt: string, port: number, prompt: string, resume?: string): Promise<Turn> {
+async function turn(run: string, rt: string, port: number, prompt: string, name: string, resume?: string): Promise<Turn> {
   const ws = join(run, "ws");
   const args = ["sandbox-exec", "-p", sandbox(run), "claude", "--print", prompt, "--output-format", "stream-json", "--verbose", "--model", opt.model!, "--effort", opt.effort!,
     "--setting-sources", "", "--strict-mcp-config", "--dangerously-skip-permissions", "--append-system-prompt", instructions(rt, ws), ...(resume ? ["--resume", resume] : [])];
@@ -90,7 +92,7 @@ async function turn(run: string, rt: string, port: number, prompt: string, resum
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|MCAI_|ANTHROPIC_)/.test(k)) env[k] = v;
   Object.assign(env, { MCAI_SIM_DIR: join(run, "sim"), MCAI_SIM_PORT: String(port), MCAI_SIM_RCON_PORT: String(port + 1) });
   const start = Date.now();
-  const log = join(run, resume ? "again.jsonl" : "first.jsonl");
+  const log = join(run, name + ".jsonl");
   const proc = Bun.spawn(args, { cwd: ws, env, stdin: "ignore", stdout: Bun.file(log), stderr: Bun.file(log + ".err") });
   const timer = setTimeout(() => proc.kill(), TURN_LIMIT);
   await proc.exited;
@@ -118,8 +120,11 @@ function keep(run: string, name: string): string {
 }
 
 /** Scoring runs in its own process, because it blocks and would hold up the other agents. */
-async function scoreBuild(task: Task, nbt: string): Promise<Score> {
-  const p = Bun.spawn(["bun", join(import.meta.dir, "score.ts"), task.id, nbt], { cwd: REPO, env: { ...process.env, MCAI_RUN_DIR: join(ROOT, "scoring") }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+async function scoreBuild(task: Task, nbt: string, reply: string): Promise<Score> {
+  if (!existsSync(nbt)) return { works: false, notes: ["no build was made"], metrics: {} };
+  const hands = join(dirname(nbt), "hands.json");
+  if (!task.looks) writeFileSync(hands, JSON.stringify(await readHands(task, nbt, reply, ROOT), null, 1));
+  const p = Bun.spawn(["bun", join(import.meta.dir, "score.ts"), task.id, nbt, ...(task.looks ? [] : [hands])], { cwd: REPO, env: { ...process.env, MCAI_RUN_DIR: join(ROOT, "scoring") }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   const line = out.trim().split("\n").findLast((l) => l.startsWith("{"));
   return line ? JSON.parse(line) : { works: false, notes: ["scoring failed: " + err.slice(-300)], metrics: {} };
@@ -158,12 +163,17 @@ async function runTask(task: Task, n: number, slot: number) {
     const before = done.find((r) => r.stage === stage);
     if (before) { resume = before.session; continue; }
     console.log(`${id}: ${stage} started`);
-    const t = await turn(run, rt, port, prompt, resume);
+    const t = await turn(run, rt, port, prompt, stage, resume);
     resume = t.session;
+    // Agents may ask something first, as they should. This player leaves it up to them.
+    if (stage === "first" && t.ok && !task.answers && !existsSync(join(ws, "out/build.nbt"))) {
+      const more = await turn(run, rt, port, ANSWER, "answered", resume);
+      Object.assign(t, more, { minutes: t.minutes + more.minutes, usd: t.usd + more.usd, output: t.output + more.output, steps: t.steps + more.steps, asked: true });
+    }
     const nbt = keep(run, stage);
     // A run that never got going says nothing about the agent, so it is not scored.
     if (!t.ok && !t.steps) { console.log(`${id}: ${stage} did not run: ${t.text.slice(0, 300)}`); break; }
-    const s = task.answers ? await gradeAnswers(task, t.text) : await scoreBuild(task, nbt);
+    const s = task.answers ? await gradeAnswers(task, t.text) : await scoreBuild(task, nbt, t.text);
     if (!t.ok) s.notes.unshift("agent was cut off: " + t.text.slice(0, 160));
     const { text, session, ...cost } = t;
     writeFileSync(join(run, stage, "reply.md"), text);

@@ -21,6 +21,8 @@ export interface Task {
   /** Held-out tasks are only looked at to confirm that a change helps in general. */
   heldOut?: boolean;
   prompt: string;
+  /** Containers the scorer has to tell apart. The prompt does not mention these names. */
+  roles?: string[];
   /** Files the player's workspace starts with, as builds to compile. */
   given?: Record<string, PartDef>;
   /** Rig scripts to run on the finished build. Each one starts from a fresh world. */
@@ -100,7 +102,7 @@ function scoreSorter(outputs: Record<string, string>, overflow: string) {
     const names = ["Input", overflow, ...Object.keys(outputs)].map((n) => n.toLowerCase());
     const start = runs[0].find((l) => l.kind === "report")!;
     const absent = names.filter((n) => !(n in start.named));
-    if (absent.length) return { works: false, notes: ["no container named " + absent.join(", ")], metrics: {} };
+    if (absent.length) return { works: false, notes: ["no chest for " + absent.join(", ")], metrics: {} };
     for (const [i, run] of runs.entries()) {
       const [before, after] = run.filter((l) => l.kind === "report");
       const got = (box: string, id: string) => (after.named[box.toLowerCase()]?.[id] ?? 0) - (before.named[box.toLowerCase()]?.[id] ?? 0);
@@ -128,6 +130,7 @@ function scoreSorter(outputs: Record<string, string>, overflow: string) {
 }
 
 const sorterBetter = { minutes: { want: "down", noise: 0.05 }, ...size } as const;
+const WOOL = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"].map((c) => c + "_wool:1").join(",");
 const THREE = { Iron: "iron_ingot", Gold: "gold_ingot", Redstone: "redstone" };
 const ONE = { Iron: "iron_ingot" };
 const LIFT: [string, number][] = [["cobblestone", 512], ["oak_log", 256], ["diamond_sword", 4], ["ender_pearl", 48], ["redstone", 320], ["egg", 32]];
@@ -137,37 +140,46 @@ const sum = (o: Record<string, number> = {}) => Object.values(o).reduce((a, b) =
 export const TASKS: Task[] = [
   {
     id: "chicken",
-    prompt: "can you make a single cell automatic chicken farm please? cooked chicken into a chest. have it ready to go when I load it in, with the chickens already in it",
+    prompt: "can you make a single cell automatic chicken farm please",
     scripts: farm("cooked_chicken:1", 36000, 2 * HOUR),
     score: scoreFarm,
     better: farmBetter,
   },
   {
     id: "sugarcane",
-    prompt: "can you make me an automatic sugar cane farm that fits in 16x16x16? most efficient it can be, but with as few hoppers as possible so my world doesn't get laggy. have it ready to run when I load it in, already planted",
+    prompt: "can you make me an automatic sugarcane farm I can put over here? Maybe like 32x32x32? Most efficient it can be and also min number of blocks in survival (as few hoppers as possible so that my world doesn't get laggy too)",
     scripts: farm("sugar_cane:1", 36000, 1.5 * HOUR),
     score(runs, built) {
       const s = scoreFarm(runs, built);
-      if (Math.max(...built.size) > 16) { s.works = false; s.notes.unshift(`too big: ${built.size.join("x")}`); }
+      if (Math.max(...built.size) > 33) { s.works = false; s.notes.unshift(`too big: ${built.size.join("x")}`); }
       return s;
     },
     better: { perHour: { want: "up", noise: 0.08 }, lostShare: { want: "down", noise: 0.02 }, hoppers: { want: "down", noise: 0 }, blocks: size.blocks },
   },
   {
+    id: "basic-cane",
+    prompt: "hi there. can you make me the most basic sugar cane farm possible? Just something super super basic. single cell, fully automatic",
+    scripts: farm("sugar_cane:1", 36000, 4 * HOUR),
+    score: scoreFarm,
+    better: { lostShare: farmBetter.lostShare, ...size },
+  },
+  {
     id: "sorter",
-    prompt: "I want an item sorter. I dump everything in one chest, and iron ingots, gold ingots, and redstone dust each go to their own chest and everything else goes in an overflow chest. it can't ever clog or put stuff in the wrong chest, even if one of the chests fills up. name the chests Input, Iron, Gold, Redstone and Overflow so I know which is which",
+    prompt: "can you make me an item sorter please? I want a dump chest, and then iron, gold, and redstone each go in their own chest and everything else goes in another one",
+    roles: ["Input", "Iron", "Gold", "Redstone", "Overflow"],
     scripts: sorterScripts(THREE),
     score: scoreSorter(THREE, "Overflow"),
     better: sorterBetter,
   },
   {
     id: "smelter",
-    prompt: "can you make me an auto smelter? I put stuff in a chest named Input and coal in a chest named Fuel, and it comes out in a chest named Output. I usually do like 10 stacks at a time and I don't want to wait forever, but I also don't want it to be huge",
+    prompt: "can you make me an auto smelter please",
+    roles: ["Input", "Fuel", "Output"],
     scripts: [[["place", "input.nbt", "true"], ["feed", "Input", "raw_iron", "640"], ["feed", "Fuel", "coal", "192"], ["flow", "140000", "3000", "Output"], ["report", "end"]]],
     score([run], built): Score {
       const end = run.find((l) => l.kind === "report")!, flow = run.find((l) => l.kind === "flow")!;
       const absent = ["input", "fuel", "output"].filter((n) => !(n in end.named));
-      if (absent.length) return { works: false, notes: ["no container named " + absent.join(", ")], metrics: {} };
+      if (absent.length) return { works: false, notes: ["no chest for " + absent.join(", ")], metrics: {} };
       const made = end.named.output.iron_ingot ?? 0;
       const done = (flow.arrivals as number[][]).find(([, n]) => n >= 632)?.[0];
       return { works: done !== undefined, notes: done === undefined ? [`only ${made} of 640 came out`] : [], metrics: { made, minutes: round((done ?? flow.ticks) / 1200), blocks: built.blocks, volume: built.volume, hoppers: built.hoppers } };
@@ -176,7 +188,8 @@ export const TASKS: Task[] = [
   },
   {
     id: "fix-sorter",
-    prompt: "my sorter keeps messing up. iron is supposed to go in the Iron chest and everything else in Other, but random stuff ends up in with the iron and then it gets stuck. can you figure out what's wrong and fix it? it's in sorter.nbt. keep the chest names the same",
+    prompt: "my sorter keeps clogging up. it's supposed to put iron in one chest and everything else in the other. can you fix it? it's in sorter.nbt",
+    roles: ["Input", "Iron", "Other"],
     given: { "sorter.nbt": brokenSorter },
     scripts: sorterScripts(ONE),
     score: scoreSorter(ONE, "Other"),
@@ -184,7 +197,7 @@ export const TASKS: Task[] = [
   },
   {
     id: "improve-cane",
-    prompt: "this is my sugar cane farm (cane_farm.nbt). it works but it's so slow. can you make it faster without taking up any more space than it does now?",
+    prompt: "this sugar cane farm is so slow (cane_farm.nbt). can you make it faster without making it any bigger?",
     given: { "cane_farm.nbt": slowCane },
     scripts: farm("sugar_cane:1", 36000, 2 * HOUR),
     score(runs, built) {
@@ -198,7 +211,7 @@ export const TASKS: Task[] = [
   },
   {
     id: "bridge",
-    prompt: `can you build me a bridge over this gap? the area is in area.nbt. I want to walk from the grass around (${RAVINE.from[0]}, ${RAVINE.from[1]}) to the grass around (${RAVINE.to[0]}, ${RAVINE.to[1]}) (those are x, z in area.nbt). I only have 5 stacks of cobblestone, 2 stacks of oak logs, 20 glass and 16 torches, and I don't want to have to dig stuff up. make it look decent and not like just a flat strip. save the build with the ground included so it lines up`,
+    prompt: "can you build me a bridge over the gap in area.nbt please? I only have 5 stacks of cobblestone, 2 stacks of oak logs, 20 glass and 16 torches, and I don't want to have to dig anything up",
     given: { "area.nbt": ravine },
     bridge: { stock: { cobblestone: 320, oak_log: 128, glass: 20, torch: 16 } },
     scripts: [[
@@ -225,34 +238,35 @@ export const TASKS: Task[] = [
   },
   {
     id: "stall",
-    prompt: "can you make me a small old-time market stall for my town square? like 7x7 or so. I want it to feel cozy, like something you'd actually walk up to, not super busy or cluttered",
+    prompt: "can you make me a market stall for my town square please",
     looks: true,
   },
   {
     id: "moss",
     heldOut: true,
-    prompt: "can you make me a compact moss farm that turns the moss into bone meal? it should keep itself going, and the extra bone meal goes in a chest. have it ready to run when I load it in",
-    scripts: farm("bone_meal:1,bone_block:9", 12000, 1.5 * HOUR),
+    prompt: "can you please help me make a moss farm? I want half to go to moss blocks and the other half to go to bonemeal. I also want it so that the bonemeal is turned in to blocks so that the chests take longer to fill up. Also, I want it so that the collection area lasts a long time.",
+    scripts: farm("bone_block:99,bone_meal:11,moss_block:1", 24000, 1.5 * HOUR),
     score: scoreFarm,
     better: farmBetter,
   },
   {
     id: "wool",
     heldOut: true,
-    prompt: "can you make me an automatic wool farm? just one sheep, white wool into a chest. have it ready to go when I load it in with the sheep in there",
-    scripts: farm("white_wool:1", 6000, 2 * HOUR),
+    prompt: "can you make me an automatic wool farm please",
+    scripts: farm(WOOL, 6000, 2 * HOUR),
     score: scoreFarm,
     better: farmBetter,
   },
   {
     id: "lift",
     heldOut: true,
-    prompt: "I need to move items from a chest at the bottom of my base up to a chest 24 blocks higher. it has to handle anything I put in and not lose stuff, and I'd like it cheap and fast. name the bottom chest Input and the top one Output",
+    prompt: "can you make something that moves items from a chest up to another chest 24 blocks higher please",
+    roles: ["Input", "Output"],
     scripts: [[["place", "input.nbt", "true"], ...shuffled(LIFT, 9), ["flow", "60000", "2400", "Output"], ["report", "end"]]],
     score([run], built): Score {
       const end = run.find((l) => l.kind === "report")!, flow = run.find((l) => l.kind === "flow")!;
       const absent = ["input", "output"].filter((n) => !(n in end.named));
-      if (absent.length) return { works: false, notes: ["no container named " + absent.join(", ")], metrics: {} };
+      if (absent.length) return { works: false, notes: ["no chest for " + absent.join(", ")], metrics: {} };
       const arrived = sum(end.named.output), sent = total(LIFT);
       const notes: string[] = [];
       if (arrived < sent) notes.push(`${arrived} of ${sent} arrived, ${sum(end.loose)} loose`);
@@ -264,7 +278,7 @@ export const TASKS: Task[] = [
   {
     id: "timer",
     heldOut: true,
-    prompt: "can you make me a tiny redstone timer? I want a redstone lamp to turn on for a couple seconds every 10 minutes, forever, and start on its own when I load it in. as small as you can get it",
+    prompt: "can you make a redstone lamp turn on for a couple seconds every 10 minutes please",
     scripts: [[["place", "input.nbt", "true"], ["lamp", "62000"]]],
     score([run], built): Score {
       const lamp = run.find((l) => l.kind === "lamp")!;

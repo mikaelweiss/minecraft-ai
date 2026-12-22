@@ -15,7 +15,6 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.Container;
-import net.minecraft.world.Nameable;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
@@ -24,6 +23,8 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ButtonBlock;
+import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -37,6 +38,7 @@ public class Rig {
     private final TestWorld world;
     private final List<String> out = new ArrayList<>();
     private final Map<String, ArrayDeque<ItemStack>> queues = new LinkedHashMap<>();
+    private final Map<String, BlockPos> roles = new LinkedHashMap<>();
     private Vec3i size = new Vec3i(1, 1, 1);
     private long ticks;
 
@@ -53,6 +55,12 @@ public class Rig {
     private void run(String[] a) throws Throwable {
         switch (a[0]) {
             case "place" -> place(a[1], Boolean.parseBoolean(a[2]));
+            case "role" -> roles.put(a[1].toLowerCase(), pos(a, 2));
+            case "summon" -> summon(a[1], Integer.parseInt(a[2]), a);
+            case "put" -> put(pos(a, 1), a[4], Integer.parseInt(a[5]));
+            case "set" -> command("setblock " + spot(pos(a, 1)) + " " + a[4]);
+            case "use" -> use(pos(a, 1));
+            case "wait" -> step(Integer.parseInt(a[1]));
             case "feed" -> feed(a[1], a[2], Integer.parseInt(a[3]));
             case "fill" -> fill(a[1], a[2]);
             case "flow" -> flow(Integer.parseInt(a[1]), Integer.parseInt(a[2]), a.length > 3 ? a[3] : "");
@@ -66,6 +74,36 @@ public class Rig {
 
     private static BlockPos pos(String[] a, int i) {
         return TestWorld.ORIGIN.offset(Integer.parseInt(a[i]), Integer.parseInt(a[i + 1]), Integer.parseInt(a[i + 2]));
+    }
+
+    private static String spot(BlockPos p) { return p.getX() + " " + p.getY() + " " + p.getZ(); }
+
+    private void command(String text) {
+        var server = world.level.getServer();
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withLevel(world.level), text);
+    }
+
+    private void summon(String type, int count, String[] a) {
+        for (int i = 0; i < count; i++)
+            command("summon " + type + " " + (TestWorld.ORIGIN.getX() + Double.parseDouble(a[3])) + " " + (TestWorld.ORIGIN.getY() + Double.parseDouble(a[4]))
+                + " " + (TestWorld.ORIGIN.getZ() + Double.parseDouble(a[5])));
+    }
+
+    private void put(BlockPos p, String id, int count) {
+        if (!(world.level.getBlockEntity(p) instanceof Container c)) return;
+        int max = new ItemStack(item(id)).getMaxStackSize();
+        for (int i = 0; i < c.getContainerSize() && count > 0; i++) {
+            if (!c.getItem(i).isEmpty()) continue;
+            c.setItem(i, new ItemStack(item(id), Math.min(max, count)));
+            count -= max;
+        }
+        c.setChanged();
+    }
+
+    private void use(BlockPos p) {
+        var state = world.level.getBlockState(p);
+        if (state.getBlock() instanceof LeverBlock lever) lever.pull(state, world.level, p, null);
+        else if (state.getBlock() instanceof ButtonBlock button) button.press(state, world.level, p, null);
     }
 
     private void place(String file, boolean ground) throws Throwable {
@@ -102,17 +140,18 @@ public class Rig {
         return BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
     }
 
-    /** Both halves of a double chest resolve to one container, whichever half carries the name. */
+    /** The containers the player would call Input, Output and so on. Both halves of a double chest count as one. */
     private Map<String, Container> named() {
         var found = new LinkedHashMap<String, Container>();
-        for (var be : world.blockEntities()) {
-            if (!(be instanceof Container c) || !(be instanceof Nameable n) || !n.hasCustomName()) continue;
+        for (var role : roles.entrySet()) {
+            var be = world.level.getBlockEntity(role.getValue());
+            if (!(be instanceof Container c)) continue;
             Container whole = c;
             if (be.getBlockState().getBlock() instanceof ChestBlock chest) {
                 var both = ChestBlock.getContainer(chest, be.getBlockState(), world.level, be.getBlockPos(), true);
                 if (both != null) whole = both;
             }
-            found.putIfAbsent(n.getCustomName().getString().strip().toLowerCase(), whole);
+            found.put(role.getKey(), whole);
         }
         return found;
     }
