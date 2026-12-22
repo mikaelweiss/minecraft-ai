@@ -70,8 +70,8 @@ final class Agent {
         - ./mcai game entities [RADIUS] [TYPE]: lists client-tracked entities within RADIUS blocks (default 32, max 512), optionally filtered by entity TYPE ID (up to 128 nearest with type, pos, customName/name, baby, health/maxHealth, villager profession/level/villagerType, and dropped item/count).
         - ./mcai game capture [RADIUS | X Y Z X2 Y2 Z2]: captures a loaded area (default radius 12, range 1-31, or box up to 262,144 positions) into area.nbt and capture.json.
         - ./mcai game snapshot [RADIUS | X Y Z X2 Y2 Z2]: flushes and copies the full single-player world save into copies/world-* with area.nbt, capture.json, snapshot.txt, and mcai.json. Pauses the game while flushing and copying; waits for in-chat confirmation unless bypass is enabled.
-        - ./mcai game mark NAME [X Y Z [DIMENSION]]: saves a named coordinate in guide.json (defaults to player position and dimension).
-        - ./mcai game guide [NAME]: displays a saved mark and live delta on the player's actionbar HUD, or clears the guide when NAME is omitted.
+        - ./mcai game mark NAME [X Y Z [DIMENSION]] [--note "TEXT"]: saves a named coordinate in guide.json (defaults to player position and dimension), with an optional short note shown on the guide card, such as what to do there.
+        - ./mcai game guide [NAME]: shows the player a card above the hotbar with the mark's name, an arrow that turns toward it, distance, height difference and note, or clears the guide when NAME is omitted.
         - ./mcai game highlight NAME X Y Z [X2 Y2 Z2] [COLOR] [LABEL] | highlight clear [NAME] | highlight: draws a named box around a block or region in the current dimension, visible through walls, with an optional floating label; removes one or all; or lists them. COLOR is a name or #RRGGBB. Saved in highlights.json and shown while this chat is selected.
         - ./mcai game schematics: lists loaded Litematica placements (with UUIDs, origins, rotations, locked/enabled state), loaded schematics, and saved plans.
         - ./mcai game library: lists relative .litematic paths in the Litematica schematics directory.

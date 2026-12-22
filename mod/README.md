@@ -17,7 +17,7 @@ Press Esc to keep playing. Minecraft chat shows up to 240 characters of a backgr
 ## Working in the world
 
 - Aim at a block and ask for a build. Each request records your position, dimension and target. The AI can search loaded chunks and inspect terrain or individual blocks as needed.
-- Ask the AI to remember a named point and guide you there. **Guide** selects a destination. The overlay shows XYZ and the remaining offset in the matching dimension. Use separate points for each side of a portal and for the Nether roof.
+- Ask the AI to remember a named point and guide you there. **Guide** selects a destination. A card above the hotbar shows an arrow toward it, the distance and the height difference while you are in the matching dimension. Use separate points for each side of a portal and for the Nether roof.
 - Ask the AI to point something out. It can draw colored boxes with labels around blocks or regions, visible through walls. They stay until you ask the AI to clear them and show only while that chat is selected.
 - Open **Schematics** in the sidebar. Click a folder or **Open** to browse it. Search includes subfolders. Click the path to go back. The icon beside **Done** switches between previews and columns.
 - Drag files or folders onto a folder, a parent column or the path above the grid. Right-click for **Rename** and **Move**. Unload linked Litematica files before moving them or their folders.

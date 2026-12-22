@@ -44,11 +44,11 @@ Captures & snapshots:
   Returns: capture context JSON with the relative snapshot path.
 
 Marks & HUD guide:
-- mark NAME [X Y Z [DIMENSION]]
-  Saves a named coordinate in guide.json (persists across dimensions and messages). Defaults to the player's current position and dimension.
+- mark NAME [X Y Z [DIMENSION]] [--note "TEXT"]
+  Saves a named coordinate in guide.json (persists across dimensions and messages). Defaults to the player's current position and dimension. TEXT is shown under the name on the guide card (two short lines fit), such as what to do there.
   Returns: { marks, active }.
 - guide [NAME]
-  Displays a saved mark's coordinates and live delta on the player's actionbar HUD while in that dimension, or clears the active guide when NAME is omitted.
+  Shows a card above the player's hotbar while in that dimension: the mark's name (floor1_dispensers reads as "Floor 1 dispensers"), an arrow that turns toward it, distance, height difference and note. Or clears the active guide when NAME is omitted.
   Returns: { marks, active }.
 
 Highlights:

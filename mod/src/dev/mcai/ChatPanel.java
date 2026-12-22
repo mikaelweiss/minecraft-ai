@@ -270,7 +270,7 @@ final class ChatPanel extends McaiScreen {
         var items = new ArrayList<Popover.Entry>();
         String active = session.activeMark();
         for (var name : session.marks())
-            items.add(Popover.item(name, name.equals(active),
+            items.add(Popover.item(GuideCard.label(name), name.equals(active),
                 () -> session.command(new Session.Request("guide", null, 0, List.of(name)))));
         items.add(Popover.item("Stop navigating", () -> session.command(new Session.Request("guide"))));
         openPopover(Popover.menu(Popover.Rect.of(more), "Waypoints", items).alignRight());

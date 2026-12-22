@@ -44,6 +44,7 @@ public final class MinecraftAI implements ClientModInitializer {
         previewToggle = togglePreview;
         ContainerMemory.register();
         HudNotice.register(() -> book);
+        GuideCard.register(() -> book);
         LevelRenderEvents.BEFORE_GIZMOS.register(ctx -> {
             var current = book;
             var session = current == null ? null : current.active;
@@ -197,7 +198,7 @@ final class Session {
     private final Set<UUID> abortedUpdateTargets = new HashSet<>();
     private boolean handled;
     WorldQuery.Search search;
-    record Point(String dimension, int[] pos) {}
+    record Point(String dimension, int[] pos, String note) {}
     record Guide(Map<String,Point> marks, String active) {}
     private Guide guide = new Guide(new LinkedHashMap<>(), null);
 
@@ -1180,6 +1181,13 @@ final class Session {
     Set<String> marks() { return guide.marks.keySet(); }
     String activeMark() { return guide.active; }
 
+    /** The point being guided to, or null when there is none in this dimension. */
+    Point guidePoint() {
+        if (chat.archived() || closed || guide.active == null) return null;
+        var point = guide.marks.get(guide.active);
+        return point != null && point.pos != null && point.pos.length == 3 && Area.dimension(mc).equals(point.dimension) ? point : null;
+    }
+
     void command(Request req) {
         try {
             if (chat.archived() || closed) throw new IOException("Chat is closed");
@@ -1205,11 +1213,14 @@ final class Session {
                 case "status" -> reply(req, context(null));
                 case "highlight" -> reply(req, highlights.command(args, dimension));
                 case "mark", "guide" -> {
+                    int noteAt = args.indexOf("--note");
+                    String note = noteAt < 0 ? null : String.join(" ", args.subList(noteAt + 1, args.size())).strip();
+                    if (noteAt >= 0) args = args.subList(0, noteAt);
                     String name = args.isEmpty() ? null : args.getFirst();
                     if (req.action.equals("mark")) {
                         if (name == null) throw new IllegalArgumentException("Give this point a name");
                         BlockPos p = args.size() == 1 ? mc.player.blockPosition() : WorldQuery.pos(args,1);
-                        guide.marks.put(name, new Point(args.size() > 4 ? args.get(4) : here, Area.xyz(p)));
+                        guide.marks.put(name, new Point(args.size() > 4 ? args.get(4) : here, Area.xyz(p), note));
                     } else {
                         if (name != null && !guide.marks.containsKey(name)) throw new IllegalArgumentException("Unknown point");
                         guide = new Guide(guide.marks, name);
@@ -1303,14 +1314,6 @@ final class Session {
             var result = placements.restore(this);
             if (result != null) status = result;
         } catch (Exception e) { status = e.getMessage(); }
-        if (!chat.archived() && book.active == this && guide.active != null) {
-            var point = guide.marks.get(guide.active);
-            if (point != null && point.pos != null && point.pos.length == 3 && Area.dimension(mc).equals(point.dimension)) {
-                var p = new BlockPos(point.pos[0],point.pos[1],point.pos[2]);
-                mc.gui.hud.setOverlayMessage(Component.literal(guide.active + "  " + p.toShortString()
-                    + "    Δ " + p.subtract(mc.player.blockPosition()).toShortString()), false);
-            }
-        }
     }
 
     void poll() {
