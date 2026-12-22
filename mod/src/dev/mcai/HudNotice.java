@@ -56,10 +56,14 @@ final class HudNotice {
     }
 
     private static final long SHOW_MS = 3000;
-    private static final java.util.Map<String, Long> firstSeen = new java.util.HashMap<>();
+    /** How long each card has been on screen while the player was in the game. */
+    private static final java.util.Map<String, Long> shownMs = new java.util.HashMap<>();
+    private static long lastFrame;
 
     private static List<Card> collect(Chats book) {
         long now = System.currentTimeMillis();
+        long elapsed = Minecraft.getInstance().isWindowActive() ? Math.min(now - lastFrame, 250) : 0;
+        lastFrame = now;
         var live = new java.util.HashSet<String>();
         var cards = new ArrayList<Card>();
         if (FinishedPreview.isActive()) {
@@ -88,11 +92,13 @@ final class HudNotice {
                 }
                 if (card == null) continue;
                 live.add(key);
-                long since = firstSeen.computeIfAbsent(key, k -> now);
-                if (now - since < SHOW_MS) cards.add(card);
+                Long shown = shownMs.get(key);
+                shown = shown == null ? 0 : shown + elapsed;
+                shownMs.put(key, shown);
+                if (shown < SHOW_MS) cards.add(card);
             }
         }
-        firstSeen.keySet().retainAll(live);
+        shownMs.keySet().retainAll(live);
         cards.sort(java.util.Comparator.comparingInt(c -> c.session == null ? -1 : c.kind.ordinal()));
         return cards;
     }
