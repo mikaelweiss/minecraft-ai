@@ -224,7 +224,7 @@ final class HudNotice {
         for (int i = s.history.size() - 1; i >= 0; i--) {
             var msg = s.history.get(i);
             if (!"You".equals(msg.author()) && !"Error".equals(msg.author())) {
-                String line = firstReplyLine(msg.text());
+                String line = Markdown.firstLine(msg.text());
                 if (!line.isEmpty()) return line;
                 break;
             }
@@ -254,16 +254,5 @@ final class HudNotice {
             if (!compact.isEmpty()) return compact;
         }
         return "";
-    }
-
-    private static String firstReplyLine(String text) {
-        if (text == null || text.isBlank()) return "";
-        for (String raw : text.split("\\R")) {
-            String line = raw.strip();
-            if (line.isEmpty() || line.startsWith("```") || line.startsWith("~~~")) continue;
-            line = line.replaceFirst("^#+\\s+", "").replaceAll("\\s+", " ").strip();
-            if (!line.isEmpty()) return line;
-        }
-        return firstLine(text);
     }
 }

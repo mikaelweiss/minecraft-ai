@@ -249,6 +249,25 @@ final class Markdown {
         return out;
     }
 
+    /** The first line with words in it, as the chat would show it but without styling or list markers. */
+    static String firstLine(String raw) {
+        if (raw == null) return "";
+        for (String line : raw.split("\\R")) {
+            String s = line.strip();
+            if (s.isEmpty() || isFence(s) || isRule(s)) continue;
+            while (s.startsWith(">")) s = s.substring(1).strip();
+            int level = headingLevel(s);
+            if (level > 0) s = stripHeading(s, level);
+            var bullet = matchBullet(s);
+            var ordered = bullet == null ? matchOrdered(s) : null;
+            if (bullet != null) s = bullet.content;
+            else if (ordered != null) s = ordered.content;
+            s = inline(s, Ui.SANS_STYLE, Ui.PROSE).getString().replaceAll("\\s+", " ").strip();
+            if (!s.isEmpty()) return s;
+        }
+        return "";
+    }
+
     private static MutableComponent inline(String text, Style base, int baseColor) {
         var root = Component.empty();
         appendInline(root, text, base.withColor(baseColor), baseColor);
