@@ -5,7 +5,7 @@ import { loadBuild } from "../src/loader";
 import { compilePart } from "../src/sdk";
 import { isAirId, type VoxelGrid } from "../src/voxel";
 import { ravine } from "./fixtures";
-import { type Better, type Built, type Line, type Score, type Task } from "./tasks";
+import { TASKS, type Better, type Built, type Line, type Score, type Task } from "./tasks";
 
 const CREATIVE = /^(barrier|light|bedrock|command_block|chain_command_block|repeating_command_block|structure_block|structure_void|jigsaw|spawner|trial_spawner|vault|end_portal_frame|reinforced_deepslate|budding_amethyst|infested_.*|petrified_oak_slab|player_head)$/;
 
@@ -49,7 +49,15 @@ function align(terrain: VoxelGrid, build: VoxelGrid): [number, number, number, n
   return [best[0], best[1], best[2], best[3] / all.length];
 }
 
+/** Each script gets its own process, since a run blocks until the game server exits. */
 async function rig(nbt: string, script: string[][]): Promise<Line[]> {
+  const p = Bun.spawn(["bun", import.meta.path, "--rig", nbt, JSON.stringify(script)], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  if (await p.exited) throw new Error(err);
+  return JSON.parse(out.trim().split("\n").at(-1)!);
+}
+
+async function rigHere(nbt: string, script: string[][]): Promise<Line[]> {
   let lines: Line[] = [];
   await runExperiment("rig", join(import.meta.dir, "Rig.java"), [], (cwd) => {
     cpSync(nbt, join(cwd, "input.nbt"));
@@ -71,8 +79,7 @@ export async function score(task: Task, nbt: string): Promise<Score & { built?: 
   try {
     if (task.bridge) result = await bridge(task, nbt, grid);
     else {
-      const runs: Line[][] = [];
-      for (const script of task.scripts!) runs.push(await rig(nbt, script));
+      const runs = await Promise.all(task.scripts!.map((script) => rig(nbt, script)));
       result = task.score!(runs, built);
     }
   } catch (e) {
@@ -128,4 +135,18 @@ export function compare(task: Task, a: Score, b: Score): Verdict {
     else if (gain < -noise) down = true;
   }
   return up && down ? "mixed" : up ? "better" : down ? "worse" : "same";
+}
+
+if (import.meta.main) {
+  const [id, nbt, script] = process.argv.slice(2);
+  if (id === "--rig") {
+    console.log(JSON.stringify(await rigHere(nbt, JSON.parse(script))));
+    process.exit(0);
+  }
+  const task = TASKS.find((t) => t.id === id);
+  if (!task || !nbt) {
+    console.error("Usage: bun evals/score.ts TASK BUILD.nbt");
+    process.exit(1);
+  }
+  console.log(JSON.stringify(await score(task, nbt)));
 }

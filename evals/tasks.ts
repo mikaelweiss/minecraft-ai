@@ -37,25 +37,27 @@ export interface Task {
 const HOUR = 72000;
 const size = { blocks: { want: "down", noise: 0.03 }, volume: { want: "down", noise: 0.03 } } as const;
 
+/** Growth and egg laying are random, so a farm runs in three separate worlds and the results are pooled. */
 function farm(products: string, warm: number, length: number) {
-  return [[["place", "input.nbt", "true"], ["farm", String(warm), String(length), products]]];
+  return Array.from({ length: 3 }, () => [["place", "input.nbt", "true"], ["farm", String(warm), String(length), products]]);
 }
 
 function scoreFarm(runs: Line[][], built: Built): Score {
-  const f = runs[0].find((l) => l.kind === "farm")!;
-  const lost = f.despawned + f.burned + f.loose;
-  const last: number[][] = f.samples.slice(-4);
+  const farms = runs.map((r) => r.find((l) => l.kind === "farm")!);
+  const add = (get: (f: Line) => number) => farms.reduce((a, f) => a + get(f), 0);
+  const made = add((f) => f.made), lost = add((f) => f.despawned + f.burned + f.loose);
   const notes: string[] = [];
-  if (f.made <= 0) notes.push("made nothing");
-  else if (last.length === 4 && last[3][1] === last[0][1]) notes.push("nothing new arrived in the last stretch");
+  const stopped = farms.filter((f) => { const last: number[][] = f.samples.slice(-4); return last.length === 4 && last[3][1] === last[0][1]; }).length;
+  if (made <= 0) notes.push("made nothing");
+  else if (stopped) notes.push(`nothing new arrived in the last 40 minutes in ${stopped} of ${farms.length} worlds`);
   return {
-    works: f.made > 0,
+    works: made > 0 && stopped < farms.length,
     notes,
-    metrics: { perHour: f.perHour, lostShare: f.made + lost > 0 ? round(lost / (f.made + lost)) : 0, blocks: built.blocks, volume: built.volume, hoppers: built.hoppers },
+    metrics: { perHour: round(made / add((f) => f.hours)), lostShare: made + lost > 0 ? round(lost / (made + lost)) : 0, blocks: built.blocks, volume: built.volume, hoppers: built.hoppers },
   };
 }
 
-const farmBetter = { perHour: { want: "up", noise: 0.12 }, lostShare: { want: "down", noise: 0.02 }, ...size } as const;
+const farmBetter = { perHour: { want: "up", noise: 0.2 }, lostShare: { want: "down", noise: 0.02 }, ...size } as const;
 
 function round(n: number) {
   return Math.round(n * 1000) / 1000;
@@ -189,10 +191,10 @@ export const TASKS: Task[] = [
       const s = scoreFarm(runs, built);
       const [w, h, d] = built.size;
       if (h > 5 || Math.max(w, d) > 10 || Math.min(w, d) > 4) { s.works = false; s.notes.unshift(`bigger than the original: ${built.size.join("x")}`); }
-      if (s.metrics.perHour <= 23) { s.works = false; s.notes.unshift(`no faster than the original (${s.metrics.perHour}/hour against 21)`); }
+      if (s.metrics.perHour <= 27) { s.works = false; s.notes.unshift(`no faster than the original (${s.metrics.perHour}/hour against about 22)`); }
       return s;
     },
-    better: { perHour: { want: "up", noise: 0.12 }, lostShare: { want: "down", noise: 0.02 }, blocks: size.blocks },
+    better: { perHour: { want: "up", noise: 0.2 }, lostShare: { want: "down", noise: 0.02 }, blocks: size.blocks },
   },
   {
     id: "bridge",

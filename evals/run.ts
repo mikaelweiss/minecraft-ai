@@ -4,8 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { writeStructureNbt } from "../src/nbt";
 import { compilePart } from "../src/sdk";
-import { score } from "./score";
-import { TASKS, type Task } from "./tasks";
+import { TASKS, type Score, type Task } from "./tasks";
 
 const REPO = resolve(import.meta.dir, "..");
 const ROOT = join(homedir(), ".mcai/evals");
@@ -85,14 +84,14 @@ interface Turn { ok: boolean; session: string; minutes: number; usd: number; out
 
 async function turn(run: string, rt: string, port: number, prompt: string, resume?: string): Promise<Turn> {
   const ws = join(run, "ws");
-  const args = ["sandbox-exec", "-p", sandbox(run), "claude", "--print", "--output-format", "stream-json", "--verbose", "--model", opt.model!, "--effort", opt.effort!,
+  const args = ["sandbox-exec", "-p", sandbox(run), "claude", "--print", prompt, "--output-format", "stream-json", "--verbose", "--model", opt.model!, "--effort", opt.effort!,
     "--setting-sources", "", "--strict-mcp-config", "--dangerously-skip-permissions", "--append-system-prompt", instructions(rt, ws), ...(resume ? ["--resume", resume] : [])];
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|MCAI_|ANTHROPIC_)/.test(k)) env[k] = v;
   Object.assign(env, { MCAI_SIM_DIR: join(run, "sim"), MCAI_SIM_PORT: String(port), MCAI_SIM_RCON_PORT: String(port + 1) });
   const start = Date.now();
   const log = join(run, resume ? "again.jsonl" : "first.jsonl");
-  const proc = Bun.spawn(args, { cwd: ws, env, stdin: new Blob([prompt]), stdout: Bun.file(log), stderr: Bun.file(log + ".err") });
+  const proc = Bun.spawn(args, { cwd: ws, env, stdin: "ignore", stdout: Bun.file(log), stderr: Bun.file(log + ".err") });
   const timer = setTimeout(() => proc.kill(), TURN_LIMIT);
   await proc.exited;
   clearTimeout(timer);
@@ -118,10 +117,18 @@ function keep(run: string, name: string): string {
   return join(to, "build.nbt");
 }
 
-async function gradeAnswers(task: Task, text: string) {
+/** Scoring runs in its own process, because it blocks and would hold up the other agents. */
+async function scoreBuild(task: Task, nbt: string): Promise<Score> {
+  const p = Bun.spawn(["bun", join(import.meta.dir, "score.ts"), task.id, nbt], { cwd: REPO, env: { ...process.env, MCAI_RUN_DIR: join(ROOT, "scoring") }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  const line = out.trim().split("\n").findLast((l) => l.startsWith("{"));
+  return line ? JSON.parse(line) : { works: false, notes: ["scoring failed: " + err.slice(-300)], metrics: {} };
+}
+
+async function gradeAnswers(task: Task, text: string): Promise<Score> {
   const prompt = `Grade each answer against the key. An answer is right only if every fact in its key is right. Reply with only a JSON array of booleans, one per question.\n\nQuestions:\n${task.prompt}\n\nKey:\n${task.answers!.map((a, i) => `${i + 1}. ${a}`).join("\n")}\n\nAnswers:\n${text}`;
-  const p = Bun.spawnSync(["claude", "--print", "--model", "claude-sonnet-5-5", "--setting-sources", "", "--strict-mcp-config", "--tools", ""], { stdin: new Blob([prompt]), cwd: ROOT });
-  const right: boolean[] = JSON.parse(p.stdout.toString().match(/\[[^\]]*\]/)?.[0] ?? "[]");
+  const p = Bun.spawn(["claude", "--print", prompt, "--model", "claude-sonnet-5-5", "--setting-sources", "", "--strict-mcp-config", "--tools", ""], { stdin: "ignore", stdout: "pipe", cwd: ROOT });
+  const right: boolean[] = JSON.parse((await new Response(p.stdout).text()).match(/\[[^\]]*\]/)?.[0] ?? "[]");
   const missed = task.answers!.flatMap((_, i) => (right[i] ? [] : [i + 1]));
   return { works: missed.length === 0, notes: missed.length ? ["wrong: question " + missed.join(", ")] : [], metrics: { right: task.answers!.length - missed.length, of: task.answers!.length } };
 }
@@ -137,7 +144,9 @@ if (!existsSync(join(ROOT, "cache"))) {
 async function runTask(task: Task, n: number, slot: number) {
   const id = `${task.id}-${n}`;
   const run = join(ROOT, "runs", opt.label!, id), ws = join(run, "ws");
-  if (existsSync(run)) { console.log(`${id}: already ran, skipping`); return; }
+  // Finished stages are kept, so a stopped run can pick up where it left off.
+  const done = (existsSync(results) ? readFileSync(results, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []).filter((r) => r.task === task.id && r.n === n);
+  if (!done.length) rmSync(run, { recursive: true, force: true });
   mkdirSync(ws, { recursive: true });
   writeFileSync(join(ws, "mcai"), `#!/bin/sh\nset -eu\nexport MCAI_MINECRAFT_VERSION=26.4\ncd "$(dirname "$0")"\nexec sh '${rt}/install.sh' --mod-runtime "$@"\n`, { mode: 0o755 });
   for (const [file, build] of Object.entries(task.given ?? {})) writeFileSync(join(ws, file), writeStructureNbt(compilePart(build).grid).buffer);
@@ -146,11 +155,16 @@ async function runTask(task: Task, n: number, slot: number) {
   let resume: string | undefined;
   for (const [stage, prompt] of [["first", task.prompt], ["again", AGAIN]] as const) {
     if (stage === "again" && (opt["no-again"] || task.answers || task.looks || !resume)) break;
+    const before = done.find((r) => r.stage === stage);
+    if (before) { resume = before.session; continue; }
     console.log(`${id}: ${stage} started`);
     const t = await turn(run, rt, port, prompt, resume);
     resume = t.session;
     const nbt = keep(run, stage);
-    const s = t.ok || existsSync(nbt) ? (task.answers ? await gradeAnswers(task, t.text) : await score(task, nbt)) : { works: false, notes: ["agent stopped: " + t.text.slice(0, 200)], metrics: {} };
+    // A run that never got going says nothing about the agent, so it is not scored.
+    if (!t.ok && !t.steps) { console.log(`${id}: ${stage} did not run: ${t.text.slice(0, 300)}`); break; }
+    const s = task.answers ? await gradeAnswers(task, t.text) : await scoreBuild(task, nbt);
+    if (!t.ok) s.notes.unshift("agent was cut off: " + t.text.slice(0, 160));
     const { text, session, ...cost } = t;
     writeFileSync(join(run, stage, "reply.md"), text);
     appendFileSync(results, JSON.stringify({ ...base, stage, ...s, ...cost, session }) + "\n");
