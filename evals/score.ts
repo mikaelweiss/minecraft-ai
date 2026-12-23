@@ -73,6 +73,7 @@ async function rigHere(nbt: string, script: string[][]): Promise<Line[]> {
   }, undefined, {
     quiet: true,
     cleanup: true,
+    props: ["-XX:ActiveProcessorCount=2"],
     after: (cwd) => { lines = readFileSync(join(cwd, "result.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); },
   });
   return lines;

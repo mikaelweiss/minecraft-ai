@@ -71,7 +71,7 @@ export function readSimState(dir = DEFAULT_SIM_DIR): SimState | null {
   }
 }
 
-async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{
+export async function ensureFabricCarpet(cacheDir = DEFAULT_FABRIC_DIR): Promise<{
   launcherJar: string;
   modsDir: string;
 }> {

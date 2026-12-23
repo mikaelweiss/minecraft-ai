@@ -1,16 +1,13 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, appendFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { availableParallelism, totalmem } from "node:os";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { writeStructureNbt } from "../src/nbt";
 import { compilePart } from "../src/sdk";
 import { readHands } from "./hands";
+import { FABRIC, PROFILES, REPO, ROOT, sandboxed } from "./sandbox";
 import { TASKS, type Score, type Task } from "./tasks";
 
-const REPO = resolve(import.meta.dir, "..");
-const ROOT = join(homedir(), ".mcai/evals");
-const PROFILES = join(homedir(), "Library/Application Support/ModrinthApp/profiles");
-const AGAIN = "can you do better?";
 const ANSWER = "idk, whatever you think is best";
 const TURN_LIMIT = 75 * 60_000;
 
@@ -23,14 +20,13 @@ const { values: opt } = parseArgs({
     effort: { type: "string", default: "high" },
     repeat: { type: "string", default: "1" },
     from: { type: "string", default: "1" },
-    jobs: { type: "string", default: "3" },
+    jobs: { type: "string" },
     bare: { type: "boolean", default: false },
     "held-out": { type: "boolean", default: false },
-    "no-again": { type: "boolean", default: false },
   },
 });
 if (!opt.label) {
-  console.error("Usage: bun evals/run.ts --label NAME [--tasks a,b] [--ref GIT_REF] [--repeat N] [--from N] [--jobs 3] [--bare] [--held-out] [--no-again] [--model ID] [--effort high]");
+  console.error("Usage: bun evals/run.ts --label NAME [--tasks a,b] [--ref GIT_REF] [--repeat N] [--from N] [--jobs N] [--bare] [--held-out] [--model ID] [--effort high]");
   process.exit(1);
 }
 
@@ -72,28 +68,19 @@ function instructions(runtimeDir: string, ws: string): string {
   return text.replace(/\n{3,}/g, "\n\n") + "\nThe player isn't in the world right now. When you finish, they load out/build.litematic.\n";
 }
 
-/** The agent must not find these tests, their results, or anything built before. */
-function sandbox(run: string): string {
-  const q = (p: string) => `(subpath ${JSON.stringify(p)})`;
-  const home = homedir();
-  const hidden = [REPO, join(dirname(REPO), "minecraft-ai-desktop"), join(home, ".mcai/lab"), join(home, ".mcai/sim"), join(home, ".mcai/releases"), join(ROOT, "runs"), PROFILES,
-    join(home, ".claude/projects"), join(home, ".claude/plans"), join(home, ".codex"), join(home, ".gemini")];
-  const own = join(home, ".claude/projects", join(run, "ws").replace(/[^a-zA-Z0-9]/g, "-"));
-  return `(version 1)(allow default)(deny file-read-data ${hidden.map(q).join(" ")})(allow file-read-data ${q(run)} ${q(own)})(deny file-write* ${q(REPO)} ${q(PROFILES)})`;
-}
-
 interface Turn { ok: boolean; session: string; minutes: number; usd: number; output: number; steps: number; text: string }
 
 async function turn(run: string, rt: string, port: number, prompt: string, name: string, resume?: string): Promise<Turn> {
   const ws = join(run, "ws");
-  const args = ["sandbox-exec", "-p", sandbox(run), "claude", "--print", prompt, "--output-format", "stream-json", "--verbose", "--model", opt.model!, "--effort", opt.effort!,
+  const args = ["claude", "--print", prompt, "--output-format", "stream-json", "--verbose", "--model", opt.model!, "--effort", opt.effort!,
     "--setting-sources", "", "--strict-mcp-config", "--dangerously-skip-permissions", "--append-system-prompt", instructions(rt, ws), ...(resume ? ["--resume", resume] : [])];
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(CLAUDE|MCAI_|ANTHROPIC_)/.test(k)) env[k] = v;
-  Object.assign(env, { MCAI_SIM_DIR: join(run, "sim"), MCAI_SIM_PORT: String(port), MCAI_SIM_RCON_PORT: String(port + 1) });
+  const wanted = process.platform === "linux" ? /^(PATH|HOME|USER|LANG|SHELL|TZ)$/ : /^(?!CLAUDE|MCAI_|ANTHROPIC_)/;
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && wanted.test(k)) env[k] = v;
+  Object.assign(env, { MCAI_FABRIC_DIR: FABRIC, MCAI_SIM_DIR: join(run, "sim"), MCAI_SIM_PORT: String(port), MCAI_SIM_RCON_PORT: String(port + 1) });
   const start = Date.now();
   const log = join(run, name + ".jsonl");
-  const proc = Bun.spawn(args, { cwd: ws, env, stdin: "ignore", stdout: Bun.file(log), stderr: Bun.file(log + ".err") });
+  const proc = Bun.spawn(sandboxed(run, rt, args, env), { cwd: ws, env, stdin: "ignore", stdout: Bun.file(log), stderr: Bun.file(log + ".err") });
   const timer = setTimeout(() => proc.kill(), TURN_LIMIT);
   await proc.exited;
   clearTimeout(timer);
@@ -145,49 +132,53 @@ if (!existsSync(join(ROOT, "cache"))) {
   const from = join(PROFILES, "Main/minecraft-ai/cache");
   if (existsSync(from)) sh(["cp", "-Rc", from, join(ROOT, "cache")]);
 }
+// Everything the agents need is fetched before the first one starts, since they cannot write to the cache.
+process.env.MCAI_CACHE_DIR = join(ROOT, "cache");
+mkdirSync(process.env.MCAI_CACHE_DIR, { recursive: true });
+const { javaBin } = await import("../scripts/jdk");
+process.env.PATH = (await javaBin()) + ":" + dirname(process.execPath) + ":" + process.env.PATH;
+sh(["bun", "-e", `const { ensureAssets } = await import("./src/assets"); const { sourceDirectory } = await import("./src/source"); const { ensureFabricCarpet } = await import("./src/sim"); const { ensureServerJar } = await import("./src/mojang"); await ensureServerJar(); await ensureAssets(); await sourceDirectory(); await ensureFabricCarpet(${JSON.stringify(FABRIC)});`]);
+// Each agent can have a couple of game servers of its own, at up to 2 GB each.
+const jobs = Number(opt.jobs ?? Math.max(1, Math.min(4, Math.floor(availableParallelism() * 0.75), Math.floor(totalmem() / 2 ** 30 / 5))));
 
 async function runTask(task: Task, n: number, slot: number) {
   const id = `${task.id}-${n}`;
   const run = join(ROOT, "runs", opt.label!, id), ws = join(run, "ws");
-  // Finished stages are kept, so a stopped run can pick up where it left off.
+  // Finished runs are kept, so a stopped batch can pick up where it left off.
   const done = (existsSync(results) ? readFileSync(results, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []).filter((r) => r.task === task.id && r.n === n);
-  if (!done.length) rmSync(run, { recursive: true, force: true });
+  if (done.length) return;
+  rmSync(run, { recursive: true, force: true });
   mkdirSync(ws, { recursive: true });
   writeFileSync(join(ws, "mcai"), `#!/bin/sh\nset -eu\nexport MCAI_MINECRAFT_VERSION=26.4\ncd "$(dirname "$0")"\nexec sh '${rt}/install.sh' --mod-runtime "$@"\n`, { mode: 0o755 });
   for (const [file, build] of Object.entries(task.given ?? {})) writeFileSync(join(ws, file), writeStructureNbt(compilePart(build).grid).buffer);
   const base = { label: opt.label, task: task.id, n, commit, model: opt.model, effort: opt.effort, bare: opt.bare, at: new Date().toISOString() };
-  const port = 41000 + slot * 10;
-  let resume: string | undefined;
-  for (const [stage, prompt] of [["first", task.prompt], ["again", AGAIN]] as const) {
-    if (stage === "again" && (opt["no-again"] || task.answers || task.looks || !resume)) break;
-    const before = done.find((r) => r.stage === stage);
-    if (before) { resume = before.session; continue; }
-    console.log(`${id}: ${stage} started`);
-    const t = await turn(run, rt, port, prompt, stage, resume);
-    resume = t.session;
-    // Agents may ask something first, as they should. This player leaves it up to them.
-    if (stage === "first" && t.ok && !task.answers && !existsSync(join(ws, "out/build.nbt"))) {
-      const more = await turn(run, rt, port, ANSWER, "answered", resume);
-      Object.assign(t, more, { minutes: t.minutes + more.minutes, usd: t.usd + more.usd, output: t.output + more.output, steps: t.steps + more.steps, asked: true });
-    }
-    const nbt = keep(run, stage);
-    // A run that never got going says nothing about the agent, so it is not scored.
-    if (!t.ok && !t.steps) { console.log(`${id}: ${stage} did not run: ${t.text.slice(0, 300)}`); break; }
+  const port = 41000 + (process.pid % 1000) * 20 + slot * 2;
+  console.log(`${id}: started`);
+  const t = await turn(run, rt, port, task.prompt, "first");
+  // Agents may ask something first, as they should. This player leaves it up to them.
+  if (t.ok && !task.answers && !existsSync(join(ws, "out/build.nbt"))) {
+    const more = await turn(run, rt, port, ANSWER, "answered", t.session);
+    Object.assign(t, more, { minutes: t.minutes + more.minutes, usd: t.usd + more.usd, output: t.output + more.output, steps: t.steps + more.steps, asked: true });
+  }
+  const nbt = keep(run, "first");
+  // A run that never got going says nothing about the agent, so it is not scored.
+  if (!t.ok && !t.steps) console.log(`${id}: did not run: ${t.text.slice(0, 300)}`);
+  else {
     const s = task.answers ? await gradeAnswers(task, t.text) : await scoreBuild(task, nbt, t.text);
     if (!t.ok) s.notes.unshift("agent was cut off: " + t.text.slice(0, 160));
     const { text, session, ...cost } = t;
-    writeFileSync(join(run, stage, "reply.md"), text);
-    appendFileSync(results, JSON.stringify({ ...base, stage, ...s, ...cost, session }) + "\n");
-    console.log(`${id}: ${stage} ${s.works ? "works" : "FAILS"} ${JSON.stringify(s.metrics)} ${s.notes.join("; ")} [${t.minutes} min, ${t.steps} steps, $${t.usd.toFixed(2)}]`);
-    if (!t.ok) break;
+    writeFileSync(join(run, "first", "reply.md"), text);
+    appendFileSync(results, JSON.stringify({ ...base, stage: "first", ...s, ...cost, session }) + "\n");
+    console.log(`${id}: ${s.works ? "works" : "FAILS"} ${JSON.stringify(s.metrics)} ${s.notes.join("; ")} [${t.minutes} min, ${t.steps} steps, $${t.usd.toFixed(2)}]`);
   }
   const state = join(run, "sim/state.json");
-  if (existsSync(state)) try { process.kill(JSON.parse(readFileSync(state, "utf8")).pid); } catch {}
+  // On Linux it already ended with the sandbox, and its number means nothing out here.
+  if (process.platform !== "linux" && existsSync(state)) try { process.kill(JSON.parse(readFileSync(state, "utf8")).pid); } catch {}
   for (const junk of [join(ws, ".trials"), join(run, "sim")]) if (existsSync(junk) && statSync(junk).isDirectory()) rmSync(junk, { recursive: true, force: true });
 }
 
 const picked = TASKS.filter((t) => (opt.tasks ? opt.tasks.split(",").includes(t.id) : opt["held-out"] ? t.heldOut : !t.heldOut));
 const queue = Array.from({ length: Number(opt.repeat) }, (_, i) => picked.map((t) => [t, i + Number(opt.from)] as const)).flat();
-await Promise.all(Array.from({ length: Number(opt.jobs) }, async (_, slot) => {
+await Promise.all(Array.from({ length: jobs }, async (_, slot) => {
   for (let next = queue.shift(); next; next = queue.shift()) await runTask(next[0], next[1], slot).catch((e) => console.log(`run crashed: ${e}`));
 }));
