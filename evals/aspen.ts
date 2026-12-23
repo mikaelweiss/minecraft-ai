@@ -45,9 +45,14 @@ aspen --no-input library save /tmp/player.tar.gz --title "Build files" -o json |
   return id;
 }
 
-/** Runs one task in a chat of its own on a fresh machine, and brings back its files and full log. */
-export async function awayTurn(run: string, rt: string, task: Task, system: string, answer: string, limit: number) {
-  const start = Date.now(), ws = join(run, "ws"), tools = bundle(rt, task);
+/**
+ * Runs one task in a chat of its own on a fresh machine, and brings back its files and full log.
+ * It never waits. The first call starts the chat if there is room, and later ones return null until it has finished.
+ */
+export async function awayTurn(run: string, rt: string, task: Task, system: string, answer: string, room: () => boolean) {
+  const ws = join(run, "ws"), note = join(run, "chat.txt");
+  if (!existsSync(note) && !room()) return null;
+  const tools = bundle(rt, task);
   const prompt = `First get your workspace ready with this one command, and wait for it to finish (it can take a few minutes):
 
 mkdir -p ${TOOLS} && cd ${TOOLS} && aspen --no-input library download ${tools} --out tools.tar.gz && tar -xzf tools.tar.gz && mv player ${AWAY} && cd ${AWAY} && ./mcai prepare
@@ -60,23 +65,14 @@ They can't answer questions either. If you would ask something, their answer is:
 The player's message:
 
 ${task.prompt}`;
-  // A chat started before this was stopped is picked up again.
-  const note = join(run, "chat.txt");
-  const chat: string = existsSync(note) ? readFileSync(note, "utf8") : aspen("chat", "spawn", ...(process.env.MCAI_EVAL_CHAT ? [process.env.MCAI_EVAL_CHAT] : []), "--title", "Minecraft build", "--prompt", prompt, "-o", "json").id;
-  writeFileSync(note, chat);
-  let reply: any, seen = 0, lost: unknown;
-  while (Date.now() - start < limit) {
-    await Bun.sleep(15_000);
-    try {
-      const state = aspen("chat", "get", chat, "-o", "json");
-      reply = aspen("chat", "message", "list", chat, "-o", "json").items.filter((m: any) => m.sender?.kind === "agent" && m.tool_calls).at(0);
-      // It can look idle for a moment before it starts.
-      if (!state.running && reply && reply.status !== "streaming" && ++seen > 1) break;
-      if (state.running) seen = 0;
-      lost = undefined;
-    } catch (e) { lost = e; }
+  if (!existsSync(note)) {
+    writeFileSync(note, aspen("chat", "spawn", "--title", "Minecraft build", "--prompt", prompt, "-o", "json").id);
+    return null;
   }
-  if (lost) throw new Error(`lost touch with ${chat}, run this again to pick it up: ${lost}`);
+  const chat = readFileSync(note, "utf8");
+  if (aspen("chat", "get", chat, "-o", "json").running) return null;
+  const reply = aspen("chat", "message", "list", chat, "-o", "json").items.find((m: any) => m.sender?.kind === "agent" && m.tool_calls);
+  if (!reply || reply.status === "streaming") return null;
   const calls: any[] = reply?.tool_calls ?? [];
   const sent = JSON.stringify(calls.slice(-6)).match(/lib_[A-Za-z0-9_-]{20,}/g)?.filter((id) => id !== tools).at(-1);
   if (sent) {

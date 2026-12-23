@@ -148,6 +148,10 @@ sh(["bun", "-e", `const { ensureAssets } = await import("./src/assets"); const {
 // Each agent can have a couple of game servers of its own, at up to 2 GB each.
 const jobs = Number(opt.jobs ?? Math.max(1, Math.min(4, Math.floor(availableParallelism() * 0.75), Math.floor(totalmem() / 2 ** 30 / 5))));
 
+/** Whether another chat can start. One is open from when it starts until its answer is brought back. */
+const runs = join(ROOT, "runs", opt.label);
+const room = () => [...new Bun.Glob("*/chat.txt").scanSync(runs)].filter((f) => !existsSync(join(runs, dirname(f), "turn.json"))).length < jobs;
+
 async function runTask(task: Task, n: number, slot: number) {
   const id = `${task.id}-${n}`;
   const run = join(ROOT, "runs", opt.label!, id), ws = join(run, "ws");
@@ -163,8 +167,9 @@ async function runTask(task: Task, n: number, slot: number) {
   for (const [file, build] of Object.entries(task.given ?? {})) writeFileSync(join(ws, file), writeStructureNbt(compilePart(build).grid).buffer);
   const base = before?.base ?? { label: opt.label, task: task.id, n, commit, model: opt.model, effort: opt.effort, bare: opt.bare, at: new Date().toISOString() };
   const port = 41000 + (process.pid % 1000) * 20 + slot * 2;
-  if (!before) console.log(`${id}: started`);
-  const t = before?.t ?? (opt.aspen ? await awayTurn(run, rt, task, instructions(rt, AWAY).trimEnd(), ANSWER, TURN_LIMIT) : await turn(run, rt, port, task.prompt, "first"));
+  if (!opt.aspen) console.log(`${id}: started`);
+  const t = before?.t ?? (opt.aspen ? await awayTurn(run, rt, task, instructions(rt, AWAY).trimEnd(), ANSWER, room) : await turn(run, rt, port, task.prompt, "first"));
+  if (!t) return;
   if (opt.aspen && t.ok && !before) writeFileSync(saved, JSON.stringify({ base, t }));
   // Agents may ask something first, as they should. This player leaves it up to them.
   if (!opt.aspen && t.ok && !task.answers && !existsSync(join(ws, "out/build.nbt"))) {
@@ -191,6 +196,9 @@ async function runTask(task: Task, n: number, slot: number) {
 
 const picked = TASKS.filter((t) => (opt.tasks ? opt.tasks.split(",").includes(t.id) : opt["held-out"] ? t.heldOut : !t.heldOut));
 const queue = Array.from({ length: Number(opt.repeat) }, (_, i) => picked.map((t) => [t, i + Number(opt.from)] as const)).flat();
+// Finished chats are collected before new ones start, so they make room for them.
+const open = ([task, n]: readonly [Task, number]) => Number(existsSync(join(runs, `${task.id}-${n}`, "chat.txt")));
+if (opt.aspen) queue.sort((a, b) => open(b) - open(a));
 await Promise.all(Array.from({ length: jobs }, async (_, slot) => {
   for (let next = queue.shift(); next; next = queue.shift()) await runTask(next[0], next[1], slot).catch((e) => console.log(`run crashed: ${e}`));
 }));
