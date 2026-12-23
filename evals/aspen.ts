@@ -64,7 +64,7 @@ ${task.prompt}`;
   const note = join(run, "chat.txt");
   const chat: string = existsSync(note) ? readFileSync(note, "utf8") : aspen("chat", "spawn", ...(process.env.MCAI_EVAL_CHAT ? [process.env.MCAI_EVAL_CHAT] : []), "--title", "Minecraft build", "--prompt", prompt, "-o", "json").id;
   writeFileSync(note, chat);
-  let reply: any, seen = 0;
+  let reply: any, seen = 0, lost: unknown;
   while (Date.now() - start < limit) {
     await Bun.sleep(15_000);
     try {
@@ -73,8 +73,10 @@ ${task.prompt}`;
       // It can look idle for a moment before it starts.
       if (!state.running && reply && reply.status !== "streaming" && ++seen > 1) break;
       if (state.running) seen = 0;
-    } catch (e) { console.log(`${chat}: ${e}`); }
+      lost = undefined;
+    } catch (e) { lost = e; }
   }
+  if (lost) throw new Error(`lost touch with ${chat}, run this again to pick it up: ${lost}`);
   const calls: any[] = reply?.tool_calls ?? [];
   const sent = JSON.stringify(calls.slice(-6)).match(/lib_[A-Za-z0-9_-]{20,}/g)?.filter((id) => id !== tools).at(-1);
   if (sent) {
