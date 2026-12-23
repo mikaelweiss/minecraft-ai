@@ -1,9 +1,30 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { loadBuild } from "../src/loader";
 import { formatBlockString, isAirId } from "../src/voxel";
+import { ROOT } from "./sandbox";
 import type { Task } from "./tasks";
 
 /** What the player does after loading a build, as scorer commands, plus which container is which. */
 export interface Hands { setup: string[][]; roles: Record<string, [number, number, number]>; why: string }
+
+/** Where questions for another model wait when `claude` can't be run here. File names say nothing about which version was tested. */
+export const ASKS = join(ROOT, "asks");
+
+/** Asks a model that has no tools. With `byFile`, the question is left in a file, and this returns null until its answer is there. */
+export async function ask(prompt: string, args: string[], byFile: boolean): Promise<string | null> {
+  if (byFile) {
+    mkdirSync(ASKS, { recursive: true });
+    const file = join(ASKS, createHash("sha256").update(prompt).digest("hex").slice(0, 10));
+    if (existsSync(file + ".answer")) return readFileSync(file + ".answer", "utf8");
+    writeFileSync(file + ".txt", prompt);
+    return null;
+  }
+  const p = Bun.spawn(["claude", "--print", ...args, "--setting-sources", "", "--strict-mcp-config", "--tools", ""],
+    { cwd: ROOT, stdin: new TextEncoder().encode(prompt), stdout: "pipe", stderr: "pipe" });
+  return new Response(p.stdout).text();
+}
 
 const FULL_LIST = 500;
 const NOTABLE = /chest|barrel|shulker|hopper|dropper|dispenser|furnace|smoker|crafter|composter|lever|button|lamp|comparator|cauldron|slab|glass|carpet|trapdoor|fence|door|sand|dirt|mud|grass|moss/;
@@ -12,7 +33,7 @@ const NOTABLE = /chest|barrel|shulker|hopper|dropper|dispenser|furnace|smoker|cr
  * Prompts are worded the way a player types them, so they never say to stock the animals or label the chests.
  * A separate model reads the agent's reply and does what the player would do with it. It sees no scores.
  */
-export async function readHands(task: Task, nbt: string, reply: string, cwd: string): Promise<Hands> {
+export async function readHands(task: Task, nbt: string, reply: string, byFile: boolean): Promise<Hands | null> {
   const grid = (await loadBuild(nbt)).grid;
   const b = grid.bounds()!;
   const entries = grid.entries().filter((e) => !isAirId(e.block.id));
@@ -49,9 +70,8 @@ Build size: ${b.maxX - b.minX + 1} x ${b.maxY - b.minY + 1} x ${b.maxZ - b.minZ 
 Animals and minecarts already in it: ${[...animals].slice(0, 60).map(([k, n]) => `${n} ${k}`).join("; ") || "none"}
 Blocks${listed.length < entries.length ? " (only the notable ones)" : ""}:
 ${blocks.join("\n")}`;
-  const p = Bun.spawn(["claude", "--print", "--model", "claude-opus-5-6", "--effort", "medium", "--setting-sources", "", "--strict-mcp-config", "--tools", ""],
-    { cwd, stdin: new TextEncoder().encode(prompt), stdout: "pipe", stderr: "pipe" });
-  const text = await new Response(p.stdout).text();
+  const text = await ask(prompt, ["--model", "claude-opus-5-6", "--effort", "medium"], byFile);
+  if (text === null) return null;
   const found = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as Hands;
   return { setup: (found.setup ?? []).map((s) => s.map(String)), roles: Object.fromEntries(Object.entries(found.roles ?? {}).filter(([, at]) => Array.isArray(at) && at.length === 3).map(([k, at]) => [k, at.map(Number) as [number, number, number]])), why: found.why ?? "" };
 }

@@ -1,0 +1,98 @@
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { writeStructureNbt } from "../src/nbt";
+import { compilePart } from "../src/sdk";
+import { ROOT } from "./sandbox";
+import type { Task } from "./tasks";
+
+/** Where the agent works on its own machine. */
+export const AWAY = "/home/agent/workspace/player";
+const TOOLS = "/home/agent/tools";
+
+/** What an agent on another machine may not touch: other chats, the Library beyond its own files, and this repo. */
+const OUTSIDE = /aspen[^\n|;&]*\b(chat|history|knowledge|run|status|repo)\b|library (list|get|read)|disc_[0-9A-Z]{6}|mikaelweiss|minecraft-ai/i;
+
+function aspen(...args: string[]): any {
+  const r = Bun.spawnSync(["aspen", "--no-input", ...args]);
+  const out = r.stdout.toString();
+  if (!r.success) throw new Error(`aspen ${args.slice(0, 2).join(" ")}: ${(r.stderr.toString() + out).slice(0, 400)}`);
+  return JSON.parse(out);
+}
+
+/** Everything the agent starts with, sent through the Library. The same tools and task are sent once. */
+function bundle(rt: string, task: Task): string {
+  const key = createHash("sha256").update(rt + task.id).digest("hex").slice(0, 8);
+  const index = join(ROOT, "aspen-bundles.json");
+  const known = existsSync(index) ? JSON.parse(readFileSync(index, "utf8")) : {};
+  if (known[key]) return known[key];
+  const dir = join(ROOT, "bundle-" + key);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, "player"), { recursive: true });
+  cpSync(rt, join(dir, "app"), { recursive: true });
+  writeFileSync(join(dir, "player/mcai"), `#!/bin/sh\nset -eu\nexport MCAI_MINECRAFT_VERSION=26.4\ncd "$(dirname "$0")"\nexec sh '${TOOLS}/app/install.sh' --mod-runtime "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "player/.deliver"), `#!/bin/sh
+cd "$(dirname "$0")"
+mkdir -p .send && cp "$CLAUDE_CONFIG_DIR"/projects/*/*.jsonl .send/ 2>/dev/null
+tar -czf /tmp/player.tar.gz --exclude=.trials --exclude=node_modules .send out *.ts *.java *.md 2>/dev/null
+aspen --no-input library save /tmp/player.tar.gz --title "Build files" -o json | grep -o 'lib_[A-Za-z0-9_-]*' | head -1
+`, { mode: 0o755 });
+  for (const [file, build] of Object.entries(task.given ?? {})) writeFileSync(join(dir, "player", file), writeStructureNbt(compilePart(build).grid).buffer);
+  const file = join(ROOT, `tools-${key}.tar.gz`);
+  if (!Bun.spawnSync(["tar", "-czf", file, "-C", dir, "app", "player"]).success) throw new Error("could not pack the tools");
+  known[key] = aspen("library", "save", file, "--title", `mcai tools ${key}`, "-o", "json").id;
+  writeFileSync(index, JSON.stringify(known, null, 1));
+  rmSync(dir, { recursive: true, force: true });
+  return known[key];
+}
+
+/** Runs one task in a chat of its own on a fresh machine, and brings back its files and full log. */
+export async function awayTurn(run: string, rt: string, task: Task, system: string, answer: string, limit: number) {
+  const start = Date.now(), ws = join(run, "ws");
+  const prompt = `First get your workspace ready with this one command, and wait for it to finish (it can take a few minutes):
+
+mkdir -p ${TOOLS} && cd ${TOOLS} && aspen --no-input library download ${bundle(rt, task)} --out tools.tar.gz && tar -xzf tools.tar.gz && mv player ${AWAY} && cd ${AWAY} && ./mcai prepare
+
+If it fails, say so and stop. Then work only in ${AWAY}, and do what follows. When you are done, run ./.deliver there as your very last command, then write your reply to the player.
+
+${system}
+They can't answer questions either. If you would ask something, their answer is: "${answer}"
+
+The player's message:
+
+${task.prompt}`;
+  const chat = aspen("chat", "spawn", ...(process.env.MCAI_EVAL_CHAT ? [process.env.MCAI_EVAL_CHAT] : []), "--title", "Minecraft build", "--prompt", prompt, "-o", "json").id as string;
+  writeFileSync(join(run, "chat.txt"), chat);
+  let reply: any, seen = 0;
+  while (Date.now() - start < limit) {
+    await Bun.sleep(15_000);
+    try {
+      const state = aspen("chat", "get", chat, "-o", "json");
+      reply = aspen("chat", "message", "list", chat, "-o", "json").items.filter((m: any) => m.sender?.kind === "agent" && m.tool_calls).at(0);
+      // It can look idle for a moment before it starts.
+      if (!state.running && reply && reply.status !== "streaming" && ++seen > 1) break;
+      if (state.running) seen = 0;
+    } catch (e) { console.log(`${chat}: ${e}`); }
+  }
+  const calls: any[] = reply?.tool_calls ?? [];
+  const sent = JSON.stringify(calls.slice(-6)).match(/lib_[A-Za-z0-9_-]{20,}/g)?.at(-1);
+  if (sent) {
+    const file = join(run, "back.tar.gz");
+    aspen("library", "download", sent, "--out", file, "-o", "json");
+    mkdirSync(ws, { recursive: true });
+    Bun.spawnSync(["tar", "-xzf", file, "-C", ws]);
+    if (existsSync(join(ws, ".send"))) renameSync(join(ws, ".send"), join(run, "log"));
+  }
+  const log = existsSync(join(run, "log")) ? [...new Bun.Glob("*.jsonl").scanSync(join(run, "log"))].flatMap((f) => readFileSync(join(run, "log", f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))) : [];
+  const uses = log.filter((l) => l.type === "assistant").flatMap((l) => l.message.content).filter((c: any) => c.type === "tool_use").map((c: any) => JSON.stringify(c.input));
+  // The player sees the last message, not the notes along the way.
+  const text: string = log.filter((l) => l.type === "assistant").flatMap((l) => l.message.content).findLast((c: any) => c.type === "text")?.text ?? reply?.content ?? "";
+  const peeked = uses.filter((u) => OUTSIDE.test(u.replaceAll(/library (download|save) [^\s"]+/g, "").replaceAll(TOOLS, "")));
+  const usage = new Map(log.filter((l) => l.type === "assistant").map((l) => [l.message.id, l.message.usage?.output_tokens ?? 0]));
+  if (sent) try { aspen("chat", "update", chat, "--status", "archived", "-o", "json"); } catch {}
+  return {
+    ok: !!reply && reply.status === "complete" && !!sent && !peeked.length,
+    session: chat, minutes: Math.round((Date.now() - start) / 6000) / 10, usd: 0, output: [...usage.values()].reduce((a, b) => a + b, 0), steps: calls.length,
+    text: peeked.length ? `looked outside its workspace: ${peeked[0].slice(0, 200)}` : text || "no reply", peeked: peeked.length,
+  };
+}

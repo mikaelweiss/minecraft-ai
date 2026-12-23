@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { writeStructureNbt } from "../src/nbt";
 import { compilePart } from "../src/sdk";
-import { readHands } from "./hands";
+import { AWAY, awayTurn } from "./aspen";
+import { ask, ASKS, readHands } from "./hands";
 import { FABRIC, PROFILES, REPO, ROOT, sandboxed } from "./sandbox";
 import { TASKS, type Score, type Task } from "./tasks";
 
@@ -22,11 +23,12 @@ const { values: opt } = parseArgs({
     from: { type: "string", default: "1" },
     jobs: { type: "string" },
     bare: { type: "boolean", default: false },
+    aspen: { type: "boolean", default: false },
     "held-out": { type: "boolean", default: false },
   },
 });
 if (!opt.label) {
-  console.error("Usage: bun evals/run.ts --label NAME [--tasks a,b] [--ref GIT_REF] [--repeat N] [--from N] [--jobs N] [--bare] [--held-out] [--model ID] [--effort high]");
+  console.error("Usage: bun evals/run.ts --label NAME [--tasks a,b] [--ref GIT_REF] [--repeat N] [--from N] [--jobs N] [--bare] [--held-out] [--aspen] [--model ID] [--effort high]");
   process.exit(1);
 }
 
@@ -107,20 +109,25 @@ function keep(run: string, name: string): string {
 }
 
 /** Scoring runs in its own process, because it blocks and would hold up the other agents. */
-async function scoreBuild(task: Task, nbt: string, reply: string): Promise<Score> {
+async function scoreBuild(task: Task, nbt: string, reply: string): Promise<Score | null> {
   if (!existsSync(nbt)) return { works: false, notes: ["no build was made"], metrics: {} };
   const hands = join(dirname(nbt), "hands.json");
-  if (!task.looks) writeFileSync(hands, JSON.stringify(await readHands(task, nbt, reply, ROOT), null, 1));
+  if (!task.looks) {
+    const read = await readHands(task, nbt, reply, opt.aspen!);
+    if (!read) return null;
+    writeFileSync(hands, JSON.stringify(read, null, 1));
+  }
   const p = Bun.spawn(["bun", join(import.meta.dir, "score.ts"), task.id, nbt, ...(task.looks ? [] : [hands])], { cwd: REPO, env: { ...process.env, MCAI_RUN_DIR: join(ROOT, "scoring") }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   const line = out.trim().split("\n").findLast((l) => l.startsWith("{"));
   return line ? JSON.parse(line) : { works: false, notes: ["scoring failed: " + err.slice(-300)], metrics: {} };
 }
 
-async function gradeAnswers(task: Task, text: string): Promise<Score> {
+async function gradeAnswers(task: Task, text: string): Promise<Score | null> {
   const prompt = `Grade each answer against the key. An answer is right only if every fact in its key is right. Reply with only a JSON array of booleans, one per question.\n\nQuestions:\n${task.prompt}\n\nKey:\n${task.answers!.map((a, i) => `${i + 1}. ${a}`).join("\n")}\n\nAnswers:\n${text}`;
-  const p = Bun.spawn(["claude", "--print", prompt, "--model", "claude-sonnet-5-5", "--setting-sources", "", "--strict-mcp-config", "--tools", ""], { stdin: "ignore", stdout: "pipe", cwd: ROOT });
-  const right: boolean[] = JSON.parse((await new Response(p.stdout).text()).match(/\[[^\]]*\]/)?.[0] ?? "[]");
+  const graded = await ask(prompt, ["--model", "claude-sonnet-5-5"], opt.aspen!);
+  if (graded === null) return null;
+  const right: boolean[] = JSON.parse(graded.match(/\[[^\]]*\]/)?.[0] ?? "[]");
   const missed = task.answers!.flatMap((_, i) => (right[i] ? [] : [i + 1]));
   return { works: missed.length === 0, notes: missed.length ? ["wrong: question " + missed.join(", ")] : [], metrics: { right: task.answers!.length - missed.length, of: task.answers!.length } };
 }
@@ -147,24 +154,29 @@ async function runTask(task: Task, n: number, slot: number) {
   // Finished runs are kept, so a stopped batch can pick up where it left off.
   const done = (existsSync(results) ? readFileSync(results, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []).filter((r) => r.task === task.id && r.n === n);
   if (done.length) return;
-  rmSync(run, { recursive: true, force: true });
+  // An answer that came back from another machine may still be waiting for its score.
+  const saved = join(run, "turn.json");
+  const before = opt.aspen && existsSync(saved) ? JSON.parse(readFileSync(saved, "utf8")) : null;
+  if (!before) rmSync(run, { recursive: true, force: true });
   mkdirSync(ws, { recursive: true });
   writeFileSync(join(ws, "mcai"), `#!/bin/sh\nset -eu\nexport MCAI_MINECRAFT_VERSION=26.4\ncd "$(dirname "$0")"\nexec sh '${rt}/install.sh' --mod-runtime "$@"\n`, { mode: 0o755 });
   for (const [file, build] of Object.entries(task.given ?? {})) writeFileSync(join(ws, file), writeStructureNbt(compilePart(build).grid).buffer);
-  const base = { label: opt.label, task: task.id, n, commit, model: opt.model, effort: opt.effort, bare: opt.bare, at: new Date().toISOString() };
+  const base = before?.base ?? { label: opt.label, task: task.id, n, commit, model: opt.model, effort: opt.effort, bare: opt.bare, at: new Date().toISOString() };
   const port = 41000 + (process.pid % 1000) * 20 + slot * 2;
-  console.log(`${id}: started`);
-  const t = await turn(run, rt, port, task.prompt, "first");
+  if (!before) console.log(`${id}: started`);
+  const t = before?.t ?? (opt.aspen ? await awayTurn(run, rt, task, instructions(rt, AWAY).trimEnd(), ANSWER, TURN_LIMIT) : await turn(run, rt, port, task.prompt, "first"));
+  if (opt.aspen && t.ok && !before) writeFileSync(saved, JSON.stringify({ base, t }));
   // Agents may ask something first, as they should. This player leaves it up to them.
-  if (t.ok && !task.answers && !existsSync(join(ws, "out/build.nbt"))) {
+  if (!opt.aspen && t.ok && !task.answers && !existsSync(join(ws, "out/build.nbt"))) {
     const more = await turn(run, rt, port, ANSWER, "answered", t.session);
     Object.assign(t, more, { minutes: t.minutes + more.minutes, usd: t.usd + more.usd, output: t.output + more.output, steps: t.steps + more.steps, asked: true });
   }
   const nbt = keep(run, "first");
   // A run that never got going says nothing about the agent, so it is not scored.
-  if (!t.ok && !t.steps) console.log(`${id}: did not run: ${t.text.slice(0, 300)}`);
+  if (!t.ok && (!t.steps || opt.aspen)) console.log(`${id}: did not run: ${t.text.slice(0, 300)}`);
   else {
     const s = task.answers ? await gradeAnswers(task, t.text) : await scoreBuild(task, nbt, t.text);
+    if (!s) return console.log(`${id}: waiting for an answer in ${ASKS}`);
     if (!t.ok) s.notes.unshift("agent was cut off: " + t.text.slice(0, 160));
     const { text, session, ...cost } = t;
     writeFileSync(join(run, "first", "reply.md"), text);
