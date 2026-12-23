@@ -48,7 +48,7 @@ export async function sourceDirectory(): Promise<string> {
     const result = Bun.spawnSync([
       "java", "-Xmx6G", "-jar", tool, "--folder", "--skip-extra-files=true",
       "--log-level=error", "--thread-count=4", jar, output,
-    ], { stdout: "pipe", stderr: "inherit" });
+    ], { env: process.env, stdout: "pipe", stderr: "inherit" });
     if (!result.success || !existsSync(join(output, serverClass))) {
       throw new Error("Minecraft decompilation failed. Check Java 25 and available memory.");
     }

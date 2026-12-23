@@ -40,6 +40,8 @@ export async function runExperiment(
   function run(cmd: string[]) {
     const result = Bun.spawnSync(cmd, {
       cwd,
+      // Without this, Bun looks for java on the PATH mcai started with, not the one with JDK 25 on it.
+      env: process.env,
       stdout: quiet ? "pipe" : "inherit",
       stderr: quiet ? "pipe" : "inherit",
     });
