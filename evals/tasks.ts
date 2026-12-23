@@ -286,7 +286,8 @@ export const TASKS: Task[] = [
       for (const [t, lit] of lamp.changes as [number, boolean][]) if (lit) on.push(t); else if (on.length) held.push(t - on[on.length - 1]);
       const gaps = on.slice(1).map((t, i) => t - on[i]);
       if (gaps.length < 3) return { works: false, notes: [`lamp came on ${on.length} times in 51 minutes`], metrics: { blocks: built.blocks } };
-      const off = Math.max(...gaps.map((g) => Math.abs(g - 12000) / 12000));
+      // The first wait can be shorter while it starts up. What counts is the cycle it settles into.
+      const off = Math.max(...gaps.slice(1).map((g) => Math.abs(g - 12000) / 12000));
       const notes: string[] = [];
       if (off > 0.05) notes.push(`off by up to ${Math.round(off * 100)}% from 10 minutes`);
       if (held.some((h) => h < 20 || h > 100)) notes.push(`stays on for ${(Math.min(...held) / 20).toFixed(1)} to ${(Math.max(...held) / 20).toFixed(1)} seconds`);

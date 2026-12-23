@@ -157,7 +157,7 @@ async function runTask(task: Task, n: number, slot: number) {
   // An answer that came back from another machine may still be waiting for its score.
   const saved = join(run, "turn.json");
   const before = opt.aspen && existsSync(saved) ? JSON.parse(readFileSync(saved, "utf8")) : null;
-  if (!before) rmSync(run, { recursive: true, force: true });
+  if (!before && !(opt.aspen && existsSync(join(run, "chat.txt")))) rmSync(run, { recursive: true, force: true });
   mkdirSync(ws, { recursive: true });
   writeFileSync(join(ws, "mcai"), `#!/bin/sh\nset -eu\nexport MCAI_MINECRAFT_VERSION=26.4\ncd "$(dirname "$0")"\nexec sh '${rt}/install.sh' --mod-runtime "$@"\n`, { mode: 0o755 });
   for (const [file, build] of Object.entries(task.given ?? {})) writeFileSync(join(ws, file), writeStructureNbt(compilePart(build).grid).buffer);
