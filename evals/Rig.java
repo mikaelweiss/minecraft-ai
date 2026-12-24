@@ -15,6 +15,7 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
@@ -125,6 +126,13 @@ public class Rig {
         world.level.getServer().getGameRules().set(GameRules.ADVANCE_TIME, true, world.level.getServer());
         world.setTime(1000);
         size = world.place(Path.of(file), GROUND);
+        // Filled containers are pasted last, so dust standing on one drops off before it arrives. Paste again with everything in place.
+        if (items() > 0) {
+            var dropped = new ArrayList<Entity>();
+            world.level.getAllEntities().forEach(dropped::add);
+            for (var e : dropped) e.discard();
+            world.place(Path.of(file), GROUND);
+        }
         world.flushLight(GROUND);
         // Blocks placed by hand update their neighbors. Pasted ones do not, which leaves redstone in whatever state it was saved.
         var placed = new ArrayList<BlockPos>();
@@ -292,6 +300,12 @@ public class Rig {
         out.add("{\"kind\":\"farm\",\"perHour\":" + Math.round(made * 72000.0 / length * 10) / 10.0 + ",\"made\":" + made + ",\"hours\":" + length / 72000.0
             + ",\"despawned\":" + despawned + ",\"burned\":" + burned + ",\"loose\":" + loose + ",\"mobsAtStart\":" + mobsAtStart + ",\"mobsAtEnd\":" + mobs()
             + ",\"emptied\":" + filled + ",\"samples\":[" + String.join(",", samples) + "]}");
+    }
+
+    private int items() {
+        int n = 0;
+        for (var e : world.level.getAllEntities()) if (e instanceof ItemEntity) n++;
+        return n;
     }
 
     private int mobs() {
