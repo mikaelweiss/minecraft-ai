@@ -100,6 +100,8 @@ function scoreSorter(outputs: Record<string, string>, overflow: string) {
     const notes: string[] = [];
     let wrong = 0, missing = 0, stuck = 0, fed = 0;
     const names = ["Input", overflow, ...Object.keys(outputs)].map((n) => n.toLowerCase());
+    // "Iron" covers raw iron and nuggets too, so those are right in either chest.
+    const related = (id: string) => Object.keys(outputs).find((b) => id !== outputs[b] && id.split("_").includes(b.toLowerCase()));
     const start = runs[0].find((l) => l.kind === "report")!;
     const absent = names.filter((n) => !(n in start.named));
     if (absent.length) return { works: false, notes: ["no chest for " + absent.join(", ")], metrics: {} };
@@ -107,16 +109,17 @@ function scoreSorter(outputs: Record<string, string>, overflow: string) {
       const [before, after] = run.filter((l) => l.kind === "report");
       const got = (box: string, id: string) => (after.named[box.toLowerCase()]?.[id] ?? 0) - (before.named[box.toLowerCase()]?.[id] ?? 0);
       for (const box of Object.keys(outputs))
-        for (const [id] of Object.entries(after.named[box.toLowerCase()] ?? {})) if (id !== outputs[box]) wrong += got(box, id);
+        for (const [id] of Object.entries(after.named[box.toLowerCase()] ?? {})) if (id !== outputs[box] && related(id) !== box) wrong += got(box, id);
       const sent: Record<string, number> = {};
       for (const [cmd, , id, count] of sorterScripts(outputs)[i]) if (cmd === "feed") sent[id] = (sent[id] ?? 0) + Number(count);
       for (const [id, count] of Object.entries(sent)) {
         fed += count;
         const box = Object.keys(outputs).find((b) => outputs[b] === id);
-        const arrived = (box ? got(box, id) : 0) + got(overflow, id);
+        const sorted = related(id) ? got(related(id)!, id) : 0;
+        const arrived = sorted + got(overflow, id);
         // A filter may hold on to some of its own item, and a full chest has nowhere to send it.
         if (box && i !== 1 && got(box, id) < count * 0.75) { missing += count - got(box, id); notes.push(`check ${i + 1}: only ${got(box, id)} of ${count} ${id} reached ${box}`); }
-        if (!box && arrived < count) { missing += count - arrived; notes.push(`check ${i + 1}: only ${arrived} of ${count} ${id} reached ${overflow}`); }
+        if (!box && arrived < count * (sorted ? 0.75 : 1)) { missing += count - arrived; notes.push(`check ${i + 1}: only ${arrived} of ${count} ${id} reached ${overflow}`); }
         if (box && i === 1 && box !== Object.keys(outputs)[0] && got(box, id) < count * 0.7) { missing += count - got(box, id); notes.push(`check 2 (one chest full): only ${got(box, id)} of ${count} ${id} reached ${box}`); }
       }
       stuck += Object.values(after.named.input ?? {}).reduce((a: number, b: any) => a + b, 0) as number;
