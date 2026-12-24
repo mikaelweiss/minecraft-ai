@@ -58,7 +58,7 @@ Each setup step is one of:
 All values are strings. Coordinates are build coordinates as listed below; the smallest corner is 0,0,0.
 
 "roles" ${roles.length ? (task.bridge
-    ? `must have "Corner": [x, y, z], where the build's smallest corner goes in the coordinates of the area the player gave, according to the reply. If the build already contains that ground, use [0, 0, 0].`
+    ? `must have "Corner": [x, y, z], where the build's smallest corner goes in the coordinates of the area the player gave, according to the reply. If the build already contains that ground, use [0, 0, 0]. If the reply does not say, leave Corner out.`
     : `must say which container the player uses as each of: ${roles.join(", ")}. Give [x, y, z] numbers for each. Input is where the player puts items, and an output is the chest where that item ends up. If one container serves two roles, give it for both. Leave a role out if the build has nothing for it.`) : "is {}."}
 
 Player asked: ${task.prompt}

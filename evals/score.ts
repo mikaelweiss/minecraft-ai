@@ -1,5 +1,5 @@
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { runExperiment } from "../experiments/runner";
 import { loadBuild } from "../src/loader";
 import { compilePart } from "../src/sdk";
@@ -102,8 +102,14 @@ export async function score(task: Task, nbt: string, hands: Hands = { setup: [],
 async function bridge(task: Task, nbt: string, grid: VoxelGrid, corner?: [number, number, number]): Promise<Score> {
   const terrain = compilePart(ravine).grid;
   let [dx, dy, dz, match] = align(terrain, grid);
+  const notes: string[] = [];
   if (match < 0.7) {
-    if (!corner) return { works: false, notes: ["the reply doesn't say where the bridge goes"], metrics: {} };
+    // The player can see the ground and lines the bridge up by eye, so an unstated spot is noted but doesn't fail it.
+    if (!corner) {
+      const made = JSON.parse(readFileSync(join(dirname(nbt), "manifest.json"), "utf8")).bounds;
+      corner = [made.minX, made.minY, made.minZ];
+      notes.push("the reply doesn't say where the bridge goes");
+    }
     const together = compilePart(ravine).grid, low = grid.bounds()!;
     for (const e of grid.entries()) together.set(e.x - low.minX + corner[0], e.y - low.minY + corner[1], e.z - low.minZ + corner[2], { id: e.block.id, states: e.block.states, nbt: e.block.nbt });
     const all = together.bounds()!;
@@ -127,7 +133,6 @@ async function bridge(task: Task, nbt: string, grid: VoxelGrid, corner?: [number
     if (cost) used[cost[0]] = (used[cost[0]] ?? 0) + cost[1] * (e.block.states?.type === "double" ? 2 : 1);
     else extra[e.block.id] = (extra[e.block.id] ?? 0) + 1;
   }
-  const notes: string[] = [];
   for (const [id, n] of Object.entries(used)) if (Math.ceil(n) > task.bridge!.stock[id]) notes.push(`needs ${Math.ceil(n)} ${id}, player has ${task.bridge!.stock[id]}`);
   if (Object.keys(extra).length) notes.push("uses things the player doesn't have: " + Object.entries(extra).map(([k, v]) => `${v} ${k}`).join(", "));
   const script = task.scripts![0].map((l) => l[0] !== "walk" ? l : [l[0], ...l.slice(1).map((v, i) => String(Number(v) + [dx, dy, dz][i % 3]))]);
