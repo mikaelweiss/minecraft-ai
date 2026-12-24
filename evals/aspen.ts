@@ -71,7 +71,7 @@ ${task.prompt}`;
   }
   const chat = readFileSync(note, "utf8");
   if (aspen("chat", "get", chat, "-o", "json").running) return null;
-  const reply = aspen("chat", "message", "list", chat, "-o", "json").items.find((m: any) => m.sender?.kind === "agent" && m.tool_calls);
+  const reply = aspen("chat", "message", "list", chat, "-o", "json").items.find((m: any) => m.sender?.kind === "agent" && (m.tool_calls || m.status === "failed"));
   if (!reply || reply.status === "streaming") return null;
   const calls: any[] = reply?.tool_calls ?? [];
   const sent = JSON.stringify(calls.slice(-6)).match(/lib_[A-Za-z0-9_-]{20,}/g)?.filter((id) => id !== tools).at(-1);
@@ -96,6 +96,6 @@ ${task.prompt}`;
   if (!ok) rmSync(note);
   return {
     ok, session: chat, minutes: Math.round((Date.parse(reply?.completed_at ?? "") - Date.parse(reply?.created_at ?? "")) / 6000) / 10 || 0, usd: 0, output: [...usage.values()].reduce((a, b) => a + b, 0), steps: calls.length,
-    text: peeked.length ? `looked outside its workspace: ${peeked[0].slice(0, 200)}` : text || "no reply", peeked: peeked.length,
+    text: peeked.length ? `looked outside its workspace: ${peeked[0].slice(0, 200)}` : text || reply.error_message || "no reply", peeked: peeked.length,
   };
 }
