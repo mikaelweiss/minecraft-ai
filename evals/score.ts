@@ -51,13 +51,13 @@ function align(terrain: VoxelGrid, build: VoxelGrid): [number, number, number, n
   return [best[0], best[1], best[2], best[3] / all.length];
 }
 
-/** Right after the build is placed, the player does their part. */
+/** Once the build is placed and has settled, the player does their part. Nobody gets there within a tick of the last block. */
 function withHands(script: string[][], hands: Hands): string[][] {
   const roles = Object.entries(hands.roles).map(([name, at]) => ["role", name, ...at.map(String)]);
   // The script loads these chests itself, so a stack from the player as well would give this build more than the others get.
   const fed = script.filter(([kind]) => kind === "feed").map(([, name]) => String(hands.roles[name]));
   const setup = hands.setup.filter(([kind, x, y, z]) => kind !== "put" || !fed.includes(String([x, y, z])));
-  return script.flatMap((line) => (line[0] === "place" ? [line, ...roles, ...setup] : [line]));
+  return script.flatMap((line) => (line[0] === "place" ? [line, ...roles, ...(setup.length ? [["wait", "100"], ...setup] : [])] : [line]));
 }
 
 /** Each script gets its own process, since a run blocks until the game server exits. */
