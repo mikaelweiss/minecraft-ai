@@ -77,7 +77,7 @@ ${task.prompt}`;
   const calls: any[] = turns.flatMap((m) => m.tool_calls ?? []);
   const sent = JSON.stringify((reply.tool_calls ?? []).slice(-6)).match(/lib_[A-Za-z0-9_-]{20,}/g)?.filter((id) => id !== tools).at(-1);
   // An agent can stop to wait for a test it left running, and is woken when that ends. It gets an hour to come back.
-  if (!sent && reply.status === "complete" && reply.tool_calls.some((c: any) => c.background) && Date.now() - Date.parse(reply.completed_at) < 3600_000) return null;
+  if (!sent && reply.status === "complete" && calls.some((c) => c.background) && Date.now() - Date.parse(reply.completed_at) < 3600_000) return null;
   if (sent) {
     const file = join(run, "back.tar.gz");
     aspen("library", "download", sent, "--out", file, "-o", "json");
