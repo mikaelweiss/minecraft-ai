@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,13 @@ root = Path(__file__).resolve().parents[1]
 mod = root / "mod"
 out = root / "out/mod"
 out.mkdir(parents=True, exist_ok=True)
-app = Path(os.getenv("MODRINTH_HOME", Path.home() / "Library/Application Support/ModrinthApp"))
+linux = platform.system() == "Linux"
+# linux/setup.ts downloads the game and JDK 25 to these places.
+cache = Path(os.getenv("MCAI_CACHE_DIR", Path.home() / ".mcai"))
+app = Path(os.getenv("MODRINTH_HOME", cache / "client" if linux else Path.home() / "Library/Application Support/ModrinthApp"))
+natives = ("natives-linux-arm64" if platform.machine() == "aarch64" else "natives-linux") if linux else "natives-macos-arm64"
+javac = cache / "jdk-25/bin/javac"
+javac = javac if linux and javac.is_file() else "javac"
 minecraft = sys.argv[1] if len(sys.argv) > 1 else "26.4"
 meta = app / "meta"
 version = minecraft + "-0.20.1"
@@ -26,7 +33,7 @@ for lib in info["libraries"]:
     path = lib.get("downloads", {}).get("artifact", {}).get("path")
     path = path or "/".join([parts[0].replace(".", "/"), *parts[1:3], "-".join(parts[1:]) + ".jar"])
     jar = meta / "libraries" / path
-    if jar.is_file() and ("natives-" not in path or "natives-macos-arm64" in path):
+    if jar.is_file() and ("natives-" not in path or f"{natives}.jar" in path):
         classpath.append(jar)
 (out / "client.cp").write_text(os.pathsep.join(map(str, classpath)))
 
@@ -49,7 +56,7 @@ for folder in [classes, sources]:
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir()
-subprocess.run(["javac", "--release", "25", "-proc:none", "-cp", os.pathsep.join(map(str, classpath + deps)),
+subprocess.run([javac, "--release", "25", "-proc:none", "-cp", os.pathsep.join(map(str, classpath + deps)),
                 "-d", classes, *chisel_tree(mod / "src", sources, minecraft)], check=True)
 runtime = out / "runtime.zip"
 with ZipFile(runtime, "w", ZIP_DEFLATED) as z:

@@ -72,4 +72,6 @@ The workspace stores chat history, builds, the latest capture and any snapshots 
 
 Install Fabric Loader 0.20.1 for the target Minecraft version in the Modrinth App, and Fabric API, Litematica and MaLiLib for that version in any profile. Install Bun, JDK 25 and Python 3. From the checkout run `bun install` then `python3 mod/build.py 26.4` or `python3 mod/build.py 26.3`. Copy `out/mod/minecraft-ai-<version>.jar` into the profile's mods folder and restart the game. Set `MODRINTH_HOME` for another install location.
 
+On Linux, run `bun install`, `bun linux/setup.ts` and `python3 mod/build.py 26.4`. The [Linux scripts](../linux/README.md) also start the client without a monitor and take screenshots.
+
 Sources are in their 26.4 form. Code that differs in 26.3 sits behind Stonecutter-style `//? if` comments, which `mod/chisel.py` resolves before javac runs. `McaiScreen` holds the screen calls that differ.

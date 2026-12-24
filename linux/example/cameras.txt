@@ -1,0 +1,4 @@
+# name   x     y    z     yaw   pitch   (from the build's lowest corner; yaw 0 looks south)
+front    5.5   4.5  -10   0     10
+corner   20    11   -9    45    25
+inside   3.2   3    2.6   -45   15

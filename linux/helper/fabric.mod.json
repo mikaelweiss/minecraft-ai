@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "mcai_shots",
+  "version": "1.0.0",
+  "name": "Minecraft AI test helper",
+  "description": "Takes orders from files so a script can place builds and save screenshots. For testing only.",
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.mcai.shots.Shots"] },
+  "depends": { "minecraft": "26.4", "fabric-api": "*" }
+}
