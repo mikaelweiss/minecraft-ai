@@ -507,6 +507,14 @@ function fallbackQuadsForEntityBlock(block: BlockSpec): ResolvedQuad[] | null {
   if (id === "chest" || id === "trapped_chest" || id === "ender_chest") {
     return makeSimpleBoxQuads([1, 0, 1], [15, 14, 15], "block/oak_planks");
   }
+  if (id === "decorated_pot") {
+    const body = makeSimpleBoxQuads([1, 0, 1], [15, 16, 15], "entity/decorated_pot/decorated_pot_side");
+    // The neck stands above the block, so it is made at the bottom, where its texture lands, and lifted.
+    const top = makeSimpleBoxQuads([4, 1, 4], [12, 4, 12], "block/terracotta");
+    const neck = makeSimpleBoxQuads([5, 0, 5], [11, 1, 11], "block/terracotta");
+    for (const q of [...neck, ...top]) q.v = q.v.map(([x, y, z]) => [x, y + 1, z]) as ResolvedQuad["v"];
+    return [...body, ...neck, ...top];
+  }
   if (id.endsWith("_bed")) {
     const color = id.replace(/_bed$/, "");
     return makeSimpleBoxQuads([0, 3, 0], [16, 9, 16], `block/${color}_wool`);
