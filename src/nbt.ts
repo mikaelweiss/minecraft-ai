@@ -145,6 +145,10 @@ function writePayload(w: ByteWriter, t: TypedTag): void {
   }
 }
 
+function needsLong(value: number): boolean {
+  return value < -2147483648 || value > 2147483647;
+}
+
 export function inferTag(v: NbtValue, keyHint?: string): TypedTag {
   if (typeof v === "boolean") return { tag: TAG_BYTE, value: v ? 1 : 0 };
   if (typeof v === "string") return { tag: TAG_STRING, value: v };
@@ -153,6 +157,7 @@ export function inferTag(v: NbtValue, keyHint?: string): TypedTag {
       return { tag: TAG_BYTE, value: Math.round(v) };
     }
     if (Number.isInteger(v) && keyHint !== "Motion" && keyHint !== "Pos" && keyHint !== "Rotation") {
+      if (needsLong(v)) return { tag: TAG_LONG, value: BigInt(v) };
       return { tag: TAG_INT, value: v };
     }
     return { tag: TAG_DOUBLE, value: v };
@@ -161,11 +166,16 @@ export function inferTag(v: NbtValue, keyHint?: string): TypedTag {
     if (v.length === 0) return { tag: TAG_LIST, elemTag: TAG_END, value: [] };
     const isFloatVec = keyHint === "Rotation";
     const isDoubleVec = keyHint === "Motion" || keyHint === "Pos";
-    const items = v.map((el) => {
-      if (isFloatVec && typeof el === "number") return { tag: TAG_FLOAT, value: el } as TypedTag;
-      if (isDoubleVec && typeof el === "number") return { tag: TAG_DOUBLE, value: el } as TypedTag;
-      return inferTag(el);
-    });
+    if (v.every((el) => typeof el === "number")) {
+      if (isFloatVec || isDoubleVec || !v.every(Number.isInteger)) {
+        const tag = isFloatVec ? TAG_FLOAT : TAG_DOUBLE;
+        return { tag: TAG_LIST, elemTag: tag, value: v.map((value) => ({ tag, value })) };
+      }
+      if (v.some(needsLong)) {
+        return { tag: TAG_LIST, elemTag: TAG_LONG, value: v.map((el) => ({ tag: TAG_LONG, value: BigInt(el) })) };
+      }
+    }
+    const items = v.map((el) => inferTag(el));
     return { tag: TAG_LIST, elemTag: items[0].tag, value: items };
   }
   const map: Record<string, TypedTag> = {};
