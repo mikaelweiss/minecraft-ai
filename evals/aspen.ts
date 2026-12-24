@@ -89,7 +89,7 @@ ${task.prompt}`;
   let text = content;
   for (const c of log.filter((l) => l.type === "assistant").flatMap((l) => l.message.content)) if (c.type === "text" && text.startsWith(c.text.trim())) text = text.slice(c.text.trim().length).trimStart();
   text ||= content;
-  const peeked = uses.filter((u) => OUTSIDE.test(u.replaceAll(/library (download|save) [^\s"]+/g, "").replaceAll(TOOLS, "")));
+  const peeked = uses.filter((u) => OUTSIDE.test(u.replaceAll("library get " + tools, "").replaceAll(/library (download|save) [^\s"]+/g, "").replaceAll(TOOLS, "")));
   const usage = new Map(log.filter((l) => l.type === "assistant").map((l) => [l.message.id, l.message.usage?.output_tokens ?? 0]));
   if (sent) try { aspen("chat", "update", chat, "--status", "archived", "-o", "json"); } catch {}
   const ok = reply?.status === "complete" && !!sent && !peeked.length;
