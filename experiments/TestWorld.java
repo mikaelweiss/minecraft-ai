@@ -27,6 +27,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.util.Util;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -209,9 +210,27 @@ final class TestWorld {
         boolean expanded = !area().isInside(corner);
         if (expanded) end = BlockPos.max(end, corner);
         if (expanded || margin > 0) loadChunks(margin > 0 ? area().inflatedBy(margin, 0, margin) : area());
+        var before = entities();
+        paste(template, file);
+        // Filled containers are pasted last, so dust standing on one drops off before it arrives. Paste again with everything in place.
+        var pasted = entities();
+        pasted.removeAll(before);
+        if (pasted.stream().anyMatch(ItemEntity.class::isInstance)) {
+            pasted.forEach(Entity::discard);
+            paste(template, file);
+        }
+        return size;
+    }
+
+    private void paste(StructureTemplate template, Path file) {
         check(template.placeInWorld(level, ORIGIN, ORIGIN, new StructurePlaceSettings(),
             level.getRandom(), Block.UPDATE_CLIENTS), "Placement failed for " + file);
-        return size;
+    }
+
+    private ArrayList<Entity> entities() {
+        var all = new ArrayList<Entity>();
+        level.getAllEntities().forEach(all::add);
+        return all;
     }
 
     static double elapsed(long start) {
@@ -231,9 +250,7 @@ final class TestWorld {
 
     void reset() {
         clearBlocks();
-        var entities = new ArrayList<Entity>();
-        level.getAllEntities().forEach(entities::add);
-        for (var entity : entities) entity.discard();
+        entities().forEach(Entity::discard);
         var area = area();
         level.getBlockTicks().clearArea(area);
         level.getFluidTicks().clearArea(area);
