@@ -52,7 +52,7 @@ Reply with only JSON:
 Each setup step is one of:
 ["summon", "minecraft:chicken", "24", "x", "y", "z"]   add adult animals, at the middle of a cell such as 1.5, 3, 1.5
 ["put", "x", "y", "z", "minecraft:bone_meal", "64"]    put items in a container
-["use", "x", "y", "z"]                                  flip a lever or press a button once
+["use", "x", "y", "z"]                                  flip a lever, press a button, or open or shut a door, gate or trapdoor once
 ["set", "x", "y", "z", "minecraft:redstone_block"]     place or replace one block, or air to break it
 ["wait", "40"]                                          wait this many game ticks
 All values are strings. Coordinates are build coordinates as listed below; the smallest corner is 0,0,0.

@@ -24,8 +24,11 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ButtonBlock;
-import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
@@ -104,6 +107,9 @@ public class Rig {
         var state = world.level.getBlockState(p);
         if (state.getBlock() instanceof LeverBlock lever) lever.pull(state, world.level, p, null);
         else if (state.getBlock() instanceof ButtonBlock button) button.press(state, world.level, p, null);
+        else if (state.getBlock() instanceof DoorBlock door) door.setOpen(null, world.level, state, p, !door.isOpen(state));
+        else if (state.getBlock() instanceof TrapDoorBlock || state.getBlock() instanceof FenceGateBlock) world.level.setBlock(p, state.cycle(BlockStateProperties.OPEN), 3);
+        else throw new IllegalArgumentException("Nothing to use at " + p.subtract(TestWorld.ORIGIN).toShortString() + ": " + state);
     }
 
     private void place(String file, boolean ground) throws Throwable {
