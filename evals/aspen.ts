@@ -71,10 +71,13 @@ ${task.prompt}`;
   }
   const chat = readFileSync(note, "utf8");
   if (aspen("chat", "get", chat, "-o", "json").running) return null;
-  const reply = aspen("chat", "message", "list", chat, "-o", "json").items.find((m: any) => m.sender?.kind === "agent" && (m.tool_calls || m.status === "failed"));
+  const turns: any[] = aspen("chat", "message", "list", chat, "-o", "json").items.filter((m: any) => m.sender?.kind === "agent" && (m.tool_calls || m.status === "failed"));
+  const reply = turns[0];
   if (!reply || reply.status === "streaming") return null;
-  const calls: any[] = reply?.tool_calls ?? [];
-  const sent = JSON.stringify(calls.slice(-6)).match(/lib_[A-Za-z0-9_-]{20,}/g)?.filter((id) => id !== tools).at(-1);
+  const calls: any[] = turns.flatMap((m) => m.tool_calls ?? []);
+  const sent = JSON.stringify((reply.tool_calls ?? []).slice(-6)).match(/lib_[A-Za-z0-9_-]{20,}/g)?.filter((id) => id !== tools).at(-1);
+  // An agent can stop to wait for a test it left running, and is woken when that ends. It gets an hour to come back.
+  if (!sent && reply.status === "complete" && reply.tool_calls.some((c: any) => c.background) && Date.now() - Date.parse(reply.completed_at) < 3600_000) return null;
   if (sent) {
     const file = join(run, "back.tar.gz");
     aspen("library", "download", sent, "--out", file, "-o", "json");
@@ -95,7 +98,7 @@ ${task.prompt}`;
   const ok = reply?.status === "complete" && !!sent && !peeked.length;
   if (!ok) rmSync(note);
   return {
-    ok, session: chat, minutes: Math.round((Date.parse(reply?.completed_at ?? "") - Date.parse(reply?.created_at ?? "")) / 6000) / 10 || 0, usd: 0, output: [...usage.values()].reduce((a, b) => a + b, 0), steps: calls.length,
+    ok, session: chat, minutes: Math.round((Date.parse(reply?.completed_at ?? "") - Date.parse(turns.at(-1)?.created_at ?? "")) / 6000) / 10 || 0, usd: 0, output: [...usage.values()].reduce((a, b) => a + b, 0), steps: calls.length,
     text: peeked.length ? `looked outside its workspace: ${peeked[0].slice(0, 200)}` : text || reply.error_message || "no reply", peeked: peeked.length,
   };
 }
