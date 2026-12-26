@@ -9,6 +9,18 @@ import {
   validateRedstoneCheckOptions,
   type RawRedstoneResult,
 } from "../src/check-redstone";
+import { parsePoint } from "../src/test";
+
+describe("parsePoint", () => {
+  test("reads a position and an optional tick", () => {
+    expect(parsePoint("3,1,-2")).toEqual({ pos: [3, 1, -2], tick: -1 });
+    expect(parsePoint("3,1,-2@40")).toEqual({ pos: [3, 1, -2], tick: 40 });
+  });
+
+  test("rejects anything else", () => {
+    for (const raw of ["", "1,2", "1,2,3@", "1,2,3@-1", "1.5,2,3"]) expect(() => parsePoint(raw)).toThrow("Invalid position");
+  });
+});
 
 describe("parseWatchRegion", () => {
   test("parses single point and box coordinates", () => {
@@ -27,7 +39,7 @@ describe("parseWatchRegion", () => {
 
 describe("validateRedstoneCheckOptions", () => {
   test("defaults ticks to 400 and rejects invalid values", () => {
-    expect(validateRedstoneCheckOptions()).toEqual({ ticks: 400, watch: undefined });
+    expect(validateRedstoneCheckOptions()).toEqual({ ticks: 400, watch: undefined, extras: undefined });
     expect(() => validateRedstoneCheckOptions({ ticks: 0 })).toThrow(RedstoneCheckUsageError);
     expect(() => validateRedstoneCheckOptions({ ticks: -5 })).toThrow(RedstoneCheckUsageError);
     expect(() => validateRedstoneCheckOptions({ ticks: 1.5 })).toThrow(RedstoneCheckUsageError);

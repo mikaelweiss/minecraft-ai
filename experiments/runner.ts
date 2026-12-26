@@ -61,7 +61,7 @@ export async function runExperiment(
   let maxRSS = 0;
   try {
     prepare?.(cwd);
-    run(["javac", "-proc:none", "-cp", cp, "-d", cwd, join(import.meta.dir, "TestWorld.java"), main]);
+    run(["javac", "-proc:none", "-cp", cp, "-d", cwd, "-sourcepath", import.meta.dir, join(import.meta.dir, "TestWorld.java"), main]);
     if (snapshot) {
       const meta = JSON.parse(readFileSync(join(snapshot, "mcai.json"), "utf8"));
       if (meta.version !== MINECRAFT_VERSION || !existsSync(join(snapshot, "level.dat"))) throw new Error("Expected a matching Minecraft AI world snapshot");

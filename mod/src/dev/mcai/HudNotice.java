@@ -43,7 +43,7 @@ final class HudNotice {
             if (chat.archived()) continue;
             var s = book.sessions.get(chat.id());
             if (s == null || s.closed) continue;
-            if (s.pending != null || s.pendingTool != null) return s;
+            if (s.pending != null || s.pendingTool != null || s.question() != null) return s;
             if (s.unread) {
                 if (isLastError(s)) {
                     if (error == null) error = s;
@@ -85,6 +85,9 @@ final class HudNotice {
                 } else if (s.pendingTool != null) {
                     card = new Card(s, Kind.NEEDS_YOU, titleOf(s), toolDetail(s.pendingTool));
                     key = chat.id() + ":tool:" + System.identityHashCode(s.pendingTool);
+                } else if (s.question() != null) {
+                    card = new Card(s, Kind.NEEDS_YOU, titleOf(s), s.question().question());
+                    key = chat.id() + ":question:" + System.identityHashCode(s.question());
                 } else if (s.unread && !s.busy) {
                     boolean error = isLastError(s);
                     card = new Card(s, error ? Kind.ERROR : Kind.REPLY_READY, titleOf(s), error ? errorDetail(s) : replyDetail(s));

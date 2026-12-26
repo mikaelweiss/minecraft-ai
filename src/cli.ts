@@ -63,6 +63,9 @@ Block inputs:
   States accept string, number, or boolean values (e.g. { delay: 3, powered: false }).
 
 Directions: north=-Z, south=+Z, east=+X, west=-X, up=+Y.
+Cells the build never touches keep whatever is in the world. carve clears a cell.
+Redstone wire without side states gets the connections it would get when placed by hand.
+overwrite: true marks an intended replacement of another part's block, which lint reports otherwise.
 Note: repeater/comparator facing points to input; slices and top-plan arrows show signal flow (opposite of facing).
 Exports: mcai build writes build.mcfunction (2-pass rails + entities), build.nbt (vanilla structure), and build.litematic (Litematica).
 `;
@@ -760,6 +763,8 @@ Exits with code 0 when settled with no leaks or hits, or 2 when issues are found
     flags: {
       ticks: "400",
       watch: "X,Y,Z[:X,Y,Z]",
+      use: "X,Y,Z[@T]",
+      why: "X,Y,Z[@T]",
       world: "snapshot",
       json: null,
       ...EXPORT,
@@ -768,6 +773,8 @@ Exits with code 0 when settled with no leaks or hits, or 2 when issues are found
     help: `Accepts .litematic, .ts, .schem, .nbt, and .mcfunction.
 --ticks <N> sets the number of game ticks to simulate (default 400).
 --watch <X,Y,Z[:X,Y,Z]> limits the timeline and summary to a build-local coordinate or box.
+--use <X,Y,Z[@T]> right-clicks a lever, button or door after T ticks (default 0). Separate several with spaces, in quotes.
+--why <X,Y,Z[@T]> prints what led to that block's last change, or what reaches it if it never changed, instead of the timeline.
 --world <snapshot> runs against a disposable copy of a mod snapshot at its original coordinates and dimension.
 --json prints structured output with collapsed timeline, per-component summary, and raw events.`,
     async run(input) {
@@ -777,6 +784,8 @@ Exits with code 0 when settled with no leaks or hits, or 2 when issues are found
         const options = {
           ticks: input.num("ticks"),
           watch: input.str("watch"),
+          use: input.str("use"),
+          why: input.str("why"),
           world: input.str("world"),
           exportName: input.str("export"),
         };
@@ -898,7 +907,12 @@ public class Trial {
 
 world.level is the live ServerLevel. Placement starts at TestWorld.ORIGIN ((0, 64, 0), or the snapshot origin with --world).
 world.reset() clears blocks, scheduled ticks, and block events in the test area and discards all entities in world.level.
-TestWorld.check(condition, message) fails the trial when the condition is false.`,
+TestWorld.check(condition, message) fails the trial when the condition is false.
+world.step(ticks) runs the server as fast as it can. Fresh worlds start with time, weather and mob spawning off.
+world.place(file, margin) also loads that many blocks around the structure, and returns its size.
+world.setTime(ticks) and world.flushLight() bring daylight and block light up to date.
+world.blockEntities(), world.clearBlocks(), world.verifyEmpty() and TestWorld.elapsed(startNanos) also exist.
+The run directory it prints keeps any files the trial writes.`,
     async run(input) {
       const { runExperiment } = await import("../experiments/runner");
       const file = input.str("build");
@@ -909,6 +923,33 @@ TestWorld.check(condition, message) fails the trial when the condition is false.
         if (raw) writeFileSync(join(cwd, "input.nbt"), raw);
         else if (build) writeFileSync(join(cwd, "input.nbt"), writeStructureNbt(build.grid).buffer);
       }, input.str("world"));
+    },
+  },
+  test: {
+    args: "<build.test.ts>",
+    flags: { name: "text", why: "X,Y,Z[@T]" },
+    summary: "Run tests for a build in the real game. A failure prints what led to it",
+    help: `import { test } from ${JSON.stringify(SDK_PATH)};
+import door from "./build.ts";
+
+test("the lever opens the door", door, (t) => {   // a part(), or a path such as "door.nbt"
+  t.use([0, 1, 1]);                               // right-click a lever, button, door, or repeater
+  t.expectBlock([3, 1, 1], "air", { within: 20 });
+});
+
+Steps run in order, in build coordinates. Each test starts from a fresh copy of the build.
+  t.use(pos)  t.put(pos, item, count)  t.set(pos, block)  t.wait(ticks)
+  t.run(command)                                  // server command standing at 0,0,0: "summon cow ~3 ~1 ~2"
+  t.expectBlock(pos, "redstone_lamp[lit=true]", { within? })
+  t.expectItems(pos, { iron_ingot: 64 }, { within? })
+--name <text> runs only the tests whose name contains it.
+--why <X,Y,Z[@T]> also prints what led to that block's last change (by tick T).
+Exits with code 0 when every test passes, or 1.`,
+    async run(input) {
+      const { formatTestResults, runTests } = await import("./test");
+      const results = await runTests(input.args[0], { name: input.str("name"), why: input.str("why") });
+      console.log(formatTestResults(results));
+      if (results.some((r) => !r.ok)) process.exit(1);
     },
   },
   sim: {

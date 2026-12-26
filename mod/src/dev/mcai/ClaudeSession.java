@@ -313,6 +313,7 @@ final class ClaudeSession implements LiveSession {
             case "command_lifecycle" -> handleLifecycle(root);
             case "control_request" -> handleControlRequest(root);
             case "control_response" -> handleControlResponse(root);
+            case "control_cancel_request" -> events.unasked(str(root, "request_id"));
             case "rate_limit_event" -> handleRateLimit(root);
             case "result" -> handleResult(root);
         }
@@ -566,6 +567,18 @@ final class ClaudeSession implements LiveSession {
         if ("can_use_tool".equals(subtype)) {
             String toolName = str(req, "tool_name");
             JsonObject input = obj(req, "input");
+            var questions = "AskUserQuestion".equals(toolName) ? Asked.read(input) : List.<Asked.Question>of();
+            if (!questions.isEmpty()) {
+                setActivity("");
+                events.asked(new Asked(reqId, questions, answers -> {
+                    // Claude reads the answers from the question's own input, by the text of each question.
+                    var byQuestion = new JsonObject();
+                    for (int i = 0; i < questions.size(); i++) byQuestion.addProperty(questions.get(i).question(), answers.get(i));
+                    input.add("answers", byQuestion);
+                    if (!closed && !dead) outbound.offer(toolResponseJson(reqId, input, true));
+                }));
+                return;
+            }
             if (internalTool(toolName)) {
                 if (!closed && !dead) outbound.offer(toolResponseJson(reqId, input, true));
                 return;
@@ -855,7 +868,7 @@ final class ClaudeSession implements LiveSession {
     }
 
     private static boolean internalTool(String name) {
-        return "TodoWrite".equals(name) || "ToolSearch".equals(name);
+        return "TodoWrite".equals(name) || "ToolSearch".equals(name) || "AskUserQuestion".equals(name);
     }
 
     private static String cleanToolName(String name) {

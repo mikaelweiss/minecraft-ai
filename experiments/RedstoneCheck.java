@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 
+import com.google.gson.Gson;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -68,8 +69,12 @@ public class RedstoneCheck {
         BlockPos fromCanon, BlockPos toCanon, BlockPos fromPos, BlockPos toPos, boolean push
     ) {}
 
+    private record Use(int[] pos, int tick) {}
+
+    private record Extras(List<Use> use, int[] why, int whyTick) {}
+
     public static void main(String[] args) throws Throwable {
-        TestWorld.check(args.length >= 6, "Expected originX originY originZ sizeX sizeY sizeZ [ticks] [outFile]");
+        TestWorld.check(args.length >= 6, "Expected originX originY originZ sizeX sizeY sizeZ [ticks] [outFile] [extrasFile]");
         int originX = Integer.parseInt(args[0]);
         int originY = Integer.parseInt(args[1]);
         int originZ = Integer.parseInt(args[2]);
@@ -78,6 +83,7 @@ public class RedstoneCheck {
         int sz = Integer.parseInt(args[5]);
         int ticks = args.length > 6 ? Integer.parseInt(args[6]) : 400;
         Path outFile = Path.of(args.length > 7 ? args[7] : "result.json");
+        var extras = args.length > 8 ? new Gson().fromJson(Files.readString(Path.of(args[8])), Extras.class) : null;
         TestWorld.check(sx > 0 && sy > 0 && sz > 0, "Expected positive schematic dimensions");
         TestWorld.check(ticks >= 1, "Expected ticks >= 1");
 
@@ -90,6 +96,10 @@ public class RedstoneCheck {
             );
             world.loadChunks(box);
             world.place(Path.of("input.nbt"));
+            BlockPos zero = o.offset(-originX, -originY, -originZ);
+            Actions actions = new Actions(level, zero);
+            Causes causes = extras == null ? null : new Causes(level);
+            if (causes != null) causes.start(box.inflatedBy(2), zero);
 
             List<ChunkPos> chunks = box.intersectingChunks().toList();
             int vol = sx * sy * sz;
@@ -126,10 +136,15 @@ public class RedstoneCheck {
             List<BlockChange> blockChanges = new ArrayList<>();
 
             for (int tick = 1; tick <= ticks; tick++) {
+                if (extras != null)
+                    for (Use use : extras.use())
+                        if (use.tick() == tick - 1)
+                            causes.because("you used " + use.pos()[0] + "," + use.pos()[1] + "," + use.pos()[2], actions.at(use.pos()), () -> actions.use(use.pos()));
                 long nextGameTime = level.getGameTime() + 1;
                 Set<BlockPos> firingDispensers = collectDueDispensers(level, chunks, box, nextGameTime);
 
                 world.step();
+                if (causes != null) causes.ticked(tick);
 
                 Map<BlockPos, BlockPos> curCanonMap = buildCanonicalMap(level, box);
                 Map<BlockPos, Map<String, Integer>> curContainers = snapshotContainers(level, box, curCanonMap);
@@ -353,6 +368,8 @@ public class RedstoneCheck {
                 prevComposters = curComposters;
             }
 
+            if (extras != null && extras.why() != null)
+                Files.write(Path.of("why.txt"), causes.why(actions.at(extras.why()), extras.whyTick()));
             Files.writeString(outFile, toJson(
                 level.dimension().identifier().toString(),
                 ticks,

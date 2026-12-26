@@ -291,7 +291,10 @@ final class CodexSession implements LiveSession {
         synchronized (stderr) {
             stderr.setLength(0);
         }
-        Process started = Cli.command(List.of(executable, "app-server")).directory(realDir.toFile()).start();
+        Process started = Cli.command(List.of(executable, "app-server",
+            // Codex only lets its agent ask questions in plan mode unless this is on.
+            "-c", "features.default_mode_request_user_input=true",
+            "-c", "suppress_unstable_features_warning=true")).directory(realDir.toFile()).start();
         var out = new BufferedWriter(new OutputStreamWriter(started.getOutputStream(), StandardCharsets.UTF_8));
         boolean aborted;
         synchronized (stateLock) {
@@ -536,6 +539,7 @@ final class CodexSession implements LiveSession {
         if (!blank(tid) && mainThread != null && !tid.equals(mainThread)) return;
 
         switch (method) {
+            case "serverRequest/resolved" -> emit(() -> events.unasked(idKey(params.get("requestId"))));
             case "thread/started" -> {
                 JsonObject thread = obj(params, "thread");
                 String id = str(thread, "id");
@@ -920,6 +924,30 @@ final class CodexSession implements LiveSession {
     }
 
     private void handleServerRequest(JsonElement id, String method, JsonObject params) {
+        if ("item/tool/requestUserInput".equals(method)) {
+            var questions = Asked.read(params);
+            if (!questions.isEmpty()) {
+                emit(() -> events.asked(new Asked(idKey(id), questions, answers -> {
+                    var byId = new JsonObject();
+                    for (int i = 0; i < questions.size(); i++) {
+                        var given = new JsonArray();
+                        given.add(answers.get(i));
+                        var answer = new JsonObject();
+                        answer.add("answers", given);
+                        byId.add(questions.get(i).id(), answer);
+                    }
+                    var result = new JsonObject();
+                    result.add("answers", byId);
+                    var reply = new JsonObject();
+                    reply.add("id", id);
+                    reply.add("result", result);
+                    Thread.startVirtualThread(() -> {
+                        try { writeJson(reply); } catch (IOException ignored) {}
+                    });
+                })));
+                return;
+            }
+        }
         if (approver != null) {
             switch (method) {
                 case "item/commandExecution/requestApproval" -> {

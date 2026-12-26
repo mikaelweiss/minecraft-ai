@@ -4,7 +4,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
@@ -37,6 +39,9 @@ final class ChatPanel extends McaiScreen {
     private Ui.Btn sidebarToggle, rename, archive, more, provider, model, effort, send, stop, retry, undo, gear, schematics;
     private Permission card;
     private Session.ToolApproval toolCard;
+    private Asked.Question question;
+    private List<FormattedCharSequence> questionLines = List.of();
+    private final Set<String> chosen = new LinkedHashSet<>();
     private Agent.Provider shownTool;
     private boolean sidebarOpen = true, userToggledSidebar;
     private boolean focusInput;
@@ -387,7 +392,7 @@ final class ChatPanel extends McaiScreen {
             b.active = !current;
             b.boldLabel = s != null && !archived && s.unread && !current;
             b.dotColor = s == null || archived ? 0
-                : (s.pending != null || s.pendingTool != null) ? Ui.STATUS_ATTENTION
+                : (s.pending != null || s.pendingTool != null || s.question() != null) ? Ui.STATUS_ATTENTION
                 : s.busy ? (pulse ? Ui.STATUS_WORKING : 0x8060a5fa)
                 : s.unread ? Ui.INK : 0;
             b.label(row.title());
@@ -455,6 +460,8 @@ final class ChatPanel extends McaiScreen {
 
         card = session.pending;
         toolCard = card == null ? session.pendingTool : null;
+        if (question != session.question()) chosen.clear();
+        question = session.question();
         int bottomEdge = cy + ch - 7;
         int inputH = ch >= 300 ? 34 : ch >= 230 ? 24 : 18;
         composerH = 6 + inputH + 4 + 22 + 4;
@@ -462,7 +469,7 @@ final class ChatPanel extends McaiScreen {
 
         input = addRenderableWidget(MultiLineEditBox.builder()
             .setX(laneX + 6).setY(composerY + 5)
-            .setPlaceholder(Ui.text("Ask about your world…").withColor(Ui.DIM))
+            .setPlaceholder(Ui.text(question == null ? "Ask about your world…" : "Or type your own answer…").withColor(Ui.DIM))
             .setTextColor(Ui.INK).setTextShadow(false).setCursorColor(Ui.INK)
             .setShowBackground(false).setShowDecorations(false)
             .build(uiFont(), Math.max(40, laneW - 12), inputH, Component.literal("Message")));
@@ -511,6 +518,8 @@ final class ChatPanel extends McaiScreen {
             var owner = session;
             btn(laneX + laneW - 118, cardY + cardH - 23, 52, 18, "Cancel", Ui.Kind.GHOST, () -> owner.decideTool(approval, false));
             btn(laneX + laneW - 62, cardY + cardH - 23, 56, 18, "Confirm", Ui.Kind.PRIMARY, () -> owner.decideTool(approval, true));
+        } else if (question != null) {
+            layoutQuestion();
         } else {
             baseViewBottom = composerY - 22;
         }
@@ -529,6 +538,48 @@ final class ChatPanel extends McaiScreen {
         if (renaming) setInitialFocus(renameField);
         else if (!session.chat.archived()) setInitialFocus(input);
         tick();
+    }
+
+    private void layoutQuestion() {
+        var current = question;
+        var owner = session;
+        int top = cy + HEADER_H + 4;
+        int answerH = current.multiSelect() ? 22 : 0;
+        questionLines = font.split(Ui.text(current.question()), laneW - 27);
+        int room = composerY - 6 - top - 14 - answerH;
+        int rows = Math.clamp((room - questionLines.size() * 10) / 20, 0, current.options().size());
+        int cardH = 14 + questionLines.size() * 10 + rows * 20 + answerH;
+        cardY = Math.max(top, composerY - cardH - 6);
+        baseViewBottom = Math.max(viewTop + 16, cardY - 6);
+
+        int rowY = cardY + 10 + questionLines.size() * 10;
+        for (var option : current.options().subList(0, rows)) {
+            String label = option.label();
+            String full = option.description().isBlank() ? label : label + " · " + option.description();
+            var row = btn(laneX + 6, rowY, laneW - 12, full, Ui.Kind.OUTLINE, () -> {});
+            row.action = () -> {
+                if (!current.multiSelect()) {
+                    answer(owner, current, label);
+                    return;
+                }
+                if (!chosen.remove(label)) chosen.add(label);
+                row.selected = chosen.contains(label);
+            };
+            row.leftAlign = true;
+            row.selected = chosen.contains(label);
+            row.setTooltip(tip(full));
+            rowY += 20;
+        }
+        if (current.multiSelect())
+            btn(laneX + laneW - 62, rowY + 1, 56, 18, "Answer", Ui.Kind.PRIMARY, () -> {
+                if (!chosen.isEmpty()) answer(owner, current, String.join(", ", chosen));
+            });
+    }
+
+    private void answer(Session owner, Asked.Question current, String text) {
+        if (owner.question() == current) owner.answer(text);
+        scroll = 0;
+        setFocused(input);
     }
 
     private void layoutHeader() {
@@ -567,7 +618,7 @@ final class ChatPanel extends McaiScreen {
     @Override public void tick() {
         if (focusInput && input != null && !renaming) { focusInput = false; setFocused(input); }
         var shownToolCard = session.pending == null ? session.pendingTool : null;
-        if (revision != session.book.revision || card != session.pending || toolCard != shownToolCard) { rebuildWidgets(); return; }
+        if (revision != session.book.revision || card != session.pending || toolCard != shownToolCard || question != session.question()) { rebuildWidgets(); return; }
         refreshRows();
         layoutHeader();
         if (minecraft.player == null || minecraft.level == null) return;
@@ -674,7 +725,7 @@ final class ChatPanel extends McaiScreen {
     }
 
     private List<Todo> visibleTodos() {
-        if (session.chat.archived() || card != null || toolCard != null || session.todos.isEmpty()) return List.of();
+        if (session.chat.archived() || card != null || toolCard != null || question != null || session.todos.isEmpty()) return List.of();
         if (!session.busy) return List.of();
         return session.todos;
     }
@@ -1432,6 +1483,11 @@ final class ChatPanel extends McaiScreen {
                 Ui.drawMono(g, font, Ui.fit(font, toolCard.detail(), laneW - 18, Ui.MONO_STYLE), laneX + 9, cardY + 21, Ui.INK);
                 String requester = session.tool != null ? session.tool.label + " tool request" : "Tool request";
                 Ui.draw(g, font, Ui.fit(font, requester, Math.max(40, laneW - 132)), laneX + 9, cardY + 35, Ui.MUTED);
+            } else if (question != null) {
+                Ui.panel(g, laneX, cardY, laneW, composerY - 6 - cardY, Ui.STATUS_ATTENTION_BG, Ui.STATUS_ATTENTION_BORDER);
+                Ui.dot(g, laneX + 9, cardY + 9, Ui.STATUS_ATTENTION);
+                for (int i = 0; i < questionLines.size(); i++)
+                    Ui.draw(g, font, questionLines.get(i), laneX + 18, cardY + 7 + i * 10, Ui.INK);
             } else {
                 int th = todoHeight();
                 if (th > 0) drawTodos(g, baseViewBottom - th, th);

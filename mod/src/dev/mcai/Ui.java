@@ -383,7 +383,7 @@ final class Ui {
 
     static final class Btn extends AbstractButton {
         private final Font font;
-        private final Runnable action;
+        Runnable action;
         Kind kind;
         Icon icon = Icon.NONE;
         boolean selected, boldLabel, leftAlign, chevron;

@@ -22,7 +22,8 @@ function run(cmd: string[], cwd: string, env = process.env) {
 
 function installApp(): string {
   const files = [
-    "package.json", "bun.lock", "LICENSE", skill, "experiments/runner.ts", "experiments/TestWorld.java", "experiments/SpawnCheck.java", "experiments/FluidCheck.java",
+    "package.json", "bun.lock", "LICENSE", skill,
+    ...readdirSync(join(project, "experiments")).map(name => "experiments/" + name),
     ...readdirSync(join(project, "src")).filter(name => name.endsWith(".ts")).map(name => "src/" + name),
   ].sort();
   const hash = createHash("sha256");

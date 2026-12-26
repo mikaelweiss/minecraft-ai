@@ -11,6 +11,9 @@ interface LiveEvents {
     void turnDone(String finalText);
     void error(String message);
     void title(String title);
+    default void asked(Asked asked) {}
+    /** The agent no longer waits for this answer. */
+    default void unasked(String id) {}
     default void toolStarted(String id, String kind, String label, String detail) {}
     default void toolFinished(String id, boolean ok, Integer exitCode, String output) {}
 

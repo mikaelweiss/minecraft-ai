@@ -64,6 +64,10 @@ Use a default-package class with a `main` method that throws `Throwable`. Inside
 
 The test area starts at `TestWorld.ORIGIN` (0, 64, 0) and measures 16 blocks per side. `world.place(Path.of("input.nbt"))` expands the area to fit the structure and keeps every intersecting chunk loaded. `world.reset()` clears blocks and queued updates in that area and discards all Overworld entities. Trials in the same world share game time and random state.
 
+## Tests
+
+`bun run mcai test build.test.ts` runs a build in the real game and checks what you expect of it, such as a door that opens when its lever is used. A failure prints what led to it. `bun run mcai test --help` shows how to write one.
+
 ## Environment
 
 | Variable | Default |

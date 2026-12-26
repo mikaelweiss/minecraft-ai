@@ -48,3 +48,5 @@ export {
   type NbtValue,
   type Rotation,
 } from "./voxel";
+
+export { test, type Steps, type WithinOptions } from "./test";

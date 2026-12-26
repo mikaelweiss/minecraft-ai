@@ -53,11 +53,11 @@ subprocess.run(["javac", "--release", "25", "-proc:none", "-cp", os.pathsep.join
                 "-d", classes, *chisel_tree(mod / "src", sources, minecraft)], check=True)
 runtime = out / "runtime.zip"
 with ZipFile(runtime, "w", ZIP_DEFLATED) as z:
-    for folder in ["src", "node_modules/pngjs", "node_modules/fflate"]:
+    for folder in ["src", "experiments", "node_modules/pngjs", "node_modules/fflate"]:
         for f in sorted((root / folder).rglob("*")):
             if f.is_file():
                 z.write(f, f.relative_to(root))
-    for f in ["experiments/TestWorld.java", "experiments/SpawnCheck.java", "experiments/FluidCheck.java", "experiments/RedstoneCheck.java", "experiments/runner.ts", "package.json", "LICENSE",
+    for f in ["package.json", "LICENSE",
               "scripts/jdk.ts", "install.sh", "mod/runtime.ts", "mod/world.ts"]:
         z.write(root / f, f)
 jar = out / f"minecraft-ai-{minecraft}.jar"

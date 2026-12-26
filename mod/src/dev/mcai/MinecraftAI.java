@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -178,6 +179,8 @@ final class Session {
     record ToolApproval(LiveSession owner, String tool, String detail, Consumer<Boolean> decide) {}
     ToolApproval pendingTool;
     private final Deque<ToolApproval> toolQueue = new ArrayDeque<>();
+    private final Deque<Asked> asked = new ArrayDeque<>();
+    private final List<String> answers = new ArrayList<>();
     private BlockPos pendingAnchor;
     volatile boolean closed;
     private volatile LiveSession live;
@@ -479,6 +482,7 @@ final class Session {
 
     boolean send(String question) {
         if (!canSend() || question.isBlank()) return false;
+        if (question() != null) return answer(question);
         var undoNotes = actionHistory.pendingUiNotes();
         String context;
         try {
@@ -489,41 +493,7 @@ final class Session {
         jobDimension = Area.dimension(mc);
         book.touch(chat);
         if (canSteer()) {
-            String partial = streaming.toString().strip();
-            var flushedItems = new ArrayList<Agent.Item>();
-            var remainingItems = new ArrayList<LiveItem>();
-            for (var item : turnItems) {
-                if (item.tool && "running".equals(item.state)) {
-                    remainingItems.add(item);
-                } else if (item.tool) {
-                    flushedItems.add(item.snapshot(null));
-                } else {
-                    String t = item.text.toString().strip();
-                    if (!t.isEmpty()) flushedItems.add(Agent.Item.text(t));
-                }
-            }
-            String flushedText = joinedText(flushedItems, partial);
-            boolean hasFlushed = !flushedText.isEmpty() || hasTools(flushedItems);
-            int added = 0;
-            if (hasFlushed) {
-                history.add(new Agent.Message(tool.label, flushedText, hasTools(flushedItems) ? flushedItems : null));
-                added++;
-            }
-            history.add(new Agent.Message("You", question));
-            added++;
-            if (!save()) {
-                while (added-- > 0) history.removeLast();
-                draft = question;
-                return false;
-            }
-            if (hasFlushed) actionHistory.attachTurn(history.size() - 2);
-            if (!streaming.isEmpty() || turnItems.size() != remainingItems.size()) {
-                streaming.setLength(0);
-                turnItems.clear();
-                turnItems.addAll(remainingItems);
-                streamVersion++;
-            }
-            flushedPartial = flushedText.isEmpty() ? null : flushedText;
+            if (!interject("", question)) return false;
             status = "Steering " + tool.label + "…";
             actionHistory.clearPendingUiNotes();
             live.send(Agent.liveTurn(null, context, undoNotes, question));
@@ -537,6 +507,50 @@ final class Session {
         }
         actionHistory.clearPendingUiNotes();
         start(context, undoNotes);
+        return true;
+    }
+
+    /** Saves what the agent has said so far, then what the player says into its turn. */
+    private boolean interject(String questions, String reply) {
+        String partial = streaming.toString().strip();
+        var flushedItems = new ArrayList<Agent.Item>();
+        var remainingItems = new ArrayList<LiveItem>();
+        for (var item : turnItems) {
+            if (item.tool && "running".equals(item.state)) {
+                remainingItems.add(item);
+            } else if (item.tool) {
+                flushedItems.add(item.snapshot(null));
+            } else {
+                String t = item.text.toString().strip();
+                if (!t.isEmpty()) flushedItems.add(Agent.Item.text(t));
+            }
+        }
+        if (!questions.isEmpty()) {
+            if (flushedItems.isEmpty() && !partial.isEmpty()) flushedItems.add(Agent.Item.text(partial));
+            flushedItems.add(Agent.Item.text(questions));
+        }
+        String flushedText = joinedText(flushedItems, partial);
+        boolean hasFlushed = !flushedText.isEmpty() || hasTools(flushedItems);
+        int added = 0;
+        if (hasFlushed) {
+            history.add(new Agent.Message(tool.label, flushedText, hasTools(flushedItems) ? flushedItems : null));
+            added++;
+        }
+        history.add(new Agent.Message("You", reply));
+        added++;
+        if (!save()) {
+            while (added-- > 0) history.removeLast();
+            draft = reply;
+            return false;
+        }
+        if (hasFlushed) actionHistory.attachTurn(history.size() - 2);
+        if (!streaming.isEmpty() || turnItems.size() != remainingItems.size()) {
+            streaming.setLength(0);
+            turnItems.clear();
+            turnItems.addAll(remainingItems);
+            streamVersion++;
+        }
+        flushedPartial = flushedText.isEmpty() ? null : flushedText;
         return true;
     }
 
@@ -612,6 +626,21 @@ final class Session {
                     mc.execute(() -> {
                         if (closed || live != ref[0]) return;
                         todos = items == null ? List.of() : List.copyOf(items);
+                    });
+                }
+                @Override public void asked(Asked question) {
+                    mc.execute(() -> {
+                        if (closed || live != ref[0]) return;
+                        asked.addLast(question);
+                        activity = "";
+                        status = provider.label + " has a question";
+                    });
+                }
+                @Override public void unasked(String id) {
+                    mc.execute(() -> {
+                        if (live != ref[0]) return;
+                        if (!asked.isEmpty() && asked.getFirst().id().equals(id)) answers.clear();
+                        asked.removeIf(a -> a.id().equals(id));
                     });
                 }
                 @Override public void turnDone(String finalText) {
@@ -947,7 +976,37 @@ final class Session {
         approval.decide().accept(approved);
     }
 
+    /** The question the player can answer now. */
+    Asked.Question question() {
+        return asked.isEmpty() || !canSteer() ? null : asked.getFirst().questions().get(answers.size());
+    }
+
+    boolean answer(String text) {
+        if (question() == null) return false;
+        var current = asked.getFirst();
+        answers.add(text);
+        if (answers.size() < current.questions().size()) return true;
+        var given = List.copyOf(answers);
+        if (!interject(current.questions().stream().map(Asked.Question::question).collect(Collectors.joining("\n\n")),
+                String.join("\n\n", given))) {
+            answers.removeLast();
+            return false;
+        }
+        answers.clear();
+        asked.removeFirst();
+        book.touch(chat);
+        status = tool.label + " is working…";
+        current.reply().accept(given);
+        return true;
+    }
+
+    private void dropQuestions() {
+        asked.clear();
+        answers.clear();
+    }
+
     private void denyTools() {
+        dropQuestions();
         if (pendingTool != null) {
             var current = pendingTool;
             pendingTool = null;

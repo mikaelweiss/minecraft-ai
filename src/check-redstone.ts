@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { runExperiment } from "../experiments/runner";
 import { loadBuild } from "./loader";
 import { readStructureNbt, writeStructureNbt } from "./nbt";
+import { parsePoint } from "./test";
 
 const REDSTONE_CHECK_JAVA = resolve(import.meta.dir, "../experiments/RedstoneCheck.java");
 
@@ -95,6 +96,7 @@ export interface RedstoneCheckReport {
   components: ComponentSummary[];
   transfers: TransferSummary[];
   blockChangeTotals: Record<string, number>;
+  why?: string[];
   raw: {
     componentEvents: RawComponentEvent[];
     hopperTransfers: RawHopperTransfer[];
@@ -107,6 +109,8 @@ export interface RedstoneCheckOptions {
   exportName?: string;
   world?: string;
   watch?: string;
+  use?: string;
+  why?: string;
 }
 
 function parseCoord(raw: string, full: string): Pos3 {
@@ -142,13 +146,24 @@ export function parseWatchRegion(raw?: string): WatchBox | undefined {
 export function validateRedstoneCheckOptions(options?: RedstoneCheckOptions): {
   ticks: number;
   watch: WatchBox | undefined;
+  extras: { use: { pos: Pos3; tick: number }[]; why?: Pos3; whyTick: number } | undefined;
 } {
   const ticks = options?.ticks ?? 400;
   if (!Number.isInteger(ticks) || ticks < 1) {
     throw new RedstoneCheckUsageError(`Invalid --ticks "${ticks}" (expected a positive integer)`);
   }
   const watch = parseWatchRegion(options?.watch);
-  return { ticks, watch };
+  if (options?.use === undefined && options?.why === undefined) return { ticks, watch, extras: undefined };
+  const point = (raw: string) => {
+    try {
+      return parsePoint(raw);
+    } catch (err) {
+      throw new RedstoneCheckUsageError((err as Error).message);
+    }
+  };
+  const use = (options.use?.trim().split(/\s+/) ?? []).map(point).map((p) => ({ pos: p.pos, tick: Math.max(0, p.tick) }));
+  const why = options.why === undefined ? undefined : point(options.why);
+  return { ticks, watch, extras: { use, why: why?.pos, whyTick: why?.tick ?? -1 } };
 }
 
 function inWatch(pos: Pos3, watch?: WatchBox): boolean {
@@ -536,6 +551,7 @@ function pluralAction(action: string, count: number): string {
 export function formatRedstoneCheckReport(report: RedstoneCheckReport, options?: { maxLines?: number }): string {
   const maxLines = options?.maxLines ?? 120;
   const lines: string[] = [];
+  if (report.why) return report.why.join("\n");
   const dims = report.size.join("x");
   lines.push(`Redstone check: ${report.label} (${dims}, ${report.dimension}, ${report.ticks} ticks)`);
   if (report.watch) {
@@ -609,7 +625,7 @@ export async function checkRedstone(
   options?: RedstoneCheckOptions,
 ): Promise<RedstoneCheckReport> {
   const absPath = resolve(filePath);
-  const { ticks, watch } = validateRedstoneCheckOptions(options);
+  const { ticks, watch, extras } = validateRedstoneCheckOptions(options);
 
   let nbtBuffer: Buffer;
   let origin: Pos3;
@@ -671,29 +687,38 @@ export async function checkRedstone(
     String(size[2]),
     String(ticks),
     "result.json",
+    ...(extras ? ["extras.json"] : []),
   ];
 
   let raw: RawRedstoneResult | undefined;
+  let why: string[] | undefined;
   await runExperiment(
     "check-redstone",
     REDSTONE_CHECK_JAVA,
     args,
-    (dir) => writeFileSync(join(dir, "input.nbt"), nbtBuffer),
+    (dir) => {
+      writeFileSync(join(dir, "input.nbt"), nbtBuffer);
+      if (extras) writeFileSync(join(dir, "extras.json"), JSON.stringify(extras));
+    },
     options?.world,
     {
       quiet: true,
       cleanup: true,
       after: (dir) => {
         raw = JSON.parse(readFileSync(join(dir, "result.json"), "utf8")) as RawRedstoneResult;
+        if (extras?.why) why = readFileSync(join(dir, "why.txt"), "utf8").trimEnd().split("\n");
       },
     },
   );
   if (!raw) throw new Error("RedstoneCheck did not produce result.json");
-  return buildRedstoneCheckReport(raw, {
-    file: absPath,
-    label,
-    origin,
-    size,
-    watch,
-  });
+  return {
+    ...buildRedstoneCheckReport(raw, {
+      file: absPath,
+      label,
+      origin,
+      size,
+      watch,
+    }),
+    ...(why ? { why } : {}),
+  };
 }
